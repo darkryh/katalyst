@@ -44,6 +44,11 @@ class SecondaryTypesParityTest {
         RunnableImpl::class,
         JavaStyleCollection::class,
         FunInterfaceImpl::class,
+        ReadOnlyListImpl::class,
+        DirectListImpl::class,
+        MutableListImpl::class,
+        MutableMapImpl::class,
+        IterableWithContract::class,
     )
 
     @Test
@@ -97,3 +102,13 @@ private class DelegatingImpl(contract: ContractA) : ContractA by contract
 private class RunnableImpl : Runnable, ContractB { override fun run() = Unit }
 private abstract class JavaStyleCollection : AbstractList<String>(), ContractA
 private class FunInterfaceImpl : Fun { override fun run() = Unit }
+private class ReadOnlyListImpl : AbstractList<String>() {
+    override val size: Int = 0
+    override fun get(index: Int): String = throw IndexOutOfBoundsException()
+}
+private abstract class DirectListImpl : List<String>, ContractA
+private abstract class MutableListImpl : MutableList<String>, ContractB
+private abstract class MutableMapImpl : MutableMap<String, String>
+private class IterableWithContract : Iterable<String>, ContractA {
+    override fun iterator(): Iterator<String> = emptyList<String>().iterator()
+}

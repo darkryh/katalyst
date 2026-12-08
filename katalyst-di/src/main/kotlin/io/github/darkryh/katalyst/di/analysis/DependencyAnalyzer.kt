@@ -314,8 +314,11 @@ class DependencyAnalyzer(
 
         // Only interfaces survive the filter, and a class's directly declared interfaces are
         // exactly its interface supertypes, in declaration order, so the JVM's own list answers
-        // this without kotlin-reflect loading the class's Kotlin metadata.
+        // this without kotlin-reflect loading the class's Kotlin metadata. The compiler also adds
+        // synthetic marker interfaces (kotlin.jvm.internal.markers.KMappedMarker, KMutableList...)
+        // to collection implementations; kotlin-reflect never reports them, so skip them.
         return type.java.interfaces
+            .filter { !it.name.startsWith("kotlin.jvm.internal.markers.") }
             .map { it.kotlin }
             .filter { candidate ->
                 candidate != type &&
