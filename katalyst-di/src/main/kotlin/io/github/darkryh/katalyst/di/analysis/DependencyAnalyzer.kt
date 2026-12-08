@@ -4,16 +4,15 @@ import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
-import io.github.darkryh.katalyst.di.injection.InjectNamed
 import io.github.darkryh.katalyst.di.injection.internal.parseDependencyRequest
 import io.github.darkryh.katalyst.repositories.CrudRepository
 import kotlinx.serialization.Serializable
 import org.slf4j.LoggerFactory
 import kotlin.reflect.KClass
 import kotlin.reflect.KMutableProperty1
-import kotlin.reflect.full.findAnnotation
 import kotlin.reflect.full.memberProperties
-import io.github.darkryh.katalyst.di.internal.selectConstructor
+import io.github.darkryh.katalyst.di.internal.constructionPlanOf
+import io.github.darkryh.katalyst.di.internal.mayDeclareWellKnownProperty
 import kotlin.reflect.jvm.jvmErasure
 
 private val logger = LoggerFactory.getLogger("DependencyAnalyzer")
@@ -177,23 +176,23 @@ class DependencyAnalyzer(
      * @return List of constructor parameter dependencies
      */
     private fun extractConstructorDependencies(type: KClass<*>): List<Dependency> {
-        val constructor = selectConstructor(type) ?: return emptyList()
+        val plan = constructionPlanOf(type)
+        if (plan.constructor == null) return emptyList()
 
-        return constructor.parameters
-            .filter { it.kind.name == "VALUE" }  // Only VALUE parameters, not receivers
-            .map { param ->
-                val request = parseDependencyRequest(param.type)
-                Dependency(
-                    type = request.targetType,
-                    requestedType = request.requestedType,
-                    parameterName = param.name ?: "param",
-                    isOptional = param.isOptional,
-                    isDeferred = request.isDeferred,
-                    injectionMode = request.mode,
-                    qualifierName = param.findAnnotation<InjectNamed>()?.value,
-                    source = DependencySource.CONSTRUCTOR
-                )
-            }
+        // Only VALUE parameters, not receivers (the plan already filters them)
+        return plan.valueParameters.map { param ->
+            val request = parseDependencyRequest(param.type)
+            Dependency(
+                type = request.targetType,
+                requestedType = request.requestedType,
+                parameterName = param.name ?: "param",
+                isOptional = param.isOptional,
+                isDeferred = request.isDeferred,
+                injectionMode = request.mode,
+                qualifierName = param.qualifierName,
+                source = DependencySource.CONSTRUCTOR
+            )
+        }
     }
 
     /**
@@ -208,6 +207,10 @@ class DependencyAnalyzer(
      */
     private fun extractWellKnownPropertyDependencies(type: KClass<*>): List<Dependency> {
         val properties = mutableListOf<Dependency>()
+
+        // Java-reflection pre-filter: skip kotlin-reflect entirely for classes that cannot declare
+        // a well-known property.
+        if (!mayDeclareWellKnownProperty(type.java)) return properties
 
         val mutableProps = type.memberProperties
             .filterIsInstance<KMutableProperty1<Any, Any?>>()
@@ -333,8 +336,7 @@ class DependencyAnalyzer(
     private fun canBeInstantiated(type: KClass<*>): Boolean {
         if (type.isAbstract || type.java.isInterface) return false
 
-        val constructor = selectConstructor(type)
-        return constructor != null
+        return constructionPlanOf(type).constructor != null
     }
 
     /**

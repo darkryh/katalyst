@@ -30,7 +30,7 @@ internal object KnownPlatformTypes {
     )
 
     // The scheduler module may or may not be on the classpath of katalyst-di.
-    private val schedulerServiceCandidates = listOf(
+    internal val schedulerServiceCandidates = listOf(
         "io.github.darkryh.katalyst.scheduler.service.SchedulerService"
     )
 

@@ -42,6 +42,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KClass
+import kotlin.reflect.KFunction
 import kotlin.reflect.KMutableProperty1
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.isAccessible
@@ -152,7 +153,8 @@ class AutoBindingRegistrar(
      * @throws DependencyInjectionException if dependencies cannot be resolved
      */
     internal fun <T : Any> instantiate(target: KClass<T>): T {
-        val constructor = selectConstructor(target)
+        @Suppress("UNCHECKED_CAST")
+        val constructor = constructionPlanOf(target).constructor as KFunction<T>?
             ?: throw IllegalStateException("No usable constructor found for ${target.qualifiedName}")
 
         return CallableInvoker.callConstructor(
@@ -177,6 +179,10 @@ class AutoBindingRegistrar(
      * @param instance The component instance to inject properties into
      */
     internal fun injectWellKnownProperties(instance: Any) {
+        // Cheap Java-reflection pre-filter: only classes that can declare a property of a
+        // well-known type pay for kotlin-reflect's memberProperties.
+        if (!mayDeclareWellKnownProperty(instance.javaClass)) return
+
         @Suppress("UNCHECKED_CAST")
         val mutableProperties = instance::class.memberProperties
             .filterIsInstance<KMutableProperty1<Any, Any?>>()
