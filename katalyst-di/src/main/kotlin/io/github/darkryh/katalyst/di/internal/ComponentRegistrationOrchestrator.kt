@@ -69,7 +69,9 @@ class ComponentRegistrationOrchestrator(
      *
      * @throws FatalDependencyValidationException if validation fails
      */
-    fun registerAllWithValidation() {
+    fun registerAllWithValidation() = registerAllWithValidation(emptySet())
+
+    internal fun registerAllWithValidation(availableTypes: Set<KClass<*>>) {
         logger.info("Starting enhanced component registration process")
 
         // Phase 1: Discover components (using existing AutoBindingRegistrar)
@@ -79,7 +81,7 @@ class ComponentRegistrationOrchestrator(
             discovered.allTypes.size)
 
         // Phase 2: Analyze dependencies
-        val plan = buildBindingPlan(discovered)
+        val plan = buildBindingPlan(discovered, availableTypes)
         val graph = plan.graph
 
         logger.info("✓ LIFECYCLE_DEPENDENCY_ANALYSIS complete: graph has {} nodes, {} edges",
@@ -160,7 +162,7 @@ class ComponentRegistrationOrchestrator(
      * @param discovered Map of discovered component types
      * @return Dependency graph with all nodes and edges
      */
-    private fun buildBindingPlan(discovered: DiscoverySnapshot): BindingPlan {
+    private fun buildBindingPlan(discovered: DiscoverySnapshot, availableTypes: Set<KClass<*>>): BindingPlan {
         logger.info("LIFECYCLE_DEPENDENCY_ANALYSIS starting")
 
         // Pre-discover automatic config types so they can be included in dependency analysis
@@ -168,7 +170,7 @@ class ComponentRegistrationOrchestrator(
         val automaticConfigTypes = discoverAutomaticConfigTypes()
 
         val plan = BindingPlanBuilder(container, scanPackages)
-            .build(discovered, automaticConfigTypes)
+            .build(discovered, automaticConfigTypes + availableTypes)
 
         logger.debug("Graph nodes: {}, edges: {}, secondary bindings: {}",
             plan.graph.nodeCount(), plan.graph.edgeCount(), plan.graph.secondaryTypeBindings.size)

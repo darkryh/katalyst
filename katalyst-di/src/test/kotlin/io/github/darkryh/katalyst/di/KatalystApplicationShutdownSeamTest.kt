@@ -128,7 +128,7 @@ class KatalystApplicationShutdownSeamTest {
         )
     }
 
-    private fun boot(webOnly: Boolean = false) {
+    private fun boot(webOnly: Boolean = false, vararg packages: String) {
         val server = buildServer()
         val thread = Thread({
             runCatching {
@@ -139,6 +139,7 @@ class KatalystApplicationShutdownSeamTest {
                         configuration(deploymentConfiguration())
                         database(inMemoryDb())
                     }
+                    scanPackages(*packages)
                     beanEngine(TestBeanEngine())
                     engine(server)
                 }
@@ -167,6 +168,19 @@ class KatalystApplicationShutdownSeamTest {
         for (key in listOf("database.url", "database.driver", "database.username")) {
             assertTrue(error.message.orEmpty().contains(key))
         }
+    }
+
+    @Test
+    fun `web only bootstrap reports missing persistence contracts during validation`() {
+        val error = kotlin.test.assertFailsWith<io.github.darkryh.katalyst.di.exception.FatalDependencyValidationException> {
+            boot(webOnly = true, "katalyst.ditest.persistenceconsumer")
+        }
+        val missing = error.validationErrors
+            .filterIsInstance<io.github.darkryh.katalyst.di.error.MissingDependencyError>()
+        assertEquals(setOf("DatabaseTransactionManager", "DatabaseFactory", "SqlExecutor"),
+            missing.map { it.requiredType.simpleName }.toSet())
+        assertTrue(error.message.orEmpty().contains("database { }"))
+        assertTrue(error.generateSummaryReport().contains("database { }"))
     }
 
     private fun webOnlyYaml() = io.github.darkryh.katalyst.config.yaml.YamlConfigurationSource(

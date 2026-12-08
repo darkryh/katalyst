@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.di.validation
 import io.github.darkryh.katalyst.di.extension.ExtensionPoints
 
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
+import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
 import io.github.darkryh.katalyst.di.analysis.ComponentNode
 import io.github.darkryh.katalyst.di.analysis.Dependency
 import io.github.darkryh.katalyst.di.analysis.DependencyGraph
@@ -182,7 +183,9 @@ class DependencyValidator(private val graph: DependencyGraph) {
                     }
                     val qualifierHint = dependency.qualifierName?.let { " (qualifier='$it')" } ?: ""
 
-                    val suggestion = buildString {
+                    val suggestion = if (dependency.type in KnownPlatformTypes.persistenceContracts) {
+                        KnownPlatformTypes.persistenceHint
+                    } else buildString {
                         appendLine("To fix this missing dependency, try one of these approaches:")
                         appendLine()
                         appendLine("1. If '$requiredLabel' is from a feature module:")

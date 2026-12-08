@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.di.exception
 import io.github.darkryh.katalyst.di.error.CircularDependencyError
 import io.github.darkryh.katalyst.di.error.FeatureProvidedTypeError
 import io.github.darkryh.katalyst.di.error.MissingDependencyError
+import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
 import io.github.darkryh.katalyst.di.error.SecondaryTypeBindingError
 import io.github.darkryh.katalyst.di.error.UninstantiableTypeError
 import io.github.darkryh.katalyst.di.error.ValidationError
@@ -255,7 +256,8 @@ class FatalDependencyValidationException(
         when (error) {
             is MissingDependencyError ->
                 "Missing dependency: ${error.component.simpleName} requires ${error.requiredType.simpleName} " +
-                    "(param '${error.parameterName}')"
+                    "(param '${error.parameterName}')" +
+                    if (error.requiredType in KnownPlatformTypes.persistenceContracts) " — ${KnownPlatformTypes.persistenceHint}" else ""
             is CircularDependencyError ->
                 "Circular dependency: ${error.cycle.joinToString(" -> ") { it.simpleName ?: "Unknown" }}"
             is UninstantiableTypeError ->
@@ -285,6 +287,13 @@ class FatalDependencyValidationException(
                 if (missingDeps > 0) append(" - $missingDeps missing dependencies")
                 if (cycles > 0) append(" - $cycles circular dependencies")
                 if (uninstantiable > 0) append(" - $uninstantiable uninstantiable types")
+                val missingPersistence = errors.filterIsInstance<MissingDependencyError>()
+                    .filter { it.requiredType in KnownPlatformTypes.persistenceContracts }
+                if (missingPersistence.isNotEmpty()) {
+                    append(". Missing ")
+                    append(missingPersistence.map { it.requiredType.simpleName }.distinct().joinToString())
+                    append(". ${KnownPlatformTypes.persistenceHint}")
+                }
             }
         }
 

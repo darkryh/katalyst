@@ -3,7 +3,6 @@ package io.github.darkryh.katalyst.di.analysis
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainer
-import io.github.darkryh.katalyst.core.di.contains
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
 import io.github.darkryh.katalyst.di.injection.InjectNamed
 import io.github.darkryh.katalyst.di.injection.internal.parseDependencyRequest
@@ -267,6 +266,8 @@ class DependencyAnalyzer(
             return true
         }
 
+        if (type in containerTypes) return true
+
         // Try to actually get it from the container - this catches feature and other types.
         try {
             if (container.contains(type)) {
@@ -280,9 +281,6 @@ class DependencyAnalyzer(
         if (type == KatalystContainer::class) {
             return true
         }
-
-        // Check if in the hardcoded container types list
-        if (type in containerTypes) return true
 
         // Check if it's a discovered component
         if (type in discoveredComponents) return true
@@ -359,10 +357,6 @@ class DependencyAnalyzer(
         types += KnownPlatformTypes.alwaysAvailableContracts
         types += optionalPlatformTypes
         types += KatalystContainer::class
-
-        // Keep this probe to detect catastrophic bootstrap ordering issues.
-        runCatching { container.contains<DatabaseTransactionManager>() }
-            .onFailure { logger.debug("DatabaseTransactionManager not available in container yet: {}", it.message) }
 
         if (logger.isDebugEnabled) {
             logger.debug("Container provides {} types: {}", types.size, types.map { it.simpleName })
