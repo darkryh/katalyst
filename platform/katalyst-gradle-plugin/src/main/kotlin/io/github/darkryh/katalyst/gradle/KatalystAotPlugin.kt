@@ -20,7 +20,9 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
@@ -32,6 +34,8 @@ import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import org.gradle.jvm.tasks.Jar
+import org.gradle.jvm.toolchain.JavaLauncher
+import org.gradle.jvm.toolchain.JavaToolchainService
 import java.io.File
 import java.util.Properties
 import java.util.zip.ZipFile
@@ -43,6 +47,7 @@ class KatalystAotPlugin : Plugin<Project> {
             val main = target.extensions.getByType(SourceSetContainer::class.java).getByName(SourceSet.MAIN_SOURCE_SET_NAME)
             val runtime = target.configurations.named(main.runtimeClasspathConfigurationName)
             val java = target.extensions.getByType(JavaPluginExtension::class.java)
+            val launcher = target.extensions.getByType(JavaToolchainService::class.java).launcherFor(java.toolchain)
             // Optional modules ship a descriptor in their runtime jar naming their build-side companion. The companions
             // are resolved into this isolated configuration (never the application's classpath) and run in a worker
             // class loader by the linker. A missing companion only means that module uses its dynamic path.
@@ -72,7 +77,7 @@ class KatalystAotPlugin : Plugin<Project> {
                 generator.runtimeOrder.set(runtime.map { configuration -> configuration.files.map(File::getName) })
                 generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
                 generator.contributorCoordinates.set(companions)
-                generator.javaVersion.set(java.toolchain.languageVersion.map { it.asInt() }.orElse(21))
+                generator.useToolchain(launcher)
                 generator.planDirectory.set(target.layout.buildDirectory.dir("generated/katalyst/aot/main"))
                 generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-graph.json"))
                 generator.rootsMode.set("SINGLE_VIEW")
@@ -81,7 +86,7 @@ class KatalystAotPlugin : Plugin<Project> {
                 generator.scanPackages.unsetConvention()
             }
             val planOutput = task.flatMap { it.planDirectory }
-            registerTestPlan(target, extension, main, contributors, companions, java)
+            registerTestPlan(target, extension, main, contributors, companions, launcher)
             // Only the production entry points receive the plan. Test classpaths continue to use
             // the unmodified main source set output plus their own classes and dependencies.
             target.tasks.named(main.jarTaskName, Jar::class.java) { it.from(planOutput) }
@@ -124,7 +129,7 @@ abstract class KatalystAotExtension {
  */
 private fun registerTestPlan(
     target: Project, extension: KatalystAotExtension, main: SourceSet, contributors: org.gradle.api.artifacts.Configuration,
-    companions: Provider<List<String>>, java: JavaPluginExtension,
+    companions: Provider<List<String>>, launcher: Provider<JavaLauncher>,
 ) {
     val sourceSets = target.extensions.getByType(SourceSetContainer::class.java)
     val test = sourceSets.findByName(SourceSet.TEST_SOURCE_SET_NAME) ?: return
@@ -139,7 +144,7 @@ private fun registerTestPlan(
         generator.runtimeOrder.set(target.provider { dependencies.files.map(File::getName) })
         generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
         generator.contributorCoordinates.set(companions)
-        generator.javaVersion.set(java.toolchain.languageVersion.map { it.asInt() }.orElse(21))
+        generator.useToolchain(launcher)
         generator.planDirectory.set(planDirectory)
         generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-test-graph.json"))
         generator.rootsMode.set("UNION")
@@ -184,6 +189,17 @@ abstract class KatalystAotTask : DefaultTask() {
     @get:Classpath abstract val contributorClasspath: ConfigurableFileCollection
     @get:Input abstract val contributorCoordinates: ListProperty<String>
     @get:Input abstract val javaVersion: Property<Int>
+    /** Exact platform class facts are part of the cache key, independent of the installation path. */
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val platformImage: RegularFileProperty
+    @get:Input abstract val jdkIdentity: Property<String>
+    @get:Internal abstract val platformHome: DirectoryProperty
+
+    internal fun useToolchain(launcher: Provider<JavaLauncher>) {
+        javaVersion.set(launcher.map { it.metadata.languageVersion.asInt() })
+        jdkIdentity.set(launcher.map { "${it.metadata.vendor} ${it.metadata.jvmVersion}" })
+        platformHome.set(launcher.map { it.metadata.installationPath })
+        platformImage.set(platformHome.file("lib/modules"))
+    }
     /** `SINGLE_VIEW` for the application (one literal `scanPackages` view) or `UNION` for a test source set. */
     @get:Input abstract val rootsMode: Property<String>
     @get:Input @get:Optional abstract val mainClass: Property<String>
@@ -197,7 +213,7 @@ abstract class KatalystAotTask : DefaultTask() {
         val result = KatalystAotCompiler.generate(
             applicationClasses.files.toList(), runtimeArtifacts.files.toList(), javaVersion.get(),
             planDirectory.get().asFile, graphFile.get().asFile, contributorClasspath.files.toList(),
-            RootsMode.valueOf(rootsMode.getOrElse("SINGLE_VIEW")), scanPackages.orNull, mainClass.orNull,
+            RootsMode.valueOf(rootsMode.getOrElse("SINGLE_VIEW")), scanPackages.orNull, mainClass.orNull, platformHome.get().asFile,
         )
         logger.lifecycle("Katalyst AOT: {} ({} ms)", result, (System.nanoTime() - started) / 1_000_000)
     }

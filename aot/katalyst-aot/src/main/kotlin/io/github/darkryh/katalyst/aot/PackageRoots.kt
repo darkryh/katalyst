@@ -29,7 +29,7 @@ internal object PackageRoots {
 
     /** Null means the selected entry point did not prove a final literal set. */
     fun detect(files: ClassFiles, mainClass: String): List<String>? {
-        val owner = files.bytes(mainClass)?.let(::parse) ?: return null
+        val owner = files.bytes(mainClass, reuse = true)?.let { parse(ClassReader(it)) } ?: return null
         val main = owner.methods.singleOrNull {
             it.name == "main" && it.desc == ARGS && it.access and (ACC_PUBLIC or ACC_STATIC) == (ACC_PUBLIC or ACC_STATIC)
         } ?: return null
@@ -55,7 +55,7 @@ internal object PackageRoots {
         }
         if (block.opcode == CHECKCAST) block = block.previous
         if (block != constructor) return null
-        val lambda = files.bytes(constructor.owner.binaryName())?.let(::parse) ?: return null
+        val lambda = files.bytes(constructor.owner.binaryName(), reuse = true)?.let { parse(ClassReader(it)) } ?: return null
         if (lambda.superName != "kotlin/coroutines/jvm/internal/SuspendLambda") return null
         val body = lambda.methods.singleOrNull {
             it.name == "invokeSuspend" && it.desc == "(Ljava/lang/Object;)Ljava/lang/Object;"
@@ -189,9 +189,10 @@ internal object PackageRoots {
         val roots = mutableListOf<String>()
         for (name in files.application.flatMap { files.names(it) { true }.toList() }.distinct()) {
             val bytes = files.bytes(name) ?: continue
-            val text = bytes.toString(Charsets.ISO_8859_1)
-            if (!text.contains("scanPackages") && !text.contains(TEST_BUILDER)) continue
-            for (method in parse(bytes).methods) for (call in method.instructions.filterIsInstance<MethodInsnNode>()) {
+            val reader = ClassReader(bytes)
+            if (!reader.hasRootCallConstant()) continue
+            files.rememberBytes(name, bytes)
+            for (method in parse(reader).methods) for (call in method.instructions.filterIsInstance<MethodInsnNode>()) {
                 val app = call.name == "scanPackages" && call.owner == BUILDER
                 val test = call.name == "scan" && call.owner == TEST_BUILDER
                 if (!app && !test) continue
@@ -202,8 +203,17 @@ internal object PackageRoots {
         return DiscoveryRules.roots(roots)
     }
 
-    private fun parse(bytes: ByteArray): ClassNode = ClassNode(ASM9).also {
-        ClassReader(bytes).accept(it, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+    private val rootCallConstants = listOf("scanPackages", TEST_BUILDER).map { it.toByteArray(Charsets.US_ASCII) }
+
+    private fun ClassReader.hasRootCallConstant(): Boolean = (1 until itemCount).any { index ->
+        val item = getItem(index)
+        item > 0 && readByte(item - 1) == 1 && rootCallConstants.any { text ->
+            readUnsignedShort(item) == text.size && text.indices.all { readByte(item + 2 + it) == text[it].toInt() }
+        }
+    }
+
+    private fun parse(reader: ClassReader): ClassNode = ClassNode(ASM9).also {
+        reader.accept(it, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
     }
 
     private fun readArray(last: AbstractInsnNode): List<String>? {

@@ -26,8 +26,7 @@ class ViewIndex(
 
     companion object {
         const val RESOURCE = "META-INF/katalyst/boot-index.bin"
-        private const val VERSION = 2
-        private const val MAX = 4_000_000
+        private const val VERSION = 3
 
         fun write(output: DataOutputStream, index: ViewIndex): Unit = with(output) {
             val pool = linkedMapOf<String, Int>()
@@ -58,19 +57,36 @@ class ViewIndex(
             }
         }
 
-        fun read(input: DataInputStream): ViewIndex = with(input) {
-            require(readInt() == VERSION) { "unsupported view index version" }
-            val size = readInt()
-            require(size in 0..MAX) { "invalid view index pool: $size" }
-            val pool = Array(size) { readUTF() }
-            fun count(): Int = readInt().also { require(it in 0..MAX) { "invalid view index count: $it" } }
-            fun strings(): List<String> = List(count()) { pool[readInt()] }
-            val roots = strings()
-            val classes = List(count()) { Entry(pool[readInt()], strings(), strings()) }
-            val facts = LinkedHashMap<String, Facts>()
-            repeat(count()) { facts[pool[readInt()]] = Facts(strings(), strings()) }
-            ViewIndex(roots, classes, facts)
+        /** Decodes a bounded index, checking pool references, root coverage and unique identities. */
+        fun read(input: DataInputStream): ViewIndex {
+            val bounded = BoundedData(input, "view index", 32 * 1024 * 1024, 1_000_000)
+            with(bounded.input) {
+                require(readInt() == VERSION) { "unsupported view index version" }
+                val pool = bounded.list(::readUTF)
+                pool.requireUnique("view index string")
+                fun string(): String {
+                    val id = readInt()
+                    require(id in pool.indices) { "Invalid view index string reference $id" }
+                    return pool[id]
+                }
+                fun strings(): List<String> = bounded.list(::string)
+                val roots = strings()
+                require(roots == DiscoveryRules.roots(roots)) { "Invalid or unordered view index roots" }
+                val classes = bounded.list { Entry(string(), strings(), strings()) }
+                classes.map { it.name }.requireUnique("view index class")
+                require(classes.all { DiscoveryRules.inPackages(it.name, roots) }) { "View index class outside coverage" }
+                val facts = buildMap {
+                    repeat(bounded.count()) {
+                        val name = string()
+                        require(name !in this) { "Duplicate view index facts for $name" }
+                        put(name, Facts(strings(), strings()))
+                    }
+                }
+                bounded.complete()
+                return ViewIndex(roots, classes, facts)
+            }
         }
+
     }
 }
 
@@ -114,13 +130,18 @@ class PackageViewModel(private val index: ViewIndex, roots: List<String>) {
         }
 
     private fun expand(name: String) {
-        val facts = index.facts[name] ?: return
-        // Expansion sees live annotations, as opposed to the class-file annotations of scanned classes.
-        facts.visibleAnnotations.forEach { annotations.getOrPut(it, ::hashSetOf).add(name) }
-        facts.parents.filter { it != OBJECT }.forEach { parent ->
-            val present = parent in subtypes
-            subtypes.getOrPut(parent, ::hashSetOf).add(name)
-            if (!present) expand(parent)
+        val pending = ArrayDeque(listOf(name))
+        val expanded = hashSetOf<String>()
+        while (pending.isNotEmpty()) {
+            val child = pending.removeLast()
+            if (!expanded.add(child)) continue
+            val facts = index.facts[child] ?: continue
+            facts.visibleAnnotations.forEach { annotations.getOrPut(it, ::hashSetOf).add(child) }
+            facts.parents.filter { it != OBJECT }.forEach { parent ->
+                val present = parent in subtypes
+                subtypes.getOrPut(parent, ::hashSetOf).add(child)
+                if (!present) pending.addLast(parent)
+            }
         }
     }
 

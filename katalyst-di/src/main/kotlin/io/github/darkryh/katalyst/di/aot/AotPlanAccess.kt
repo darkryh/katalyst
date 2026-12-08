@@ -2,49 +2,53 @@ package io.github.darkryh.katalyst.di.aot
 
 import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.di.registry.RegistryManager
-import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
-import io.github.darkryh.katalyst.discovery.model.PlanData
 import io.github.darkryh.katalyst.di.registry.ResettableRegistry
 
-/**
- * How an optional module (the scheduler, for one) reaches its own section of the boot plan that this bootstrap
- * selected. Core knows nothing about what a section contains: it is opaque bytes plus the generated classes the
- * module's build-side contributor wrote next to the plan. Empty whenever the bootstrap used runtime discovery (tests,
- * unsupported launch layouts, a disabled or rejected plan), which is exactly when a module must use its dynamic path.
- */
+/** Lets an optional module capture the sections and generated classes selected for one bootstrap. */
 @KatalystInternalApi
 object AotPlanAccess : ResettableRegistry {
     init { RegistryManager.register(this) }
 
     @Volatile
-    private var plan: LoadedPlan? = null
+    private var active: BootPlan? = null
 
     internal fun use(plan: LoadedPlan?) {
-        this.plan = plan
+        active = plan?.sections
     }
 
-    /** The bytes of the plan section [id], or null when this boot is not on the AOT path or the plan has no such section. */
-    fun section(id: String): ByteArray? = plan?.data?.sections?.get(id)
+    /** Captures one boot. The handle remains consistent if another boot selects or resets the active plan. */
+    fun current(): BootPlan? = active
 
-    /** Instantiates the generated class [className] (public, no-argument constructor) from the plan's class loader. */
-    fun <T : Any> generated(className: String, type: Class<T>): T {
-        val loader = checkNotNull(plan) { "no AOT plan is active" }.loader
-        return Class.forName(className, true, loader).asSubclass(type).getDeclaredConstructor().newInstance()
+    /** Immutable sections and the class loader that supplied their verified generated implementation. */
+    class BootPlan internal constructor(sections: Map<String, ByteArray>, private val loader: ClassLoader, classes: Set<String>?) {
+        private val sections = sections.mapValues { (_, bytes) -> bytes.copyOf() }
+        private val generatedClasses = classes?.toSet()
+
+        /** Returns a copy of the section bytes owned by this boot. */
+        fun section(id: String): ByteArray? = sections[id]?.copyOf()
+
+        /** Instantiates a verified generated class from this boot's loader. */
+        fun <T : Any> generated(className: String, type: Class<T>): T {
+            check(generatedClasses == null || className in generatedClasses) { "$className is outside the AOT generation" }
+            return Class.forName(className, true, loader).asSubclass(type).getDeclaredConstructor().newInstance()
+        }
     }
 
-    /**
-     * Makes [sections] (and generated classes defined by [loader]) the active plan, the way a selected plan would be.
-     * For the tests of an optional module's plan consumer; a real boot only ever goes through [LoadedPlan.select].
-     */
+    @Deprecated("Capture current() once and read the section from that boot.")
+    fun section(id: String): ByteArray? = current()?.section(id)
+
+    @Deprecated("Capture current() once and use the same boot to read the section and load generated classes.")
+    fun <T : Any> generated(className: String, type: Class<T>): T =
+        checkNotNull(current()) { "no AOT plan is active" }.generated(className, type)
+
+    /** Temporary internal API for separately compiled scheduler test fixtures. */
+    @Deprecated("Use test fixtures that select a generated test plan.")
+    @KatalystInternalApi
     fun installForTesting(sections: Map<String, ByteArray>, loader: ClassLoader) {
-        plan = LoadedPlan(
-            PlanData(emptyList(), Runtime.version().feature(), ClasspathSeal("", emptyList(), "", ""), emptyMap(), emptyList(),
-                emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), sections),
-            loader,
-        )
+        active = BootPlan(sections, loader, null)
     }
 
     override fun reset() {
-        plan = null
+        active = null
     }
 }

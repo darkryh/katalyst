@@ -1,62 +1,166 @@
 package io.github.darkryh.katalyst.discovery.model
 
 import java.io.File
+import java.io.IOException
+import java.net.URI
 import java.security.MessageDigest
+import java.util.ArrayDeque
 import java.util.HexFormat
+import java.util.StringTokenizer
 import java.util.jar.Attributes
 import java.util.jar.JarFile
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
 
 /**
- * Relocatable fingerprints of the classpath a plan was linked against.
- *
- * The application part (the module's own class directories) is a content fingerprint of every class entry. Each
- * dependency jar is sealed by its file name, its length and a 64-bit checksum of its raw zip central directory
- * (which holds the CRC-32, sizes and timestamps of every entry), so a rebuilt jar with the same name and size is
- * detected; the directory is read with one positioned read per jar and never inflated (see [ZipDirectoryReader]).
- * A dependency directory is sealed by content.
- *
- * [archive] is only meaningful for a single-archive (shadow / fat jar) deployment: the digest of every class
- * entry the plan was linked against, which the build compares with the final archive before sealing it (see
- * [ArchiveSeal]); [archiveNote] says why it is empty when the linked classes cannot be reproduced in one archive.
- * Neither is part of the thin-layout comparison ([matches]).
+ * Relocatable identity of the effective classpath. Loose classes are checked by content. JAR seals cover ZIP entry
+ * metadata, including the manifest, and replay only qualified manifest edges in JVM search order. They detect stale
+ * deployments cheaply. Package qualification reads executable payloads. Deployments requiring artifact integrity
+ * must verify a trusted digest or signature before launching and keep the verified artifacts immutable.
  */
 data class ClasspathSeal(
     val application: String,
     val dependencies: List<String>,
     val archive: String = "",
     val archiveNote: String = "",
+    val applicationEntries: List<String> = emptyList(),
+    val applicationPayload: String = "",
+    val manifestEdges: Map<String, List<String>> = emptyMap(),
 ) {
-    fun matches(other: ClasspathSeal): Boolean = application == other.application && dependencies == other.dependencies
+    fun matches(other: ClasspathSeal): Boolean =
+        application == other.application && applicationEntries == other.applicationEntries && applicationPayload == other.applicationPayload &&
+            dependencies == other.dependencies && manifestEdges == other.manifestEdges
+
+    /** The effective app prefix and ordered dependencies used by both discovery and package qualification. */
+    class Linked internal constructor(val app: List<File>, val dependencies: List<File>, val seal: ClasspathSeal)
+
+    /**
+     * Verifies the effective launch classpath and the actual origin of the selected plan. A thin package can
+     * replace the linked loose application outputs with the single archive qualified by [ArchiveSeal.sealThin].
+     */
+    fun verify(entries: List<File>, planOrigin: File, javaVersion: Int, gradleTestWorker: Boolean = false) {
+        val origin = planOrigin.absoluteFile.normalize()
+        val raw = entries.map { it.absoluteFile.normalize() }.distinct()
+            .filter { it.exists() || it.name.endsWith(".jar", ignoreCase = true) }
+        val thin = raw.firstOrNull() == origin && origin.isFile &&
+            applicationEntries.none { it.startsWith(JAR_PREFIX) }
+        val packageEdges = if (thin) ArchiveSeal.thinEdges(origin, application, javaVersion) else emptyList()
+        val inputs = if (gradleTestWorker && raw.firstOrNull()?.name == "gradle-worker.jar") {
+            // Gradle's worker bootstrap is test infrastructure. Its manifest supplies the test JVM's explicit inputs.
+            manifestLinks(raw.first()).map { manifestTarget(raw.first(), it) } + raw.drop(1)
+        } else raw
+        val signatures = signatures(inputs).toMutableMap()
+        val reader = ZipDirectoryReader()
+        val effective = expand(inputs) { file ->
+            val signature = signatures.getOrPut(file) { signature(file, reader) }
+            if (thin && file == origin) packageEdges else manifestEdges[signature].orEmpty()
+        }.filter { signatures.getValue(it) != EMPTY_DIRECTORY || EMPTY_DIRECTORY in dependencies }
+
+        val appCount = if (thin) 1 else applicationEntries.size
+        val app = effective.take(appCount)
+        val actual = effective.drop(appCount).map(signatures::getValue)
+        check(actual == dependencies) {
+            val index = (0 until minOf(actual.size, dependencies.size)).firstOrNull { actual[it] != dependencies[it] }
+                ?: minOf(actual.size, dependencies.size)
+            "runtime classpath differs from the linked application at dependency ${index + 1}: " +
+                "expected ${dependencies.getOrNull(index) ?: "end of classpath"}, found ${actual.getOrNull(index) ?: "end of classpath"}"
+        }
+        check(if (thin) app == listOf(origin) else app.map(signatures::getValue) == applicationEntries) {
+            "runtime classpath differs from the linked application outputs"
+        }
+        check(origin in app || (origin in inputs && signatures[origin] == EMPTY_DIRECTORY &&
+            inputs.indexOf(origin) <= inputs.indexOfFirst { it in effective.drop(appCount) }.let { if (it < 0) inputs.size else it })) {
+            "plan origin is outside the application classpath"
+        }
+    }
 
     companion object {
         private const val PARALLEL_THRESHOLD = 32
         private const val MAX_WORKERS = 4
+        private const val JAR_PREFIX = "jar:"
+        private const val EMPTY_DIRECTORY = "dir:empty"
 
-        fun compute(app: List<File>, dependencies: List<File>, javaVersion: Int): ClasspathSeal {
-            val application = sortedMapOf<String, Long>()
-            app.forEach { file ->
-                classEntries(file, javaVersion) { name, crc, _ -> application.putIfAbsent(name, crc) }
+        fun compute(app: List<File>, dependencies: List<File>, javaVersion: Int): ClasspathSeal =
+            link(app, dependencies, javaVersion).seal
+
+        /** Records every local manifest edge and rejects inputs whose effective search order cannot be qualified. */
+        fun link(app: List<File>, dependencies: List<File>, javaVersion: Int): Linked {
+            val application = app.map { it.absoluteFile.normalize() }.distinct()
+            val links = mutableMapOf<File, List<String>>()
+            val effective = expand(application + dependencies.map { it.absoluteFile.normalize() }) { file ->
+                manifestLinks(file).also { if (it.isNotEmpty()) links[file] = it }
             }
-            return ClasspathSeal(fingerprint(application), signatures(dependencies, javaVersion))
+            val signatures = signatures(effective)
+            val appEntries = effective.filter { it in application }
+            val runtime = effective.filterNot { it in application }
+            check(effective == appEntries + runtime) { "manifest Class-Path puts a dependency before an application output" }
+            return Linked(
+                appEntries, runtime,
+                ClasspathSeal(
+                    application = applicationDigest(appEntries, javaVersion),
+                    dependencies = runtime.map(signatures::getValue),
+                    applicationEntries = appEntries.map(signatures::getValue).filterNot { it == EMPTY_DIRECTORY },
+                    manifestEdges = links.entries.associate { (file, edges) -> signatures.getValue(file) to edges },
+                ),
+            )
         }
 
-        /**
-         * Signatures in classpath order. Opening hundreds of jars is dominated by per-file system calls, which run
-         * in parallel on a few short-lived threads (the calling thread takes a share too).
-         */
-        private fun signatures(files: List<File>, javaVersion: Int): List<String> {
+        /** Parses manifests during linking and package qualification. */
+        internal fun manifestLinks(file: File): List<String> = when {
+            file.isDirectory -> emptyList()
+            file.isFile -> JarFile(file, false).use { jar ->
+                val value = jar.manifest?.mainAttributes?.getValue(Attributes.Name.CLASS_PATH).orEmpty()
+                StringTokenizer(value).toList().map { it as String }
+            }
+            else -> error("classpath input is missing: $file")
+        }
+
+        /** Resolves URL-relative edges. A directory URL must end with a slash, as it does for the JVM. */
+        internal fun manifestTarget(parent: File, edge: String): File {
+            val reference = try {
+                URI(edge)
+            } catch (failure: IllegalArgumentException) {
+                throw IllegalArgumentException("unsupported manifest Class-Path entry '$edge' in $parent", failure)
+            } catch (failure: java.net.URISyntaxException) {
+                throw IllegalArgumentException("unsupported manifest Class-Path entry '$edge' in $parent", failure)
+            }
+            require(!reference.isAbsolute && reference.rawAuthority == null && reference.rawQuery == null &&
+                reference.rawFragment == null && !reference.path.startsWith('/') && '\\' !in reference.path &&
+                !Regex("%2f|%5c", RegexOption.IGNORE_CASE).containsMatchIn(edge)) {
+                "unsupported manifest Class-Path entry '$edge' in $parent"
+            }
+            val target = File(parent.toURI().resolve(reference)).normalize()
+            check(if (edge.endsWith('/')) target.isDirectory else target.isFile) {
+                "manifest Class-Path target '$edge' in $parent is missing or has the wrong file type"
+            }
+            return target
+        }
+
+        private fun expand(entries: List<File>, edges: (File) -> List<String>): List<File> {
+            val pending = ArrayDeque(entries)
+            val seen = linkedSetOf<File>()
+            while (pending.isNotEmpty()) {
+                val file = pending.removeFirst()
+                if (!seen.add(file)) continue
+                edges(file).asReversed().forEach { pending.addFirst(manifestTarget(file, it)) }
+            }
+            return seen.toList()
+        }
+
+        private fun signatures(files: List<File>): Map<File, String> {
             val result = arrayOfNulls<String>(files.size)
+            val failures = arrayOfNulls<Exception>(files.size)
             val workers = if (files.size < PARALLEL_THRESHOLD) 1 else
                 (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, MAX_WORKERS)
-            var failure: Throwable? = null
             fun share(worker: Int) {
-                try {
-                    val reader = ZipDirectoryReader()
-                    for (index in worker until files.size step workers) result[index] = dependencySignature(files[index], javaVersion, reader)
-                } catch (e: Throwable) {
-                    failure = e
+                val reader = ZipDirectoryReader()
+                for (index in worker until files.size step workers) {
+                    try {
+                        result[index] = signature(files[index], reader)
+                    } catch (failure: Exception) {
+                        failures[index] = failure
+                        return
+                    }
                 }
             }
             val threads = (1 until workers).map { worker ->
@@ -64,126 +168,116 @@ data class ClasspathSeal(
             }
             share(0)
             threads.forEach(Thread::join)
-            failure?.let { throw it }
-            return result.map { checkNotNull(it) }
+            failures.firstNotNullOfOrNull { it }?.let { throw it }
+            return files.indices.associate { files[it] to checkNotNull(result[it]) }
         }
 
-        private fun dependencySignature(file: File, javaVersion: Int, reader: ZipDirectoryReader): String = when {
-            file.isFile -> "${file.name}:${file.length()}" + (reader.read(file)?.let { ":" + it.fingerprint() }.orEmpty())
-            file.isDirectory -> {
-                val entries = sortedMapOf<String, Long>()
-                classEntries(file, javaVersion) { name, crc, _ -> entries[name] = crc }
-                "dir:" + fingerprint(entries)
+        private fun signature(file: File, reader: ZipDirectoryReader): String = when {
+            file.isFile -> {
+                val directory = reader.read(file) ?: error("classpath archive is unreadable: $file")
+                "$JAR_PREFIX${file.name}:${file.length()}:${directory.fingerprint()}"
             }
-            else -> "missing:${file.name}"
+            file.isDirectory -> {
+                val digest = MessageDigest.getInstance("SHA-256")
+                val entries = looseClasses(file)
+                if (entries.isEmpty()) EMPTY_DIRECTORY else "dir:" + entries.entries.joinedDigest(digest) { it.value.readBytes() }
+            }
+            else -> error("classpath input is missing: $file")
         }
 
-        /**
-         * Digest of the effective class entries (name, CRC-32, size) at the selected JVM feature version.
-         * The first definition in classpath order wins. Used at build time to qualify a single archive.
-         */
+        /** Digest of the effective executable class bytes at the selected Java feature, in first-winner order. */
         fun linkedArchive(files: List<File>, javaVersion: Int): Pair<String, String> {
-            val entries = sortedMapOf<String, Long>()
+            val entries = sortedMapOf<String, ByteArray>()
+            val digest = MessageDigest.getInstance("SHA-256")
             for (file in files) {
                 try {
-                    classEntries(file, javaVersion) { name, crc, size ->
-                        entries.putIfAbsent(name, (crc shl 32) or (size and 0xFFFFFFFFL))
+                    if (file.isDirectory) {
+                        looseClasses(file).forEach { (name, classFile) ->
+                            if (name !in entries) entries[name] = digest.digest(classFile.readBytes())
+                        }
+                    } else {
+                        jar(file, javaVersion).use { jar ->
+                            jar.versionedStream().use { stream ->
+                                stream.filter { ordinaryClass(it.name) }.forEach { entry ->
+                                    if (entry.name !in entries) {
+                                        entries[entry.name] = jar.getInputStream(entry).use {
+                                            checkedDigest(it, entry.size, entry.crc, digest)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                } catch (_: java.io.IOException) {
-                    return "" to "${file.name} is not a readable archive"
+                } catch (failure: IOException) {
+                    return "" to "${file.name} has unreadable class bytes: ${failure.message}"
                 }
             }
-            val digest = MessageDigest.getInstance("SHA-256")
-            entries.forEach { (name, value) ->
-                digest.update(name.toByteArray(Charsets.UTF_8))
-                digest.update(0)
-                for (shift in 0..56 step 8) digest.update((value ushr shift).toByte())
-            }
-            return HexFormat.of().formatHex(digest.digest()) to ""
+            return entries.entries.joinedDigest(digest) { it.value } to ""
         }
 
-        private fun classEntries(file: File, javaVersion: Int, visit: (String, Long, Long) -> Unit) {
-            if (file.isDirectory) {
-                file.walkTopDown().filter { it.isFile }.forEach { candidate ->
-                    val name = candidate.relativeTo(file).invariantSeparatorsPath
-                    if (isClass(name)) visit(name, crc(candidate), candidate.length())
-                }
-            } else if (file.isFile) {
-                JarFile(file, false, ZipFile.OPEN_READ, Runtime.Version.parse(javaVersion.toString())).use { jar ->
-                    jar.versionedStream().use { stream ->
-                        stream.map { it.name }.filter(::isClass).distinct().forEach { name ->
-                            val winner = jar.getJarEntry(name)
-                            visit(name, winner.crc, winner.size)
+        /** Entry metadata shared by an exploded application and its thin JAR. */
+        internal fun applicationDigest(files: List<File>, javaVersion: Int): String {
+            val entries = sortedMapOf<String, Pair<Long, Long>>()
+            for (file in files) {
+                if (file.isDirectory) {
+                    looseClasses(file).forEach { (name, payload) ->
+                        if (name !in entries) {
+                            val crc = CRC32().apply { update(payload.readBytes()) }
+                            entries[name] = crc.value to payload.length()
+                        }
+                    }
+                } else {
+                    jar(file, javaVersion).use { jar ->
+                        jar.versionedStream().use { stream ->
+                            stream.filter { ordinaryClass(it.name) }.forEach { entries.putIfAbsent(it.name, it.crc to it.size) }
                         }
                     }
                 }
             }
-        }
-
-        private fun crc(file: File): Long {
-            val crc = CRC32()
-            file.inputStream().use { input ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    crc.update(buffer, 0, count)
-                }
+            val digest = MessageDigest.getInstance("SHA-256")
+            return entries.entries.joinedDigest(digest) {
+                java.nio.ByteBuffer.allocate(16).putLong(it.value.first).putLong(it.value.second).array()
             }
-            return crc.value
         }
 
-        /**
-         * Splits the launch classpath into the application part and the last [dependencyCount] entries without
-         * opening any dependency jar. Returns null when the shape is not a plain explicit classpath (thin-jar
-         * manifest `Class-Path` launch, duplicates), in which case [launchClasspath] must be used.
-         */
-        fun launchSplit(dependencyCount: Int): Pair<List<File>, List<File>>? {
-            val raw = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it.ifEmpty { "." }) }
-            val head = raw.size - dependencyCount
-            if (head <= 0) return null
-            val app = chase(raw.take(head))
-            if (app.size != head) return null
-            return app to raw.drop(head)
-        }
-
-        /** Manifest entries are also part of the effective search path for a thin java -jar launch. */
-        fun launchClasspath(): List<File> =
-            chase(System.getProperty("java.class.path").split(File.pathSeparator).map { File(it.ifEmpty { "." }) })
-
-        private fun chase(entries: List<File>): List<File> = buildList {
-            val seen = mutableSetOf<File>()
-            fun addFile(file: File) {
-                val canonical = file.canonicalFile
-                if (!seen.add(canonical)) return
-                add(canonical)
-                if (!canonical.isFile) return
-                val links = JarFile(canonical, false).use { it.manifest?.mainAttributes?.getValue(Attributes.Name.CLASS_PATH) }
-                links.orEmpty().split(' ').filter(String::isNotBlank).forEach { path ->
-                    addFile(File(canonical.toURI().resolve(path)))
-                }
+        private fun <V> Set<Map.Entry<String, V>>.joinedDigest(
+            digest: MessageDigest, bytes: (Map.Entry<String, V>) -> ByteArray,
+        ): String {
+            // The callback may use the same digest for an entry. Keep the aggregate state separate.
+            val aggregate = MessageDigest.getInstance(digest.algorithm)
+            for (entry in this) {
+                aggregate.update(entry.key.toByteArray(Charsets.UTF_8))
+                aggregate.update(0)
+                aggregate.update(digest.digest(bytes(entry)))
             }
-            entries.forEach(::addFile)
+            return HexFormat.of().formatHex(aggregate.digest())
         }
 
-        private fun isClass(name: String): Boolean = name.endsWith(".class") && !name.startsWith("META-INF/") &&
-            name.substringAfterLast('/') != "module-info.class" &&
-            !name.startsWith(PlanFormat.GENERATED_PACKAGE.replace('.', '/') + "/") &&
-            !name.substringAfterLast('/').startsWith(PlanFormat.ACCESS_HELPER_PREFIX)
+        private fun looseClasses(root: File): Map<String, File> =
+            root.walkTopDown().filter { it.isFile }.map { it.relativeTo(root).invariantSeparatorsPath to it }
+                .filter { ordinaryClass(it.first) }.toMap(sortedMapOf())
 
-        /** CRC-32 and Adler-32 of every (name, CRC-32) pair; native checksums keep security-provider start-up off the boot path. */
-        private fun fingerprint(entries: Map<String, Long>): String {
-            val crc = CRC32()
-            val adler = java.util.zip.Adler32()
-            val word = ByteArray(4)
-            entries.forEach { (name, value) ->
-                val bytes = name.toByteArray(Charsets.UTF_8)
-                crc.update(bytes); adler.update(bytes)
-                for (shift in 0..24 step 8) word[shift / 8] = (value ushr shift).toByte()
-                crc.update(word); adler.update(word)
-                crc.update(0); adler.update(0)
-            }
-            return java.lang.Long.toHexString(crc.value) + "-" + java.lang.Long.toHexString(adler.value) + "." + entries.size
-        }
+        internal fun jar(file: File, javaVersion: Int): JarFile =
+            JarFile(file, false, ZipFile.OPEN_READ, Runtime.Version.parse(javaVersion.toString()))
+
+        internal fun ordinaryClass(name: String): Boolean =
+            name.endsWith(".class") && !name.startsWith("META-INF/") &&
+                name.substringAfterLast('/') != "module-info.class" && !GenerationManifest.reserved(name)
     }
+}
+
+internal fun checkedDigest(
+    input: java.io.InputStream, size: Long, crc: Long, digest: MessageDigest, buffer: ByteArray = ByteArray(8192),
+): ByteArray {
+    val integrity = CRC32()
+    var length = 0L
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        digest.update(buffer, 0, count)
+        integrity.update(buffer, 0, count)
+        length += count
+    }
+    if (length != size || integrity.value != crc) throw IOException("ZIP entry payload does not match its CRC or size")
+    return digest.digest()
 }

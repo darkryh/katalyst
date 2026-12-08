@@ -1,9 +1,15 @@
 package io.github.darkryh.katalyst.aot
 
+import io.github.darkryh.katalyst.discovery.model.GenerationManifest
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
 import java.io.File
+import java.net.URI
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Properties
 import java.util.jar.JarFile
 import java.util.zip.ZipFile
 
@@ -12,7 +18,10 @@ internal class ClassFiles(
     val application: List<File>,
     val dependencies: List<File>,
     javaVersion: Int,
+    platformHome: File? = null,
 ) : AutoCloseable {
+    private val platform = platformHome?.let { PlatformClasses(it, javaVersion) }
+    private val reusedBytes = mutableMapOf<String, ByteArray>()
     private val version = Runtime.Version.parse(javaVersion.toString())
     private val entries = (application + dependencies).distinct()
     private val jars = linkedMapOf<File, JarFile>()
@@ -47,9 +56,11 @@ internal class ClassFiles(
     }
 
     /** Raw class file bytes, resolved in classpath order like [facts]. */
-    fun bytes(name: String): ByteArray? {
+    fun bytes(name: String, reuse: Boolean = false): ByteArray? {
+        reusedBytes[name]?.let { return it }
         val path = name.replace('.', '/') + ".class"
-        return entries.firstNotNullOfOrNull { file ->
+        val bytes = (if (platform == null) ClassLoader.getPlatformClassLoader()
+            .getResourceAsStream(path)?.use { it.readBytes() } else platform.bytes(path)) ?: entries.firstNotNullOfOrNull { file ->
             val bytes = if (file.isDirectory) {
                 file.resolve(path).takeIf(File::isFile)?.readBytes()
             } else if (file.isFile) {
@@ -58,7 +69,31 @@ internal class ClassFiles(
             } else null
             if (bytes != null) origins[name] = file
             bytes
-        } ?: ClassLoader.getPlatformClassLoader().getResourceAsStream(path)?.use { it.readBytes() }
+        }
+        if (reuse && bytes != null) rememberBytes(name, bytes)
+        return bytes
+    }
+
+    fun rememberBytes(name: String, bytes: ByteArray) {
+        reusedBytes[name] = bytes
+    }
+
+    fun containsResource(path: String): Boolean = entries.any { file ->
+        if (file.isDirectory) file.resolve(path).isFile else jar(file).getJarEntry(path) != null
+    }
+
+    fun checkReservedPaths() {
+        for (file in entries) {
+            val paths = if (file.isDirectory) file.walkTopDown().filter(File::isFile)
+                .map { it.relativeTo(file).invariantSeparatorsPath }
+            else jar(file).entries().asSequence().filterNot { it.isDirectory }.map { it.name }
+            val reserved = paths.firstOrNull { path ->
+                GenerationManifest.reserved(path.removePrefix("META-INF/versions/").let {
+                    if (it != path) it.substringAfter('/') else it
+                })
+            }
+            check(reserved == null) { "Classpath input $file contains reserved generated entry $reserved" }
+        }
     }
 
     fun ancestors(name: String): Set<String> = closures.getOrPut(name) {
@@ -79,7 +114,13 @@ internal class ClassFiles(
         JarFile(file, false, ZipFile.OPEN_READ, version)
     }
 
-    override fun close() = jars.values.forEach(JarFile::close)
+    override fun close() {
+        try {
+            jars.values.forEach(JarFile::close)
+        } finally {
+            platform?.close()
+        }
+    }
 }
 
 internal fun ClassNode.parents(): List<String> = (listOfNotNull(superName) + interfaces).map(String::binaryName)
@@ -89,4 +130,33 @@ internal fun String.internalName(): String = replace('.', '/')
 private fun ClassReader.read(): ClassNode = ClassNode(Opcodes.ASM9).also { node ->
     accept(node, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES or
         if (className.endsWith("Kt")) 0 else ClassReader.SKIP_CODE)
+}
+
+/** Uses the selected toolchain's runtime image even when Gradle itself runs on a different JDK. */
+internal class PlatformClasses(home: File, feature: Int) : AutoCloseable {
+    private val image = run {
+        val release = Properties().apply { home.resolve("release").inputStream().use(::load) }
+        val version = release.getProperty("JAVA_VERSION").trim('"')
+        require(Runtime.Version.parse(version).feature() == feature) {
+            "Selected JDK $home has feature ${Runtime.Version.parse(version).feature()}, expected $feature"
+        }
+        FileSystems.newFileSystem(URI.create("jrt:/"), mapOf("java.home" to home.absolutePath))
+    }
+    private val packages = mutableMapOf<String, List<Path>>()
+
+    fun bytes(path: String): ByteArray? {
+        val packageName = path.substringBeforeLast('/', "").replace('/', '.')
+        if (packageName.isEmpty()) return null
+        val modules = packages.getOrPut(packageName) {
+            val location = image.getPath("/packages", packageName)
+            if (!Files.isDirectory(location)) emptyList() else Files.list(location).use { modules ->
+                modules.map { image.getPath("/modules", it.fileName.toString()) }.sorted().toList()
+            }
+        }
+        return modules.firstNotNullOfOrNull { module ->
+            module.resolve(path).takeIf(Files::isRegularFile)?.let(Files::readAllBytes)
+        }
+    }
+
+    override fun close() = image.close()
 }

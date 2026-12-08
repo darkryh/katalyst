@@ -62,7 +62,13 @@ data class PlanRoute(
 
 /** Compact startup descriptor. The human/IDE-readable graph is generated separately. */
 object PlanFormat {
-    const val VERSION = 5
+    const val VERSION = 6
+    /** Version of the generated dispatch, helper and contributor contract consumed by this runtime. */
+    const val GENERATED_ABI = 1
+    private const val MAX_BYTES = 8 * 1024 * 1024
+    private const val MAX_RECORDS = 250_000
+    private const val MAX_SECTION_BYTES = 2 * 1024 * 1024
+    private const val MAX_ALL_SECTION_BYTES = 4 * 1024 * 1024
     const val NO_CALL_SITE = -1
     const val RESOURCE = "META-INF/katalyst/boot-plan.bin"
     const val GENERATED_PACKAGE = "io.github.darkryh.katalyst.aot.generated"
@@ -75,6 +81,7 @@ object PlanFormat {
 
     fun write(output: DataOutputStream, plan: PlanData): Unit = with(output) {
         writeInt(VERSION)
+        writeInt(GENERATED_ABI)
         writeNullable(plan.mainClass)
         writeBoolean(plan.testPlan)
         writeStrings(plan.roots)
@@ -83,6 +90,12 @@ object PlanFormat {
         writeStrings(plan.classpath.dependencies)
         writeUTF(plan.classpath.archive)
         writeUTF(plan.classpath.archiveNote)
+        writeStrings(plan.classpath.applicationEntries)
+        writeUTF(plan.classpath.applicationPayload)
+        writeList(plan.classpath.manifestEdges.entries.toList()) { (signature, edges) ->
+            writeUTF(signature)
+            writeStrings(edges)
+        }
         writeList(plan.categories.entries.toList()) { (key, value) ->
             writeUTF(key)
             writeStrings(value)
@@ -127,40 +140,94 @@ object PlanFormat {
         }
     }
 
-    fun read(input: DataInputStream): PlanData = with(input) {
-        val version = readInt()
-        require(version == VERSION) { "plan SPI version $version, expected $VERSION" }
-        val mainClass = readNullable()
-        val testPlan = readBoolean()
-        PlanData(
-            roots = readStrings(),
-            javaVersion = readInt(),
-            classpath = ClasspathSeal(readUTF(), readStrings(), readUTF(), readUTF()),
-            categories = readList { readUTF() to readStrings() }.toMap(),
-            components = readList {
-                PlanComponent(
-                    readUTF(), readStrings(), readStrings(), readStrings(), readBoolean(), readBoolean(),
-                    readList {
-                        PlanDependency(readUTF(), readNullable(), readNullable(), readBoolean(), readBoolean(),
-                            readBoolean(), readBoolean())
-                    },
-                    readNullable(), readInt(), readNullable(), readBoolean(),
-                )
-            },
-            order = readStrings(),
-            tables = readStrings(),
-            configs = readStrings(),
-            routes = readList { PlanRoute(readUTF(), readUTF(), readUTF(), readInt(), readBoolean(), readInt()) },
-            configBinders = readList { readInt() },
-            sections = readList {
-                val id = readUTF()
-                val size = readInt()
-                require(size in 0..64_000_000) { "Invalid plan section size: $size" }
-                id to ByteArray(size).also(::readFully)
-            }.toMap(),
-            mainClass = mainClass,
-            testPlan = testPlan,
-        )
+    /** Decodes and validates a complete plan within fixed aggregate byte and record budgets. */
+    fun read(input: DataInputStream): PlanData {
+        val bounded = BoundedData(input, "boot plan", MAX_BYTES, MAX_RECORDS)
+        with(bounded.input) {
+            val version = readInt()
+            require(version == VERSION) { "plan format version $version, expected $VERSION" }
+            checkGeneratedAbi(readInt())
+            val mainClass = readNullable()
+            val testPlan = readBoolean()
+            fun strings() = bounded.list(::readUTF)
+            var sectionBudget = MAX_ALL_SECTION_BYTES
+            val plan = PlanData(
+                roots = strings(),
+                javaVersion = readInt(),
+                classpath = ClasspathSeal(
+                    readUTF(), strings(), readUTF(), readUTF(), strings(), readUTF(), bounded.named(::strings),
+                ),
+                categories = bounded.named(::strings),
+                components = bounded.list {
+                    PlanComponent(
+                        readUTF(), strings(), strings(), strings(), readBoolean(), readBoolean(),
+                        bounded.list {
+                            PlanDependency(readUTF(), readNullable(), readNullable(), readBoolean(), readBoolean(),
+                                readBoolean(), readBoolean())
+                        },
+                        readNullable(), readInt(), readNullable(), readBoolean(),
+                    )
+                },
+                order = strings(),
+                tables = strings(),
+                configs = strings(),
+                routes = bounded.list { PlanRoute(readUTF(), readUTF(), readUTF(), readInt(), readBoolean(), readInt()) },
+                configBinders = bounded.list(::readInt),
+                sections = bounded.named {
+                    val size = readInt()
+                    require(size in 0..minOf(MAX_SECTION_BYTES, sectionBudget)) { "Invalid plan section size: $size" }
+                    sectionBudget -= size
+                    bounded.bytes(size)
+                },
+                mainClass = mainClass,
+                testPlan = testPlan,
+            )
+            bounded.complete()
+            validate(plan)
+            return plan
+        }
+    }
+
+    internal fun checkGeneratedAbi(version: Int) {
+        require(version == GENERATED_ABI) { "generated AOT ABI version $version, expected $GENERATED_ABI. Rebuild the plan." }
+    }
+
+    private fun validate(plan: PlanData) {
+        require(plan.roots == DiscoveryRules.roots(plan.roots)) { "Invalid or unordered plan roots" }
+        require(plan.testPlan || (plan.roots.isNotEmpty() && !plan.mainClass.isNullOrBlank())) { "Missing production launch identity" }
+        require(plan.javaVersion >= 21) { "Invalid plan JVM feature ${plan.javaVersion}" }
+        val app = plan.classpath.applicationEntries.toSet()
+        val dependencies = plan.classpath.dependencies.toSet()
+        require(plan.classpath.manifestEdges.all { (signature, edges) ->
+            signature.startsWith("jar:") && (signature in app || signature in dependencies) &&
+                edges.isNotEmpty() && edges.none(String::isBlank)
+        }) { "Invalid plan manifest edge references" }
+        val components = plan.components.map { it.name }.requireUnique("plan component")
+        val categoryNames = DiscoveryRules.categories.map { it.id }.toSet()
+        require(plan.categories.keys == categoryNames) { "Invalid plan categories" }
+        val members = plan.categories.values.flatMap { it.requireUnique("plan category member") }.toSet()
+        require(members == components) { "Plan categories reference different components" }
+        val order = plan.order.requireUnique("plan registration order entry")
+        require(if (plan.testPlan) order.isEmpty() else order == plan.components.filter { it.graph }.map { it.name }.toSet()) {
+            "Plan registration order references different eager components"
+        }
+        plan.tables.requireUnique("plan table")
+        plan.configs.requireUnique("plan configuration")
+        require(plan.configs.size == plan.configBinders.size) { "Plan configuration and binder counts differ" }
+        plan.routes.map { Triple(it.owner, it.name, it.descriptor) }.requireUnique("plan route")
+        require(plan.components.all { (it.factory == NO_CALL_SITE || (it.instantiable && it.fallback == null)) &&
+            (!it.instantiable || it.constructorDescriptor != null || it.factory == NO_CALL_SITE) }) {
+            "Invalid plan constructor call site"
+        }
+        checkSites(plan.components.map { it.factory }, "constructor")
+        checkSites(plan.routes.map { it.installer }, "route")
+        checkSites(plan.configBinders, "config binder")
+    }
+
+    private fun checkSites(sites: List<Int>, label: String) {
+        val direct = sites.filter { it != NO_CALL_SITE }
+        val unique = direct.requireUnique("$label call site")
+        require(unique.all { it in 0 until direct.size }) { "Invalid $label call-site index" }
     }
 
     private inline fun <T> DataOutputStream.writeList(values: List<T>, write: (T) -> Unit) {
@@ -168,14 +235,7 @@ object PlanFormat {
         values.forEach(write)
     }
 
-    private inline fun <T> DataInputStream.readList(read: () -> T): List<T> {
-        val count = readInt()
-        require(count in 0..1_000_000) { "Invalid plan record count: $count" }
-        return List(count) { read() }
-    }
-
     private fun DataOutputStream.writeStrings(values: List<String>) = writeList(values, ::writeUTF)
-    private fun DataInputStream.readStrings() = readList(::readUTF)
     private fun DataOutputStream.writeNullable(value: String?) {
         writeBoolean(value != null)
         if (value != null) writeUTF(value)
