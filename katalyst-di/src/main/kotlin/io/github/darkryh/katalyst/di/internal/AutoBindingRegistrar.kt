@@ -571,15 +571,29 @@ class AutoBindingRegistrar(
             .asSequence()
             .filter { typeName -> typeName.endsWith("Kt") && packages.any { typeName.startsWith(it) } }
             .forEach { typeName ->
+                // One ASM pass per class file answers "could this class hold a route function?" and
+                // collects the DSL calls of every route-shaped method. Classes that cannot are never
+                // loaded. A class file that cannot be read keeps the load-and-reflect behaviour.
+                val scan = RouteClassScanner.scan(typeName, classLoader)
+                if (scan != null && !scan.hasRouteShapedMethod) return@forEach
+
                 runCatching { Class.forName(typeName, false, classLoader) }
                     .onSuccess { clazz ->
-                        clazz.declaredMethods
-                            .filterTo(methods) { method ->
+                        val found = clazz.declaredMethods
+                            .filter { method ->
                                 method.parameterTypes.isNotEmpty() &&
                                     Modifier.isStatic(method.modifiers) &&
                                     (Route::class.java.isAssignableFrom(method.parameterTypes[0]) ||
                                         Application::class.java.isAssignableFrom(method.parameterTypes[0]))
                             }
+                        if (scan != null) {
+                            found.forEach { method ->
+                                scan.dslCallsByMethod[method.name + Type.getMethodDescriptor(method)]?.let {
+                                    methodDslCallCache.get(clazz).putIfAbsent(method.name + Type.getMethodDescriptor(method), it)
+                                }
+                            }
+                        }
+                        methods.addAll(found)
                     }
                     .onFailure { error ->
                         logger.debug("Failed to examine class {} for route functions: {}", typeName, error.message)

@@ -77,6 +77,7 @@ class BootClasspathIndex private constructor(
         }
     }
 
+    @KatalystInternalApi
     companion object {
         private val built = AtomicInteger(0)
         private val live = AtomicInteger(0)
