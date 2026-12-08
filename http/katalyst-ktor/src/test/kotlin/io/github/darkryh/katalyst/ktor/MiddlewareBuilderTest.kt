@@ -18,6 +18,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -182,6 +183,62 @@ class MiddlewareBuilderTest {
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals("native", response.bodyAsText())
         assertEquals(listOf("native-before:/native", "route", "native-after:200 OK"), events)
+    }
+
+    @Test
+    fun `only entered middleware receive exception hooks in reverse order`() = testApplication {
+        val calls = mutableListOf<String>()
+        application {
+            katalystMiddleware {
+                for (name in listOf("first", "second", "third")) use(object : Middleware {
+                    override suspend fun process(request: ApplicationRequest): MiddlewareResult {
+                        calls += "enter-$name"
+                        if (name == "second") error("failed")
+                        return MiddlewareResult.Continue
+                    }
+                    override suspend fun onException(call: ApplicationCall, cause: Throwable): Boolean {
+                        calls += "exception-$name"
+                        return name == "first"
+                    }
+                })
+            }
+        }
+        client.get("/")
+        assertEquals(listOf("enter-first", "enter-second", "exception-second", "exception-first"), calls)
+    }
+
+    @Test
+    fun `cancellation from exception hook escapes without consulting outer hook`() = testApplication {
+        val cancelled = CancellationException("hook cancelled")
+        var outerCalled = false
+        var escaped: CancellationException? = null
+        application {
+            intercept(ApplicationCallPipeline.Monitoring) {
+                try {
+                    proceed()
+                } catch (cause: CancellationException) {
+                    escaped = cause
+                    throw cause
+                }
+            }
+            katalystMiddleware {
+                use(object : Middleware {
+                    override suspend fun process(request: ApplicationRequest) = MiddlewareResult.Continue
+                    override suspend fun onException(call: ApplicationCall, cause: Throwable): Boolean {
+                        outerCalled = true
+                        return true
+                    }
+                })
+                use(object : Middleware {
+                    override suspend fun process(request: ApplicationRequest) = error("request failed")
+                    override suspend fun onException(call: ApplicationCall, cause: Throwable): Boolean =
+                        throw cancelled
+                })
+            }
+        }
+        client.get("/")
+        assertSame(cancelled, escaped)
+        assertFalse(outerCalled)
     }
 
     private class TestMiddleware(

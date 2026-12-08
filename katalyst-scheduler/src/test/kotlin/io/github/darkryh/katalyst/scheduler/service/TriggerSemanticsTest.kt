@@ -21,6 +21,8 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertFailsWith
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -90,6 +92,15 @@ class TriggerSemanticsTest {
         } finally {
             service.stop()
         }
+    }
+
+    @Test
+    fun `sub millisecond and infinite intervals fail before scheduling`() = schedulerTest { service ->
+        val config = ScheduleConfig(taskName = "invalid-interval")
+        assertFailsWith<IllegalArgumentException> { service.schedule(config, {}, 1.nanoseconds) }
+        assertFailsWith<IllegalArgumentException> { service.schedule(config, {}, Duration.INFINITE) }
+        assertFailsWith<IllegalArgumentException> { service.scheduleFixedDelay(config, {}, 1.nanoseconds) }
+        assertFailsWith<IllegalArgumentException> { service.scheduleFixedDelay(config, {}, Duration.INFINITE) }
     }
 
     // ---------------------------------------------------------------- fixedRate
@@ -293,6 +304,45 @@ class TriggerSemanticsTest {
 
             runCurrent()
             assertEquals(listOf(fifteenMinutes), fires)
+        }
+
+    @Test
+    fun `cron overlap fires the first occurrence only`() =
+        schedulerTest(base = Instant.parse("2026-11-01T05:00:00Z").toEpochMilli()) { service ->
+            val fires = mutableListOf<Long>()
+            service.scheduleCron(
+                ScheduleConfig(taskName = "overlap", timeZone = ZoneId.of("America/New_York")),
+                { fires += testScheduler.currentTime }, CronExpression("0 30 1 * * ?"),
+            )
+            advanceTimeBy(2 * 60 * 60 * 1000L)
+            runCurrent()
+            assertEquals(listOf(30 * 60 * 1000L), fires)
+        }
+
+    @Test
+    fun `cron registered in second overlap offset skips past first occurrence`() =
+        schedulerTest(base = Instant.parse("2026-11-01T06:00:00Z").toEpochMilli()) { service ->
+            val fires = mutableListOf<Long>()
+            service.scheduleCron(
+                ScheduleConfig(taskName = "second-overlap", timeZone = ZoneId.of("America/New_York")),
+                { fires += testScheduler.currentTime }, CronExpression("0 30 1 * * ?"),
+            )
+            advanceTimeBy(2 * 60 * 60 * 1000L)
+            runCurrent()
+            assertEquals(emptyList(), fires)
+        }
+
+    @Test
+    fun `cron shifts spring gap forward`() =
+        schedulerTest(base = Instant.parse("2026-03-08T06:00:00Z").toEpochMilli()) { service ->
+            val fires = mutableListOf<Long>()
+            service.scheduleCron(
+                ScheduleConfig(taskName = "gap", timeZone = ZoneId.of("America/New_York")),
+                { fires += testScheduler.currentTime }, CronExpression("0 30 2 * * ?"),
+            )
+            advanceTimeBy(90 * 60 * 1000L)
+            runCurrent()
+            assertEquals(listOf(90 * 60 * 1000L), fires)
         }
 
     @Test

@@ -3,7 +3,9 @@ package io.github.darkryh.katalyst.events.bus
 import io.github.darkryh.katalyst.events.DomainEvent
 import io.github.darkryh.katalyst.events.EventHandler
 import io.github.darkryh.katalyst.events.bus.exception.EventPublishingException
+import io.github.darkryh.katalyst.transactions.context.isInTransactionContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -12,13 +14,15 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.supervisorScope
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
-import java.util.Collections
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.reflect.KClass
 import kotlin.reflect.full.safeCast
 import kotlin.system.measureTimeMillis
@@ -29,7 +33,7 @@ import kotlin.system.measureTimeMillis
  * This is the core local event distribution engine. It:
  * - Manages subscriptions of event handlers
  * - Publishes events to all interested handlers asynchronously
- * - Executes handlers in parallel with proper error handling
+ * - Executes synchronous and transactional handlers in order, and other handlers in parallel
  * - Delivers an event to every handler whose registered type accepts it (exact type, sealed parent,
  *   abstract/open base class, interface, or `DomainEvent` catch-all), exactly once per handler
  * - Provides interceptor extension points
@@ -43,7 +47,7 @@ import kotlin.system.measureTimeMillis
  *     ↓
  * Find handlers for event type
  *     ↓
- * Launch handlers async (parallel)
+ * Run handlers sequentially or in parallel, depending on mode and context
  *     ↓
  * Wait for all to complete (supervisorScope)
  *     ↓
@@ -62,7 +66,7 @@ import kotlin.system.measureTimeMillis
  * - Handler exceptions are caught and logged
  * - Handler failures don't affect other handlers
  * - Interceptor exceptions are caught and logged
- * - Errors don't propagate to callers
+ * - Handler failures propagate to callers as an aggregate after all handlers finish
  *
  * @param dispatcher CoroutineDispatcher for handler execution (default: Dispatchers.Default)
  * @param interceptors List of interceptors for extending functionality (default: empty)
@@ -329,7 +333,7 @@ class ApplicationEventBus(
     }
 
     /**
-     * Internal: Publish event to all handlers asynchronously.
+     * Publish to all handlers, isolating each handler's cancellation from its publisher.
      *
      * Uses supervisorScope to ensure all handlers execute even if some fail.
      */
@@ -343,32 +347,35 @@ class ApplicationEventBus(
 
         logger.debug("Publishing event {} to {} handler(s)", event.eventType(), handlers.size)
 
-        val failures = Collections.synchronizedList(mutableListOf<HandlerFailure>())
+        val failures = mutableListOf<HandlerFailure>()
 
-        // supervisorScope ensures that if one handler fails, others still execute
+        val publisherContext = currentCoroutineContext()
+        val sequential = publisherContext.isInTransactionContext() ||
+            getHandlerConfig(event).handlingMode == EventHandlingMode.SYNC_BEFORE_COMMIT
+        fun recordFailure(handler: RegisteredHandler, error: Exception) {
+            logger.error("Event handler failed for {}: {}", event.eventType(), handler.handlerClassName, error)
+            failures.add(HandlerFailure(handler.handlerClassName, error))
+        }
+
         supervisorScope {
-            handlers.forEach { handler ->
-                launch(dispatcher) {
-                    try {
-                        handler.invoker(event)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        logger.error(
-                            "Event handler failed for {}: {}",
-                            event.eventType(),
-                            e.message,
-                            e
-                        )
-                        failures.add(
-                            HandlerFailure(
-                                handlerClass = handler.handlerClassName,
-                                exception = e
-                            )
-                        )
-                    }
+            suspend fun awaitHandler(handler: RegisteredHandler, task: Deferred<Unit>) {
+                try {
+                    task.await()
+                } catch (e: CancellationException) {
+                    publisherContext.ensureActive()
+                    recordFailure(handler, e)
+                } catch (e: Exception) {
+                    recordFailure(handler, e)
                 }
             }
+            val tasks = handlers.map { handler ->
+                val task = async(if (sequential) EmptyCoroutineContext else dispatcher) {
+                    handler.invoker(event)
+                }
+                if (sequential) awaitHandler(handler, task)
+                handler to task
+            }
+            if (!sequential) tasks.forEach { (handler, task) -> awaitHandler(handler, task) }
         }
 
         return HandlerExecutionReport(

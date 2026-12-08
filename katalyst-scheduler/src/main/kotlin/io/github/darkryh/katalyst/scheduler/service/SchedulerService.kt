@@ -85,7 +85,7 @@ class SchedulerService internal constructor(
         task: suspend () -> Unit,
         fixedRate: Duration
     ): SchedulerJobHandle {
-        require(!fixedRate.isNegative()) { "fixedRate must be >= 0" }
+        require(fixedRate.isFinite() && (fixedRate == Duration.ZERO || fixedRate.inWholeMilliseconds >= 1)) { "fixedRate must be zero or a finite duration of at least 1 ms" }
 
         logger.debug("Scheduling task '{}' with initial delay: {}, fixed rate: {}, tags: {}",
             config.taskName, config.initialDelay, fixedRate, config.tags)
@@ -160,7 +160,7 @@ class SchedulerService internal constructor(
         task: suspend () -> Unit,
         fixedDelay: Duration
     ): SchedulerJobHandle {
-        require(fixedDelay > Duration.Companion.ZERO) { "fixedDelay must be > 0" }
+        require(fixedDelay.isFinite() && fixedDelay.inWholeMilliseconds >= 1) { "fixedDelay must be a finite duration of at least 1 ms" }
 
         logger.info("Scheduling fixed delay task '{}' with initial delay: {}, fixed delay: {}, tags: {}",
             config.taskName, config.initialDelay, fixedDelay, config.tags)
@@ -207,7 +207,8 @@ class SchedulerService internal constructor(
      * The expression is evaluated against the wall clock of [ScheduleConfig.timeZone], not the JVM
      * default zone, so a job configured for `Europe/Madrid` fires at Madrid's 02:00 wherever the
      * process happens to run. [ScheduleConfig.initialDelay] still applies before the first
-     * evaluation.
+     * evaluation. During a daylight-saving overlap each local time fires only at its first offset;
+     * a time in a daylight-saving gap shifts forward by the gap.
      *
      * Uses a single long-running job that is efficient and easy to cancel.
      *
@@ -241,7 +242,10 @@ class SchedulerService internal constructor(
                 val zoned = ZonedDateTime.now(clock.withZone(config.timeZone))
                 val evaluateAfter = lastScheduled?.takeIf { it.isAfter(zoned.toLocalDateTime()) }
                     ?: zoned.toLocalDateTime()
-                val nextExecution = cronExpression.nextExecutionAfter(evaluateAfter)
+                var nextExecution = cronExpression.nextExecutionAfter(evaluateAfter)
+                while (!nextExecution.atZone(config.timeZone).toInstant().isAfter(zoned.toInstant())) {
+                    nextExecution = cronExpression.nextExecutionAfter(nextExecution)
+                }
                 lastScheduled = nextExecution
 
                 // `atZone` resolves the two zone rule edge cases for us: a local time that falls in

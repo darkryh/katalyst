@@ -1,7 +1,7 @@
 package io.github.darkryh.katalyst.events.bus.deduplication
 
 import org.slf4j.LoggerFactory
-import java.util.concurrent.ConcurrentHashMap
+import java.util.TreeMap
 
 /**
  * Stores information about published events to prevent duplicate publishing.
@@ -39,6 +39,20 @@ interface EventDeduplicationStore {
     suspend fun markAsPublished(eventId: String, publishedAtMillis: Long = System.currentTimeMillis())
 
     /**
+     * Claims an event for delivery. The default check-then-mark is best effort.
+     * Custom stores must override both [tryClaim] and [releaseClaim] for atomic
+     * cross-publisher delivery guarantees and recovery after failed delivery.
+     */
+    suspend fun tryClaim(eventId: String): Boolean {
+        if (isEventPublished(eventId)) return false
+        markAsPublished(eventId)
+        return true
+    }
+
+    /** Releases a claim after failed delivery. The default cannot undo a published marker. */
+    suspend fun releaseClaim(eventId: String) {}
+
+    /**
      * Delete old published event records for cleanup.
      *
      * Call this periodically to prevent memory growth. For example, delete
@@ -60,7 +74,7 @@ interface EventDeduplicationStore {
 /**
  * In-memory implementation of EventDeduplicationStore.
  *
- * Thread-safe using ConcurrentHashMap. Suitable for single-node systems.
+ * Thread-safe and suitable for single-node systems.
  * For distributed systems, consider using a persistent store (database, Redis).
  */
 class InMemoryEventDeduplicationStore(
@@ -70,9 +84,12 @@ class InMemoryEventDeduplicationStore(
 
     private val logger = LoggerFactory.getLogger(InMemoryEventDeduplicationStore::class.java)
 
-    // Map of event ID to publication timestamp (millis)
-    private val publishedEvents = ConcurrentHashMap<String, Long>()
     private val evictionLock = Any()
+    private val publishedEvents = LinkedHashMap<String, Long>()
+    // Insertion order doubles as expiry order until a caller supplies an earlier timestamp.
+    private var timestampIndex: TreeMap<Long, MutableSet<String>>? = null
+    private var latestTimestamp = Long.MIN_VALUE
+    private val claims = mutableSetOf<String>()
 
     init {
         require(maxEntries > 0) { "maxEntries must be positive" }
@@ -80,7 +97,7 @@ class InMemoryEventDeduplicationStore(
     }
 
     override suspend fun isEventPublished(eventId: String): Boolean {
-        val isPublished = publishedEvents.containsKey(eventId)
+        val isPublished = synchronized(evictionLock) { publishedEvents.containsKey(eventId) || eventId in claims }
         if (isPublished) {
             logger.debug("Event dedup check: {} - Already published", eventId)
         }
@@ -89,43 +106,80 @@ class InMemoryEventDeduplicationStore(
 
     override suspend fun markAsPublished(eventId: String, publishedAtMillis: Long) {
         synchronized(evictionLock) {
-            publishedEvents[eventId] = publishedAtMillis
-            if (publishedEvents.size > maxEntries) {
-                val expiry = publishedAtMillis - retentionMillis
-                publishedEvents.entries.removeIf { it.value < expiry }
+            claims.remove(eventId)
+            publishedEvents[eventId]?.let { removePublished(eventId, it) }
+            if (timestampIndex == null && publishedAtMillis < latestTimestamp) {
+                timestampIndex = TreeMap<Long, MutableSet<String>>().also { index ->
+                    for ((id, timestamp) in publishedEvents) {
+                        index.getOrPut(timestamp) { mutableSetOf() }.add(id)
+                    }
+                }
             }
-            while (publishedEvents.size > maxEntries) {
-                val oldest = publishedEvents.entries.minByOrNull { it.value } ?: break
-                publishedEvents.remove(oldest.key, oldest.value)
+            publishedEvents[eventId] = publishedAtMillis
+            latestTimestamp = maxOf(latestTimestamp, publishedAtMillis)
+            timestampIndex?.getOrPut(publishedAtMillis) { mutableSetOf() }?.add(eventId)
+            if (publishedEvents.size > maxEntries) {
+                val expiry = publishedAtMillis.coerceAtLeast(Long.MIN_VALUE + retentionMillis) - retentionMillis
+                deleteExpired(expiry)
+                while (publishedEvents.size > maxEntries) {
+                    val oldest = publishedEvents.entries.iterator().next()
+                    removePublished(oldest.key, oldest.value)
+                }
             }
         }
         logger.debug("Event marked as published: {} (timestamp: {})", eventId, publishedAtMillis)
     }
 
-    override suspend fun deletePublishedBefore(beforeMillis: Long): Int {
-        var deletedCount = 0
-
-        for (entry in publishedEvents.entries) {
-            val publishedAt = entry.value
-            if (publishedAt >= beforeMillis) continue
-
-            // Compare-and-remove against the timestamp we just observed - the same discipline the
-            // eviction path in markAsPublished() uses. A key-only remove() would drop the entry even
-            // if another thread re-marked the event with a FRESH timestamp in between, making
-            // isEventPublished() report false for an event that was just published: the exact
-            // duplicate-publish this store exists to prevent.
-            if (publishedEvents.remove(entry.key, publishedAt)) deletedCount++
-        }
-
-        if (deletedCount > 0) {
-            logger.info("Cleaned up {} old published event records", deletedCount)
-        }
-        return deletedCount
+    override suspend fun tryClaim(eventId: String): Boolean = synchronized(evictionLock) {
+        if (publishedEvents.containsKey(eventId)) false else claims.add(eventId)
     }
 
-    override suspend fun getPublishedCount(): Int {
-        return publishedEvents.size
+    override suspend fun releaseClaim(eventId: String) {
+        synchronized(evictionLock) { claims.remove(eventId) }
     }
+
+    // Both indexes are updated under the same lock, and removal checks the indexed timestamp.
+    private fun removePublished(eventId: String, timestamp: Long): Boolean {
+        if (!publishedEvents.remove(eventId, timestamp)) return false
+        timestampIndex?.let { index ->
+            val ids = index.getValue(timestamp)
+            ids.remove(eventId)
+            if (ids.isEmpty()) index.remove(timestamp)
+        }
+        return true
+    }
+
+    private fun deleteExpired(beforeMillis: Long): Int {
+        var count = 0
+        val index = timestampIndex
+        if (index == null) {
+            val iterator = publishedEvents.entries.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().value >= beforeMillis) break
+                iterator.remove()
+                count++
+            }
+        } else {
+            while (true) {
+                val oldest = index.firstEntry() ?: break
+                if (oldest.key >= beforeMillis) break
+                val ids = index.pollFirstEntry().value
+                for (id in ids) if (publishedEvents.remove(id, oldest.key)) count++
+            }
+        }
+        if (publishedEvents.isEmpty()) {
+            timestampIndex = null
+            latestTimestamp = Long.MIN_VALUE
+        }
+        return count
+    }
+
+    override suspend fun deletePublishedBefore(beforeMillis: Long): Int =
+        synchronized(evictionLock) { deleteExpired(beforeMillis) }
+
+    override suspend fun getPublishedCount(): Int =
+        synchronized(evictionLock) { publishedEvents.size }
+
 }
 
 /**
@@ -135,6 +189,8 @@ class InMemoryEventDeduplicationStore(
  * you want events to be published multiple times.
  */
 class NoOpEventDeduplicationStore : EventDeduplicationStore {
+
+    override suspend fun tryClaim(eventId: String): Boolean = true
 
     override suspend fun isEventPublished(eventId: String): Boolean = false
 
