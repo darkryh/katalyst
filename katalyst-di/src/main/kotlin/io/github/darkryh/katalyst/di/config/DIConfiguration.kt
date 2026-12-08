@@ -1,6 +1,7 @@
 package io.github.darkryh.katalyst.di.config
 
 import io.github.darkryh.katalyst.config.DatabaseConfig
+import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
 import io.github.darkryh.katalyst.scanner.scanner.ReflectionsTypeScanner
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
@@ -233,7 +234,11 @@ internal fun bootstrapKatalystContainerInternal(
             scanPackages,
             enabledFeatureIds = features.map { it.id }.toSet(),
         )
-        orchestrator.registerAllWithValidation()
+        val persistenceBindings = modules.flatMap { it.definitions }
+            .filter { it.qualifier == null && it.type in KnownPlatformTypes.persistenceContracts }
+            .map { it.type }
+            .toSet()
+        orchestrator.registerAllWithValidation(persistenceBindings)
         logger.info("ComponentRegistrationOrchestrator completed with full validation")
         BootstrapProgress.completeLifecycle(
             BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION,

@@ -19,6 +19,9 @@ class YamlTypedBindingTest {
         val mode: Mode,
         val optional: String?,
         val fallback: Int = 7,
+        val banner: String = "default banner",
+        val substitutedBanner: String = "default banner",
+        val emptyEnvBanner: String = "default banner",
     )
 
     @Test
@@ -29,11 +32,11 @@ class YamlTypedBindingTest {
                 environmentReader = { null },
                 propertyReader = { null },
             ),
-            EnvironmentVariableSubstitutor(envProvider = { null }),
+            EnvironmentVariableSubstitutor(envProvider = { if (it == "KATALYST_EMPTY_BANNER") "" else null }),
         )
         val labels = listOf("first", "second")
         assertEquals(
-            Settings(labels, labels, 30.seconds, 30.seconds, Mode.FAST, null),
+            Settings(labels, labels, 30.seconds, 30.seconds, Mode.FAST, null, banner = ""),
             ConfigBinder.bind(Settings::class, source),
         )
     }

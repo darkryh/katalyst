@@ -15,10 +15,15 @@ import kotlin.reflect.KClass
  * Keeping this in one place avoids string drift across analyzer call sites.
  */
 internal object KnownPlatformTypes {
-    val alwaysAvailableContracts: Set<KClass<*>> = setOf(
+    val persistenceContracts: Set<KClass<*>> = setOf(
         DatabaseFactory::class,
         SqlExecutor::class,
         DatabaseTransactionManager::class,
+    )
+
+    const val persistenceHint = "Configure persistence with database { } in katalystApplication."
+
+    val alwaysAvailableContracts: Set<KClass<*>> = setOf(
         ConfigProvider::class,
         EventBus::class,
         KatalystContainer::class

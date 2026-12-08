@@ -85,7 +85,7 @@ class YamlConfigurationSource(
             // here would substitute during parsing and then again below: a value resolved on
             // the first pass that contains a literal `${...}` (e.g. a password `abc${d}ef`)
             // would be re-expanded on the second pass into `abcef` — silent corruption.
-            data = substitutor.substitute(profileLoader.loadRawConfiguration())
+            data = substitutor.substituteConfig(profileLoader.loadRawConfiguration())
             log.info("✓ Configuration loaded successfully (${data.size} keys)")
         } catch (e: Exception) {
             throw ConfigException("Failed to load YAML configuration: ${e.message}", e)
