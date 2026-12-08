@@ -78,7 +78,11 @@ val starterBoundaryChecks = starterBoundaries.map { (projectPath, forbiddenModul
     evaluationDependsOn(projectPath)
     val runtimeClasspath = project(projectPath).configurations.named("runtimeClasspath")
 
-    tasks.register("validate${starterName.split('-').joinToString("") { it.replaceFirstChar(Char::uppercase) }}Boundary") {
+    tasks.register(
+        "validate${
+            starterName.split('-').joinToString("") { it.replaceFirstChar(Char::uppercase) }
+        }Boundary"
+    ) {
         group = "verification"
         description = "Verifies optional feature modules do not leak into $starterName"
         inputs.files(runtimeClasspath)
