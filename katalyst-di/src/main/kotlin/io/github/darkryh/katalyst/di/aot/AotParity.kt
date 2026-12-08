@@ -10,6 +10,7 @@ import io.github.darkryh.katalyst.di.extension.ExtensionPoints
 import io.github.darkryh.katalyst.di.feature.KatalystBeanEngine
 import io.github.darkryh.katalyst.di.internal.AutoBindingRegistrar
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
+import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.di.internal.ComponentRegistrationOrchestrator
 import io.github.darkryh.katalyst.di.internal.constructionPlanOf
 import io.github.darkryh.katalyst.di.internal.mayDeclareWellKnownProperty
@@ -45,10 +46,9 @@ interface AotSectionParity {
 object AotParity {
     @JvmStatic
     fun main(args: Array<String>) {
-        val plan = LoadedPlan.load()
+        val plan = LoadedPlan.load(args.takeIf { it.isNotEmpty() }?.let { DiscoveryRules.roots(it.asList()) })
         val data = plan.data
         val roots = if (args.isEmpty()) data.roots.toTypedArray() else args
-        require(roots.toSet() == data.roots.toSet()) { "Requested packages do not match the plan: ${data.roots}" }
         val engine = Proxy.newProxyInstance(
             javaClass.classLoader, arrayOf(KatalystBeanEngine::class.java),
         ) { _, method, _ -> error("Parity discovery attempted to use the bean engine: ${method.name}") } as KatalystBeanEngine

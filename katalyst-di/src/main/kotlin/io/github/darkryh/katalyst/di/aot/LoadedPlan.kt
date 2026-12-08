@@ -15,6 +15,8 @@ import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.discovery.model.PlanComponent
 import io.github.darkryh.katalyst.discovery.model.PlanData
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
+import io.github.darkryh.katalyst.discovery.model.PlanRelink
+import io.github.darkryh.katalyst.discovery.model.ViewIndex
 import io.github.darkryh.katalyst.discovery.model.PlanRoute
 import org.objectweb.asm.Type
 import org.slf4j.LoggerFactory
@@ -140,11 +142,26 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
     companion object {
         private val logger = LoggerFactory.getLogger("KatalystAot")
 
+        /** Set to `true` by the Gradle plugin on a test task whose plan was generated (opt-in). */
+        const val TEST_PLANS_PROPERTY = "katalyst.aot.test.plans"
+
+        /** The plan for the scan packages actually requested: the plan itself, or its re-link from the indexed facts. */
+        private fun relinked(data: PlanData, roots: List<String>?, loader: ClassLoader): PlanData {
+            if (roots == null || roots == data.roots) return data
+            val started = System.nanoTime()
+            val resource = checkNotNull(loader.getResource(ViewIndex.RESOURCE)) { "plan has no view index for re-linking" }
+            val index = resource.openStream().buffered().use { ViewIndex.read(DataInputStream(it)) }
+            return PlanRelink.relink(data, index, roots).also {
+                logger.debug("Katalyst AOT plan re-linked for {} in {} ms", roots, (System.nanoTime() - started) / 1_000_000.0)
+            }
+        }
+
         fun select(packages: Array<String>, testing: Boolean): LoadedPlan? =
             selectPlan(packages, testing).also(AotPlanAccess::use)
 
         private fun selectPlan(packages: Array<String>, testing: Boolean): LoadedPlan? {
-            if (testing) {
+            // Test bootstraps use runtime discovery unless the build generated a test plan and the run opted in.
+            if (testing && !System.getProperty(TEST_PLANS_PROPERTY).equals("true", true)) {
                 logger.info("Katalyst discovery path: runtime (test bootstrap)")
                 return null
             }
@@ -166,8 +183,10 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
                 logger.info("Katalyst discovery path: runtime ({})", failure.message)
                 return null
             }
-            plan.prefetchClasses()
-            logger.info("Katalyst discovery path: AOT")
+            // `-Dkatalyst.aot.prefetch=false` turns the class pre-loading thread off (diagnostics, one-CPU hosts).
+            if (!System.getProperty("katalyst.aot.prefetch").equals("false", true)) plan.prefetchClasses()
+            logger.info("Katalyst discovery path: AOT" +
+                if (plan.data.roots == DiscoveryRules.roots(packages.asList())) "" else " (re-linked for scan packages ${plan.data.roots})")
             return plan
         }
 
@@ -180,7 +199,7 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
             // classpath (checked below), so a plan packaged inside a dependency can never be selected.
             val resource = checkNotNull(loader.getResource(PlanFormat.RESOURCE)) { "no plan found" }
             val data = resource.openStream().buffered().use { PlanFormat.read(DataInputStream(it)) }
-            check(roots == null || roots == data.roots) {
+            check(roots == null || roots == data.roots || PlanRelink.covers(data.roots, roots)) {
                 "scan packages $roots differ from plan packages ${data.roots}"
             }
             check(Runtime.version().feature() == data.javaVersion) {
@@ -204,21 +223,25 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
                 val sealStart = System.nanoTime()
                 ArchiveSeal.verify(archive)?.let { reason -> error(reason) }
                 logger.debug("Katalyst AOT archive seal checked in {} ms", (System.nanoTime() - sealStart) / 1_000_000.0)
-                return LoadedPlan(data, loader)
+                return LoadedPlan(relinked(data, roots, loader), loader)
             }
-            val (app, dependencies) = split ?: run {
+            val (launched, dependencies) = split ?: run {
                 val origins = checkNotNull(launch)
                 val head = origins.size - dependencyCount
                 check(head > 0) { "runtime classpath is missing plan inputs" }
                 origins.take(head) to origins.drop(head)
             }
+            // Gradle's test worker puts its own bootstrap jar in front of the test classpath; it holds no application classes.
+            val app = if (System.getProperty(TEST_PLANS_PROPERTY).equals("true", true)) {
+                launched.filterNot { it.name == "gradle-worker.jar" }
+            } else launched
             check(planOrigin.canonicalFile in app) { "plan origin is outside the application classpath" }
             val sealStart = System.nanoTime()
             val current = ClasspathSeal.compute(app, dependencies, data.roots)
             logger.debug("Katalyst AOT seal of {} dependencies checked in {} ms", dependencies.size,
                 (System.nanoTime() - sealStart) / 1_000_000.0)
             check(current.matches(data.classpath)) { "runtime classpath differs from the linked application" }
-            return LoadedPlan(data, loader)
+            return LoadedPlan(relinked(data, roots, loader), loader)
         }
     }
 }

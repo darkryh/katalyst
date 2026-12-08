@@ -10,6 +10,7 @@ import kotlin.metadata.KmTypeParameter
 import kotlin.metadata.Visibility
 import kotlin.metadata.declaresDefaultValue
 import kotlin.metadata.isInner
+import kotlin.metadata.isValue
 import kotlin.metadata.isNullable
 import kotlin.metadata.isSecondary
 import kotlin.metadata.isVar
@@ -34,6 +35,10 @@ internal data class ConstructorFacts(
     val defaultsDescriptor: String? = null,
     /** The call site must live in the owner's package (non-public class, or a package-private constructor). */
     val helper: Boolean = false,
+    /** Descriptor of the public synthetic accessor that reaches a private constructor (takes a null `DefaultConstructorMarker`). */
+    val accessorDescriptor: String? = null,
+    /** Parameter indexes that arrive as a value class instance and are passed unboxed (`unbox-impl`). */
+    val unboxed: Set<Int> = emptySet(),
 )
 
 internal class Callables(private val files: ClassFiles) {
@@ -45,22 +50,19 @@ internal class Callables(private val files: ClassFiles) {
     fun constructor(owner: ClassNode): ConstructorFacts? {
         val kotlin = (metadata(owner) as? KotlinClassMetadata.Class)?.kmClass
         val methods = owner.methods.filter { it.name == "<init>" }
-        if (kotlin == null) {
-            val constructor = methods.filterNot { it.access and Opcodes.ACC_SYNTHETIC != 0 }
-                .minByOrNull { Type.getArgumentTypes(it.desc).size } ?: return null
-            val dependencies = Type.getArgumentTypes(constructor.desc).mapIndexed { index, type ->
-                PlanDependency(type.boxedName(), constructor.parameters?.getOrNull(index)?.name, constructor.qualifier(index),
-                    optional = false, nullable = false, open = true)
-            }
-            return ConstructorFacts(constructor.desc, dependencies, "Java constructor")
-        }
+        if (kotlin == null) return javaConstructor(owner, methods)
 
         val constructor = kotlin.constructors.firstOrNull { !it.isSecondary } ?: kotlin.constructors.minByOrNull { candidate ->
             candidate.valueParameters.count { !it.declaresDefaultValue }
         } ?: return null
         val descriptor = requireNotNull(constructor.signature) { "Missing JVM signature for ${owner.name}" }.descriptor
         val method = methods.singleOrNull { it.desc == descriptor }
-        val arguments = Type.getArgumentTypes(descriptor)
+        // A constructor with value-class parameters is described by its public synthetic accessor form
+        // `(..., DefaultConstructorMarker)`; the parameters are the ones before the marker.
+        val accessorForm = method != null && method.access and Opcodes.ACC_SYNTHETIC != 0 &&
+            method.access and Opcodes.ACC_PUBLIC != 0 && descriptor.endsWith(DEFAULT_MARKER + ")V") &&
+            !descriptor.contains("I$DEFAULT_MARKER")
+        val arguments = Type.getArgumentTypes(descriptor).let { if (accessorForm) it.dropLast(1).toTypedArray() else it }
         val receiverOffset = if (kotlin.isInner || owner.access and Opcodes.ACC_ENUM != 0) {
             if (kotlin.isInner) 1 else 2
         } else 0
@@ -74,22 +76,79 @@ internal class Callables(private val files: ClassFiles) {
         val defaultsDescriptor = if (optional) {
             descriptor.removeSuffix(")V") + "I".repeat((dependencies.size + 31) / 32) + DEFAULT_MARKER + ")V"
         } else null
-        val target = if (optional) methods.singleOrNull { it.desc == defaultsDescriptor } else method
+        // A private constructor is reachable (legally, without reflection) through the public synthetic accessor the
+        // Kotlin compiler emits when the class itself, a companion or a nested class calls it.
+        val accessorDescriptor = when {
+            optional -> null
+            accessorForm -> descriptor
+            method != null && method.access and Opcodes.ACC_PRIVATE != 0 -> descriptor.removeSuffix(")V") + DEFAULT_MARKER + ")V"
+            else -> null
+        }
+        val accessor = accessorDescriptor?.let { wanted ->
+            methods.singleOrNull { it.desc == wanted && it.access and Opcodes.ACC_PUBLIC != 0 && it.access and Opcodes.ACC_SYNTHETIC != 0 }
+        }
+        val target = when {
+            optional -> methods.singleOrNull { it.desc == defaultsDescriptor }
+            else -> accessor ?: method
+        }
         val ownerPackage = owner.name.substringBeforeLast('/', "")
         val helper = !owner.isPublic() || target != null && target.access and Opcodes.ACC_PUBLIC == 0
+        // Parameters whose JVM type differs from the requested type: only an unboxable value class is understood.
+        val adapted = arguments.zip(dependencies).withIndex().filter { (_, pair) ->
+            pair.first.boxedName() != pair.second.type
+        }
+        val unboxed = adapted.filter { (index, pair) ->
+            val dependency = pair.second
+            !dependency.optional && !dependency.nullable && !dependency.type.startsWith("[") &&
+                isUnboxable(dependency.type, pair.first) && arguments.size == dependencies.size && index >= 0
+        }.map { it.index }.toSet()
         val fallback = when {
             method == null || target == null && !optional || target != null && target.access and Opcodes.ACC_PRIVATE != 0 ->
                 "JVM access"
             dependencies.any { !accessible(it.type, if (helper) ownerPackage else null) } -> "JVM access"
-            method.access and Opcodes.ACC_SYNTHETIC != 0 -> "synthetic JVM constructor"
+            method.access and Opcodes.ACC_SYNTHETIC != 0 && accessor == null -> "synthetic JVM constructor"
             kotlin.isInner -> "inner class receiver"
-            arguments.size != dependencies.size ||
-                arguments.zip(dependencies).any { (argument, dependency) -> argument.boxedName() != dependency.type } ->
-                "Kotlin/JVM parameter adaptation"
+            arguments.size != dependencies.size || adapted.size != unboxed.size -> "Kotlin/JVM parameter adaptation"
             target == null -> "Kotlin defaults"
             else -> null
         }
-        return ConstructorFacts(descriptor, dependencies, fallback, defaultsDescriptor, helper)
+        return ConstructorFacts(descriptor, dependencies, fallback, defaultsDescriptor, helper,
+            accessor?.let { accessorDescriptor }, unboxed)
+    }
+
+    /** A Kotlin value class whose `unbox-impl` returns exactly the JVM parameter type. */
+    private fun isUnboxable(type: String, argument: Type): Boolean {
+        val node = files.facts(type) ?: return false
+        if (!(metadata(node) as? KotlinClassMetadata.Class)?.kmClass.let { it != null && it.isValue }) return false
+        return node.methods.any { it.name == "unbox-impl" && it.desc == "()" + argument.descriptor && it.access and Opcodes.ACC_PUBLIC != 0 }
+    }
+
+    /**
+     * A Java class: kotlin-reflect picks the constructor with the fewest parameters (declaration order breaks ties, which
+     * the JVM does not guarantee, so a tie stays reflective), names unnamed parameters `argN` and never treats a platform
+     * type as nullable. Anything that would need the outer instance, a private constructor or an array stays reflective.
+     */
+    private fun javaConstructor(owner: ClassNode, methods: List<MethodNode>): ConstructorFacts? {
+        val candidates = methods.filterNot { it.access and Opcodes.ACC_SYNTHETIC != 0 }
+        val constructor = candidates.minByOrNull { Type.getArgumentTypes(it.desc).size } ?: return null
+        val arguments = Type.getArgumentTypes(constructor.desc)
+        val dependencies = arguments.mapIndexed { index, type ->
+            PlanDependency(type.boxedName(), constructor.parameters?.getOrNull(index)?.name ?: "arg$index",
+                constructor.qualifier(index), optional = false, nullable = false, open = true)
+        }
+        val ownerPackage = owner.name.substringBeforeLast('/', "")
+        val helper = !owner.isPublic() || constructor.access and Opcodes.ACC_PUBLIC == 0
+        val nested = owner.innerClasses.firstOrNull { it.name == owner.name }
+        val fallback = when {
+            candidates.count { Type.getArgumentTypes(it.desc).size == arguments.size } > 1 -> "Java constructor ambiguity"
+            owner.access and Opcodes.ACC_ENUM != 0 -> "Java enum"
+            nested != null && nested.access and Opcodes.ACC_STATIC == 0 -> "inner class receiver"
+            constructor.access and Opcodes.ACC_PRIVATE != 0 -> "JVM access"
+            arguments.any { it.sort == Type.ARRAY } -> "Java array parameter"
+            dependencies.any { !accessible(it.type, if (helper) ownerPackage else null) } -> "JVM access"
+            else -> null
+        }
+        return ConstructorFacts(constructor.desc, dependencies, fallback, helper = helper)
     }
 
     /** Whether [type] can be named from generated code in [packageName] (null: from the generated package). */

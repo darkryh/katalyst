@@ -1,47 +1,25 @@
 package io.github.darkryh.katalyst.aot
 
-import io.github.darkryh.katalyst.conventions.KatalystConventions as Names
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
+import io.github.darkryh.katalyst.discovery.model.PackageViewModel
+import io.github.darkryh.katalyst.discovery.model.ViewIndex
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
 import org.objectweb.asm.tree.ClassNode
-import java.util.AbstractMap.SimpleImmutableEntry
+import java.io.File
 
 /**
- * Name-level equivalent of BootClasspathIndex's subtype and annotation queries. Build the
- * same posting sets and breadth-first traversal so the original category iteration feeds Kahn's
- * queue and the deferred/route/table passes in the same order.
+ * Build-side view of the scanned packages. Class files are read once into a [ViewIndex] (which is also written next to
+ * the plan for boot-time re-linking); every query is answered by the shared [PackageViewModel].
  */
 internal class PackageView(private val files: ClassFiles, private val roots: List<String>) {
-    private val subtypeEntries = hashSetOf<Map.Entry<String, String>>()
-    private val annotationEntries = hashSetOf<Map.Entry<String, String>>()
-    private val subtypes: MutableMap<String, MutableSet<String>>
-    private val annotations: MutableMap<String, MutableSet<String>>
+    val index: ViewIndex = buildIndex()
+    private val model = PackageViewModel(index, roots)
 
-    init {
-        val application = files.application.filter { file -> roots.any { files.rootVisible(file, it) } }
-        val dependencies = files.dependencies.filter { file -> roots.any { files.rootVisible(file, it) } }
-        // Gradle jars write the application class entries in reproducible path order. Other
-        // artifacts contribute their own zip entry order. An empty URL view on the system loader
-        // has no URLs even when ClasspathHelper falls back to forClassLoader().
-        (application.asSequence().flatMap { file -> files.classes(file, ::matches) }.sortedBy { it.name } +
-            dependencies.asSequence().flatMap { file -> files.classes(file, ::matches) }).forEach { node ->
-            val name = node.name.binaryName()
-            node.parents().forEach { subtypeEntries += SimpleImmutableEntry(it, name) }
-            node.annotationNames().forEach { annotationEntries += SimpleImmutableEntry(it, name) }
-        }
-        subtypes = postings(subtypeEntries)
-        annotations = postings(annotationEntries)
-        val children = subtypes.values.flatten().toSet()
-        val unscanned = subtypes.keys.filter { it != "java.lang.Object" && it !in children }
-        unscanned.forEach(::expand)
-    }
-
-    fun subtypesOf(marker: String): Set<String> = walk(listOf(marker))
-    fun annotatedWith(annotation: String): Set<String> {
-        val seeds = annotations[annotation].orEmpty().toList()
-        return (seeds + walk(seeds)).toSet()
-    }
-    fun typeNames(): Set<String> = (subtypes.keys + subtypes.values.flatten()).toSet()
+    fun model(): PackageViewModel = model
+    fun subtypesOf(marker: String): Set<String> = model.subtypesOf(marker)
+    fun annotatedWith(annotation: String): Set<String> = model.annotatedWith(annotation)
+    fun typeNames(): Set<String> = model.typeNames()
 
     fun isConcrete(name: String): Boolean =
         files.facts(name)?.let { it.access and (Opcodes.ACC_ABSTRACT or Opcodes.ACC_INTERFACE) == 0 } == true
@@ -58,34 +36,47 @@ internal class PackageView(private val files: ClassFiles, private val roots: Lis
             files.facts(entry.outerName.binaryName())?.let(::canonical) == true)
     }
 
-    private fun matches(name: String): Boolean = DiscoveryRules.inPackages(name, roots)
-
-    private fun postings(entries: Set<Map.Entry<String, String>>): MutableMap<String, MutableSet<String>> =
-        HashMap<String, MutableSet<String>>().apply {
-            entries.forEach { (key, value) -> getOrPut(key, ::hashSetOf).add(value) }
+    private fun buildIndex(): ViewIndex {
+        val paths = roots.map { it.replace('.', '/') }
+        val matches = { name: String -> DiscoveryRules.inPackages(name, roots) }
+        val origins = mutableListOf<ViewIndex.Origin>()
+        fun collect(file: File): Pair<Int, List<ClassNode>> {
+            val nodes = files.classes(file, matches).toList()
+            val directories = linkedSetOf<String>()
+            for (path in paths) if (files.rootVisible(file, path.replace('/', '.'))) directories += path
+            val checked = hashSetOf<String>()
+            for (node in nodes) {
+                if (!checked.add(node.name.substringBeforeLast('/', ""))) continue
+                val parts = node.name.substringBeforeLast('/', "").split('/')
+                for (end in 1..parts.size) {
+                    val candidate = parts.take(end).joinToString("/")
+                    if (paths.any { candidate == it || candidate.startsWith("$it/") } &&
+                        files.rootVisible(file, candidate.replace('/', '.'))
+                    ) directories += candidate
+                }
+            }
+            origins += ViewIndex.Origin(directories)
+            return origins.size - 1 to nodes
         }
-
-    private fun expand(name: String) {
-        val node = files.facts(name) ?: return
-        // Reflections uses live annotations for expansion, as opposed to classfile annotations
-        // on classes found in the scanned URLs.
-        node.visibleAnnotations.orEmpty().forEach { annotation ->
-            annotations.getOrPut(org.objectweb.asm.Type.getType(annotation.desc).className, ::hashSetOf).add(name)
+        val stream = mutableListOf<Pair<Int, ClassNode>>()
+        val application = files.application.flatMap { file -> collect(file).let { (id, nodes) -> nodes.map { id to it } } }
+        stream += application.sortedBy { it.second.name }
+        for (file in files.dependencies) collect(file).let { (id, nodes) -> nodes.forEach { stream += id to it } }
+        val classes = stream.map { (origin, node) ->
+            ViewIndex.Entry(node.name.binaryName(), origin, node.parents(), node.annotationNames())
         }
-        node.parents().filter { it != "java.lang.Object" }.forEach { parent ->
-            val present = parent in subtypes
-            subtypes.getOrPut(parent, ::hashSetOf).add(name)
-            if (!present) expand(parent)
+        val facts = linkedMapOf<String, ViewIndex.Facts>()
+        val pending = ArrayDeque(classes.flatMap { it.parents })
+        val seen = hashSetOf<String>()
+        while (pending.isNotEmpty()) {
+            val name = pending.removeFirst()
+            if (name == "java.lang.Object" || !seen.add(name)) continue
+            val node = files.facts(name) ?: continue
+            facts[name] = ViewIndex.Facts(node.parents(), node.visibleAnnotations.orEmpty()
+                .map { Type.getType(it.desc).className })
+            pending.addAll(node.parents())
         }
-    }
-
-    private fun walk(seeds: List<String>): Set<String> {
-        val keys = ArrayDeque(seeds)
-        val result = linkedSetOf<String>()
-        while (keys.isNotEmpty()) {
-            for (child in subtypes[keys.removeFirst()].orEmpty()) if (result.add(child)) keys.addLast(child)
-        }
-        return result
+        return ViewIndex(roots, origins, classes, facts)
     }
 }
 

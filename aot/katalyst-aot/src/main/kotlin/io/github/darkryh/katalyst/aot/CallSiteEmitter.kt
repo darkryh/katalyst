@@ -22,7 +22,8 @@ private const val CALL_SITES_KT = "$DI_AOT/AotCallSitesKt"
  */
 internal class CallSiteEmitter(private val output: File) {
     private sealed interface Site {
-        class Inline(val owner: String, val descriptor: String, val defaults: String?, val dependencies: List<PlanDependency>) : Site
+        class Inline(val owner: String, val descriptor: String, val defaults: String?, val dependencies: List<PlanDependency>,
+            val accessor: String?, val unboxed: Set<Int>) : Site
         class Helper(val name: String) : Site
         class Route(val owner: String, val method: String, val descriptor: String) : Site
     }
@@ -33,6 +34,7 @@ internal class CallSiteEmitter(private val output: File) {
     /** Registers a constructor call site and returns its index in the `create` table. */
     fun constructor(
         owner: String, descriptor: String, defaultsDescriptor: String?, dependencies: List<PlanDependency>, helper: Boolean,
+        accessorDescriptor: String? = null, unboxed: Set<Int> = emptySet(),
     ): Int {
         val index = constructors.size
         constructors += if (helper) {
@@ -41,13 +43,13 @@ internal class CallSiteEmitter(private val output: File) {
             writeClass(name, null, emptyArray()) { writer ->
                 writer.visitMethod(ACC_PUBLIC or ACC_STATIC, "create", "($CONTAINER)$OBJECT", null, null).apply {
                     visitCode()
-                    construct(owner, descriptor, defaultsDescriptor, dependencies)
+                    construct(owner, descriptor, defaultsDescriptor, dependencies, accessorDescriptor, unboxed)
                     visitMaxs(0, 0)
                     visitEnd()
                 }
             }
             Site.Helper(name)
-        } else Site.Inline(owner, descriptor, defaultsDescriptor, dependencies)
+        } else Site.Inline(owner, descriptor, defaultsDescriptor, dependencies, accessorDescriptor, unboxed)
         return index
     }
 
@@ -73,7 +75,7 @@ internal class CallSiteEmitter(private val output: File) {
                 if (site is Site.Inline) {
                     writer.visitMethod(ACC_PRIVATE or ACC_STATIC, "c$index", "($CONTAINER)$OBJECT", null, null).apply {
                         visitCode()
-                        construct(site.owner, site.descriptor, site.defaults, site.dependencies)
+                        construct(site.owner, site.descriptor, site.defaults, site.dependencies, site.accessor, site.unboxed)
                         visitMaxs(0, 0)
                         visitEnd()
                     }
@@ -145,6 +147,7 @@ internal class CallSiteEmitter(private val output: File) {
      */
     private fun MethodVisitor.construct(
         owner: String, descriptor: String, defaults: String?, dependencies: List<PlanDependency>,
+        accessor: String?, unboxed: Set<Int>,
     ) {
         val targets = dependencies.map { dependency ->
             if (dependency.type.startsWith("[")) Type.getType(dependency.type.internalName())
@@ -164,11 +167,16 @@ internal class CallSiteEmitter(private val output: File) {
         }
         visitTypeInsn(NEW, owner)
         visitInsn(DUP)
-        Type.getArgumentTypes(descriptor).forEachIndexed { index, type ->
+        // An accessor's trailing DefaultConstructorMarker is not a parameter.
+        val parameters = Type.getArgumentTypes(accessor ?: descriptor).let { if (accessor != null) it.dropLast(1) else it.toList() }
+        parameters.forEachIndexed { index, type ->
             val target = targets[index]
             visitVarInsn(ALOAD, index + 1)
             val optional = dependencies[index].optional
-            if (type.sort in Type.BOOLEAN..Type.DOUBLE) {
+            if (index in unboxed) {
+                visitTypeInsn(CHECKCAST, target.internalName)
+                visitMethodInsn(INVOKEVIRTUAL, target.internalName, "unbox-impl", "()" + type.descriptor, false)
+            } else if (type.sort in Type.BOOLEAN..Type.DOUBLE) {
                 if (optional) {
                     visitMethodInsn(INVOKESTATIC, CALL_SITES_KT, "aotUnskip" + type.className.replaceFirstChar(Char::uppercase),
                         "($OBJECT)${type.descriptor}", false)
@@ -182,7 +190,10 @@ internal class CallSiteEmitter(private val output: File) {
                 visitTypeInsn(CHECKCAST, target.internalName)
             }
         }
-        if (defaults == null) {
+        if (accessor != null) {
+            visitInsn(ACONST_NULL)
+            visitMethodInsn(INVOKESPECIAL, owner, "<init>", accessor, false)
+        } else if (defaults == null) {
             visitMethodInsn(INVOKESPECIAL, owner, "<init>", descriptor, false)
         } else {
             // Kotlin's synthetic constructor: the same arguments, one bit mask per 32 parameters (set for

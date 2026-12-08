@@ -1,6 +1,7 @@
 package io.github.darkryh.katalyst.gradle
 
 import io.github.darkryh.katalyst.aot.KatalystAotCompiler
+import io.github.darkryh.katalyst.aot.RootsMode
 import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
 import org.gradle.api.Action
 import org.gradle.api.DefaultTask
@@ -54,6 +55,10 @@ class KatalystAotPlugin : Plugin<Project> {
                     coordinates.map { target.dependencies.create(it) }
                 })
             }
+            val extension = target.extensions.create("katalystAot", KatalystAotExtension::class.java)
+            extension.testPlans.convention(
+                target.providers.gradleProperty("katalyst.aot.testPlans").map { it.toBoolean() }.orElse(false),
+            )
             val task = target.tasks.register("katalystAot", KatalystAotTask::class.java) { generator ->
                 generator.group = "build"
                 generator.description = "Links the Katalyst boot plan and emits JVM call sites."
@@ -65,8 +70,10 @@ class KatalystAotPlugin : Plugin<Project> {
                 generator.javaVersion.set(java.toolchain.languageVersion.map { it.asInt() }.orElse(21))
                 generator.planDirectory.set(target.layout.buildDirectory.dir("generated/katalyst/aot/main"))
                 generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-graph.json"))
+                generator.rootsMode.set("SINGLE_VIEW")
             }
             val planOutput = task.flatMap { it.planDirectory }
+            registerTestPlan(target, extension, main, contributors, companions, java)
             // Only the production entry points receive the plan. Test classpaths continue to use
             // the unmodified main source set output plus their own classes and dependencies.
             target.tasks.named(main.jarTaskName, Jar::class.java) { it.from(planOutput) }
@@ -82,6 +89,52 @@ class KatalystAotPlugin : Plugin<Project> {
                     archive.doLast(SealFatArchive(planDirectory))
                 }
             }
+        }
+    }
+}
+
+/** Settings of the AOT plugin; everything defaults to the zero-configuration behaviour. */
+abstract class KatalystAotExtension {
+    /**
+     * Opt in to a boot plan for the `test` source set (default false; `-Pkatalyst.aot.testPlans=true` also enables it).
+     * Test bootstraps then use the plan when it is valid for the test classpath and fall back to runtime discovery
+     * otherwise.
+     */
+    abstract val testPlans: Property<Boolean>
+}
+
+/**
+ * The opt-in plan of the `test` source set: linked from the effective test runtime classpath (test classes, main
+ * classes, every dependency), written to its own directory, and put at the front of the test classpath only. The
+ * production plan and its entry points are untouched.
+ */
+private fun registerTestPlan(
+    target: Project, extension: KatalystAotExtension, main: SourceSet, contributors: org.gradle.api.artifacts.Configuration,
+    companions: Provider<List<String>>, java: JavaPluginExtension,
+) {
+    val sourceSets = target.extensions.getByType(SourceSetContainer::class.java)
+    val test = sourceSets.findByName(SourceSet.TEST_SOURCE_SET_NAME) ?: return
+    val outputs = test.output + main.output
+    val dependencies = test.runtimeClasspath - outputs
+    val planDirectory = target.layout.buildDirectory.dir("generated/katalyst/aot/test")
+    val task = target.tasks.register("katalystAotTest", KatalystAotTask::class.java) { generator ->
+        generator.group = "verification"
+        generator.description = "Links an opt-in Katalyst boot plan for the test classpath."
+        generator.applicationClasses.from(test.output.classesDirs, main.output.classesDirs)
+        generator.runtimeArtifacts.from(dependencies)
+        generator.runtimeOrder.set(target.provider { dependencies.files.map(File::getName) })
+        generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
+        generator.contributorCoordinates.set(companions)
+        generator.javaVersion.set(java.toolchain.languageVersion.map { it.asInt() }.orElse(21))
+        generator.planDirectory.set(planDirectory)
+        generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-test-graph.json"))
+        generator.rootsMode.set("UNION")
+    }
+    target.afterEvaluate {
+        if (!extension.testPlans.get()) return@afterEvaluate
+        target.tasks.withType(org.gradle.api.tasks.testing.Test::class.java).matching { it.name == "test" }.configureEach { testTask ->
+            testTask.classpath = target.files(task.flatMap { it.planDirectory }) + testTask.classpath
+            testTask.systemProperty("katalyst.aot.test.plans", "true")
         }
     }
 }
@@ -116,6 +169,8 @@ abstract class KatalystAotTask : DefaultTask() {
     @get:Classpath abstract val contributorClasspath: ConfigurableFileCollection
     @get:Input abstract val contributorCoordinates: ListProperty<String>
     @get:Input abstract val javaVersion: Property<Int>
+    /** `SINGLE_VIEW` for the application (one literal `scanPackages` view) or `UNION` for a test source set. */
+    @get:Input abstract val rootsMode: Property<String>
     @get:OutputDirectory abstract val planDirectory: DirectoryProperty
     @get:OutputFile abstract val graphFile: RegularFileProperty
 
@@ -125,6 +180,7 @@ abstract class KatalystAotTask : DefaultTask() {
         val result = KatalystAotCompiler.generate(
             applicationClasses.files.toList(), runtimeArtifacts.files.toList(), javaVersion.get(),
             planDirectory.get().asFile, graphFile.get().asFile, contributorClasspath.files.toList(),
+            RootsMode.valueOf(rootsMode.getOrElse("SINGLE_VIEW")),
         )
         logger.lifecycle("Katalyst AOT: {} ({} ms)", result, (System.nanoTime() - started) / 1_000_000)
     }

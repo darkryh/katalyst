@@ -82,19 +82,6 @@ class GeneratedConstructorTest {
         }
 
     @Test
-    fun `value class adaptation and private constructors stay on the callable path`() {
-        val classes = File(javaClass.protectionDomain.codeSource.location.toURI())
-        ClassFiles(listOf(classes), emptyList(), Runtime.version().feature()).use { files ->
-            val callables = Callables(files)
-            val adapted = assertNotNull(callables.constructor(assertNotNull(files.facts(ValueFixture::class.java.name))))
-            assertNotNull(adapted.fallback)
-            assertEquals(Wrapped::class.java.name, adapted.dependencies.single().type)
-            val hidden = assertNotNull(callables.constructor(assertNotNull(files.facts(HiddenConstructor::class.java.name))))
-            assertEquals("JVM access", hidden.fallback)
-        }
-    }
-
-    @Test
     fun `well-known property candidates are a superset of mutable properties`() {
         val classes = File(javaClass.protectionDomain.codeSource.location.toURI())
         ClassFiles(listOf(classes), emptyList(), Runtime.version().feature()).use { files ->

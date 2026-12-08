@@ -14,27 +14,43 @@ import java.io.File
 
 /** Recognizes the straight-line JVM vararg emitted for literal scanPackages calls. */
 internal object PackageRoots {
-    fun detect(application: List<File>): List<String>? {
+    private const val APPLICATION_BUILDER = "io/github/darkryh/katalyst/di/KatalystApplicationBuilder"
+    private const val TEST_BUILDER = "io/github/darkryh/katalyst/testing/core/KatalystTestEnvironmentBuilder"
+
+    fun detect(application: List<File>): List<String>? = views(application)?.singleOrNull()
+
+    /**
+     * Every literal root of every `scanPackages` call, merged. A test source set may scan different packages per test;
+     * the plan covers the union and each boot is re-linked for the packages it actually asks for.
+     */
+    fun detectUnion(application: List<File>): List<String>? =
+        views(application)?.takeIf { it.isNotEmpty() }?.flatten()?.let(DiscoveryRules::roots)
+
+    private fun views(application: List<File>): Set<List<String>>? {
         val views = mutableSetOf<List<String>>()
         for (root in application) {
             if (!root.isDirectory) continue
             for (file in root.walkTopDown().filter { it.isFile && it.extension == "class" }) {
                 val bytes = file.readBytes()
                 // Avoid walking code in classes that have no reference to the DSL method.
-                if (!bytes.toString(Charsets.ISO_8859_1).contains("scanPackages")) continue
+                val text = bytes.toString(Charsets.ISO_8859_1)
+                if (!text.contains("scanPackages") && !text.contains(TEST_BUILDER)) continue
                 val node = ClassNode()
                 ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
                 for (method in node.methods) for (instruction in method.instructions) {
-                    if (instruction !is MethodInsnNode || instruction.name != "scanPackages" ||
-                        instruction.owner != "io/github/darkryh/katalyst/di/KatalystApplicationBuilder"
-                    ) continue
+                    if (instruction !is MethodInsnNode) continue
+                    val application = instruction.name == "scanPackages" && instruction.owner == APPLICATION_BUILDER
+                    val test = instruction.name == "scan" && instruction.owner == TEST_BUILDER
+                    if (!application && !test) continue
+                    // A test environment can also scan an Iterable; only literal arrays can be read.
+                    if (test && instruction.desc != "([Ljava/lang/String;)L$TEST_BUILDER;") return null
                     val roots = readArray(instruction.previous) ?: return null
                     if (roots.any { it.isBlank() }) return null
                     views += DiscoveryRules.roots(roots)
                 }
             }
         }
-        return views.singleOrNull()
+        return views
     }
 
     private fun readArray(last: AbstractInsnNode): List<String>? {

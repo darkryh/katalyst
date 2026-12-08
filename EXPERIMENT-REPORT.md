@@ -248,3 +248,82 @@ again over the plan). Sample 27/27, boots on the AOT path. No public API dump ch
 - Migrations and websockets have no discovery to move, so they have no contributor.
 - `AotPlanAccess.installForTesting` is a test hook on a public object in `katalyst-di`.
 - Overloaded scheduler methods run in descriptor order on the plan path versus unspecified reflection order dynamically.
+
+## P2c: dynamic roots, opt-in test plans, broader direct-call ABI, heap
+
+### Dynamic scan roots (re-link from indexed facts)
+- The plan is still linked for the detected `scanPackages` roots R0. When the actual roots R at boot differ and every root of R equals or
+  is a sub-package of a root of R0 (`PlanRelink.covers`), `LoadedPlan.load` re-links instead of falling back; anything not covered
+  (wider, disjoint, empty) falls back to runtime discovery exactly as before. The log line gains a suffix:
+  `Katalyst discovery path: AOT (re-linked for scan packages [...])`.
+- `katalystAot` also writes `META-INF/katalyst/boot-index.bin` (`ViewIndex`, read only when re-linking): the scanned class stream in the
+  exact order the linker fed it (class, parents, annotations), per archive the package directory entries that make a root visible to
+  package scanning, and supertype/runtime-annotation facts for every class reachable as a supertype. Telleny: 634 KB (75 KB
+  compressed) next to a 324 KB plan; exact-root boots never open it.
+- No logic is duplicated: the build's `PackageView` now builds the index and delegates every query to `PackageViewModel` (same
+  insertion-order-sensitive hash sets and breadth-first walk), and `PlanLinking` (selection, analyzer providers, open requirements,
+  Kahn order, cycle check) is the one routine used by both the build and `PlanRelink`. Per-component facts, call sites and config
+  binders are root independent and reused; the scheduler section is keyed by class, so extra planned services are ignored.
+- Tests (`PlanRelinkTest`): plans re-linked from a wide plan equal plans linked directly for six root sets (single, nested, mixed), a
+  jar without a directory entry for a package is invisible exactly as in package scanning, index round trip, coverage rules.
+- Parity (`harness/aot-parity.py <install|jar> <packages...>` now re-links and compares with runtime discovery): sample for
+  `service+domain`, `service+routes`, `routes+domain+infra`, `api`; Telleny thin install and shadowJar for `billing`, `chat+routes`,
+  `auth+user+writing+config`, `common`, `billing+chat` - all passed (components, routes, tables, configs, order, edges). Re-link cost on Telleny
+  (550 jars, cold JVM): 10.7-12.1 ms.
+
+### Opt-in test plans
+- Opt in with `katalystAot { testPlans = true }` or `-Pkatalyst.aot.testPlans=true` (default off, then nothing changes). The plugin registers
+  `katalystAotTest` (cacheable, same task type) linking from the effective test runtime classpath: application = test + main class
+  directories, dependencies = the rest of `test.runtimeClasspath` in order. Roots are the union of every literal
+  `scan(...)` call of `katalystTestEnvironment` / `katalystTestApplication` found in test classes (a non-literal `scan` disables the plan);
+  each boot is re-linked for the packages it actually scans. Output (`build/generated/katalyst/aot/test`) is put at the front of the `test` task
+  classpath only, and the task gets `-Dkatalyst.aot.test.plans=true`; production entry points are untouched.
+- Runtime: `bootstrapKatalystTestContainer` selects the plan only when that property is `true`; otherwise it logs
+  `runtime (test bootstrap)` as before. Gradle's worker puts `gradle-worker.jar` first on `java.class.path`; it is excluded from the
+  application fingerprint in test mode (it holds no application classes). A stale or mismatching plan falls back with a reason.
+- Sample (`samples/katalyst-example`): 27/27 in default mode (17 boots log `runtime (test bootstrap)`), 27/27 with test plans (17 boots log
+  `AOT`, 0 other).
+
+### Broader direct-call ABI
+- Now direct (no kotlin-reflect, no `CallableInvoker`): constructors with non-null, non-optional value-class parameters (the compiler's
+  `(…, DefaultConstructorMarker)` form; the argument is unboxed with `unbox-impl`), private Kotlin constructors that have the compiler's public synthetic
+  accessor (legal JVM access), and Java classes (single unambiguous fewest-parameter constructor, public or same-package helper, `@InjectNamed`
+  qualifiers, parameters named `argN` like kotlin-reflect, platform types non-nullable like kotlin-reflect; `@Nullable` annotations are ignored by
+  kotlin-reflect too).
+- Deliberately still reflective, with the reflective path unchanged so behaviour is identical by construction: Kotlin inner classes ("inner class
+  receiver"), private constructors without an accessor ("JVM access"), nullable or optional value-class parameters, Java classes with several
+  constructors of the minimal parameter count (declaration order is not guaranteed by the JVM), Java enums/inner classes/arrays/private constructors.
+- `AbiParityTest` runs each direct shape against the reflective call (same instance fields, same container requests and order, same failure
+  chain with nothing bound) for value classes (String and Int underlying), accessor-reached private constructor, Java single/qualified/nullable-annotated/package-private;
+  `shapes without a legal direct call stay reflective` pins the fallback reasons. Telleny and the sample were already 100% direct (372/372, 10/10); nothing changed there.
+
+### Heap investigation (Telleny, thin install)
+Measured with `jcmd GC.heap_info` right after boot (the benchmark's "used heap", no GC, so it counts garbage) and `GC.class_histogram`
+(forces a full GC: live data), same JVM and database.
+| build | used heap, no GC (MiB) | live after GC (histogram total) |
+| --- | ---: | ---: |
+| idx variant (earlier summary) | 70 | n/a |
+| P2a (6fdb0f1, rebuilt for this) | 86.5 (86.3-87.8) | 40.1 MB, 591,468 objects |
+| P2b/P2c | 56.2-56.5 | 36.0 MB, 587,883 objects |
+| runtime discovery (`-Dkatalyst.aot.enabled=false`, same install) | 98 (single sample) | 58.3 MB, 1,062,900 objects |
+- The 86 vs 70 gap was not retained data and not ours to hold: live data was only 4 MB higher than today, and most of the 30 MiB drop is garbage that
+  kotlin-reflect produced on first use in the scheduler phase and in `ConfigBinder` (P2a-to-P2c live histogram: 4,500 fewer `Method`, 12,000 fewer
+  `ArrayList`, 8,000 fewer `SafePublicationLazyImpl`, 1,900 fewer protobuf `Type` records); P2b removed those phases' reflection.
+- Retained AOT-specific data is negligible: 372 `PlanComponent` (17.8 KB), 792 `PlanDependency` (25 KB), 35 `PlanRoute`, one `PlanData`/`ClasspathSeal`
+  (the index is not loaded on exact-root boots). The class prefetch thread (`-Dkatalyst.aot.prefetch=false` turns it off) does not cost heap: live
+  35.7-36.0 MB with it, 35.9-36.1 MB without; used 60.7-61.5 MB with, 62.9-65.1 MB without (same sampler); and it saves about 40 ms (1537-1559 vs 1582-1605 ms).
+- Nothing to fix in our code: AOT retains 22 MB less than runtime discovery.
+
+### Verification
+- Library `./gradlew test apiCheck`: BUILD SUCCESSFUL, 2723 tests, 0 failures (+7: `PlanRelinkTest` 4, `AbiParityTest` 4, minus one test replaced by the latter); no `.api` change.
+- Sample: 27/27 default, 27/27 with test plans; boots on the AOT path; parity passes (exact and four narrower root sets).
+- Telleny (thin and shadowJar): parity passes for exact and narrower roots (372 components / 35 routes / 85 tables / 20 configs; 372 direct, 0 reflective);
+  shadowJar seals (105 ms) and `java -jar` logs `Katalyst discovery path: AOT` (wall 1443-1563 ms, 39 jobs, 0 rejections, 16 WARN/ERROR as on master).
+- Telleny smoke (3 runs after 2 warmups, label p2c-prefetch-on): wall median 1565 ms (1561-1576) vs 1567 in P2b; aot-plan-load 16.7-17.3, preflight 6.2-6.5, config-binding 10.2-10.9,
+  aot-register 331-335, scheduler-discovery 1.7, katalyst-bootstrap 1314-1337. An earlier 3-run set on a busy machine (p2c-final) read 1623-1837.
+
+### Open issues
+- Re-link requires the boot-index resource beside the plan and only covers roots at or below the detected ones; wider roots fall back.
+- Test plans: a `scan(...)` argument that is not a literal array disables the whole test plan; contributors resolve from the main runtime classpath only.
+- The Java tie rule (several minimal constructors stay reflective) is conservative; kotlin-reflect's `constructors` order was declaration order in the probe but is not guaranteed.
+- The 30-interleaved-run gate was not run.

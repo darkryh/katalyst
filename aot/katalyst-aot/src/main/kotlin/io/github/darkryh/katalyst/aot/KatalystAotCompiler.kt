@@ -5,6 +5,8 @@ import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.discovery.model.PlanComponent
 import io.github.darkryh.katalyst.discovery.model.PlanData
+import io.github.darkryh.katalyst.discovery.model.PlanLinking
+import io.github.darkryh.katalyst.discovery.model.ViewIndex
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.discovery.model.PlanRoute
 import org.objectweb.asm.Opcodes
@@ -14,18 +16,24 @@ import java.io.DataOutputStream
 import java.io.File
 
 /** Post-compile discovery and linking. Application classes are read as bytes and never loaded. */
+/** How the roots a plan is linked for are derived from the application's `scanPackages` calls. */
+enum class RootsMode { SINGLE_VIEW, UNION }
+
 object KatalystAotCompiler {
     fun generate(
         application: List<File>, dependencies: List<File>, javaVersion: Int, output: File, graph: File,
         contributorClasspath: List<File> = emptyList(),
+        rootsMode: RootsMode = RootsMode.SINGLE_VIEW, rootsOverride: List<String>? = null,
     ): String {
         output.deleteRecursively()
         output.mkdirs()
         graph.delete()
         val app = application.filter(File::exists).distinct()
         val runtime = dependencies.filter(File::exists).distinct()
-        val roots = PackageRoots.detect(app)
-            ?: return "no single literal scanPackages view; the runtime scanner will be used"
+        val roots = rootsOverride?.let(DiscoveryRules::roots) ?: when (rootsMode) {
+            RootsMode.SINGLE_VIEW -> PackageRoots.detect(app)
+            RootsMode.UNION -> PackageRoots.detectUnion(app)
+        } ?: return "no single literal scanPackages view; the runtime scanner will be used"
         ClassFiles(app, runtime, javaVersion).use { files ->
             if (files.facts("$DI_AOT/AotCallSites".binaryName()) == null) {
                 return "the resolved application runtime does not provide the AOT SPI"
@@ -33,15 +41,11 @@ object KatalystAotCompiler {
             val view = PackageView(files, roots)
             val callables = Callables(files)
             val emitter = CallSiteEmitter(output)
-            val categories = DiscoveryRules.categories.associate { rule ->
-                rule.id to view.subtypesOf(rule.marker).filter { view.isComponent(it) }
-            }
-            val names = categories.values.flatten().toSet()
+            val categories = PlanLinking.categories(view.model()) { _, name -> view.isComponent(name) }
+            val names = categories.values.flatten().toCollection(linkedSetOf())
             val configs = if (files.facts(Names.CONFIG_BINDING) == null) emptyList() else
-                (view.annotatedWith(Names.CONFIG_PREFIX) + view.subtypesOf(Names.CONFIG_BINDING)).filter(view::isConcrete)
-            val tables = view.subtypesOf(Names.EXPOSED_TABLE).filter {
-                view.isConcrete(it) && Names.TABLE in files.ancestors(it)
-            }
+                PlanLinking.configs(view.model(), view::isConcrete)
+            val tables = PlanLinking.tables(view.model()) { view.isConcrete(it) && Names.TABLE in files.ancestors(it) }
             val binders = ConfigBinders(files)
             val binderEmitter = ConfigBinderEmitter(output)
             val configBinders = configs.map { name ->
@@ -61,36 +65,18 @@ object KatalystAotCompiler {
                     constructor?.dependencies.orEmpty() + callables.wellKnownProperties(node),
                     constructor?.descriptor,
                     constructor?.takeIf { it.fallback == null }?.let {
-                        emitter.constructor(node.name, it.descriptor, it.defaultsDescriptor, it.dependencies, it.helper)
+                        emitter.constructor(node.name, it.descriptor, it.defaultsDescriptor, it.dependencies, it.helper,
+                            it.accessorDescriptor, it.unboxed)
                     } ?: PlanFormat.NO_CALL_SITE,
                     constructor?.fallback,
                     callables.mayInjectProperties(node),
                 )
             }
-
-            val analyzerProviders = linkedMapOf<String, MutableSet<String>>()
-            components.forEach { row ->
-                row.analyzerAliases.forEach { analyzerProviders.getOrPut(it, ::linkedSetOf).add(row.name) }
-            }
-            val resolved = names + configs + analyzerProviders.keys
-            val nodes = components.associateBy { it.name }
-            val edges = components.associate { row ->
-                row.name to row.dependencies.filterNot { it.optional }.flatMap { dependency ->
-                    val target = dependency.type
-                    if (target in names) listOf(target) else analyzerProviders[target].orEmpty()
-                }.toSet()
-            }
-            val cycles = findCycle(nodes, edges)
-            check(cycles.isEmpty()) { "Katalyst dependency cycle: ${cycles.joinToString(" -> ")}" }
-
-            val eager = components.filter { it.graph }.mapTo(linkedSetOf()) { it.name }
-            val order = DiscoveryRules.topologicalPrefix(eager, edges::getValue)
-            check(order.size == eager.size) { "Katalyst dependency ordering failed: ${(eager - order.toSet()).joinToString()}" }
+            val linked = PlanLinking.link(components, configs, detectCycles = true)
+            val order = linked.order
             val routes = routes(view, files, roots, callables, emitter)
             emitter.finish()
-            val openComponents = components.map { row ->
-                row.copy(dependencies = row.dependencies.map { it.copy(open = it.type !in resolved) })
-            }
+            val openComponents = linked.components
             val (sections, contributed) = contribute(files, roots, categories, contributorClasspath, output)
             val plan = PlanData(
                 roots, javaVersion, seal(app, runtime, roots), categories, openComponents,
@@ -99,6 +85,10 @@ object KatalystAotCompiler {
             output.resolve(PlanFormat.RESOURCE).apply {
                 parentFile.mkdirs()
                 DataOutputStream(outputStream().buffered()).use { PlanFormat.write(it, plan) }
+            }
+            output.resolve(ViewIndex.RESOURCE).apply {
+                parentFile.mkdirs()
+                DataOutputStream(outputStream().buffered()).use { ViewIndex.write(it, view.index) }
             }
             GraphExport.write(graph, plan)
             return "${components.size} components, ${routes.size} routes, ${tables.size} tables, ${configs.size} configs " +
@@ -147,8 +137,7 @@ object KatalystAotCompiler {
     private fun routes(
         view: PackageView, files: ClassFiles, roots: List<String>, callables: Callables, emitter: CallSiteEmitter,
     ): List<PlanRoute> = buildList {
-        for (name in view.typeNames()) {
-            if (!name.endsWith("Kt") || roots.none { name.startsWith(it) }) continue
+        for (name in PlanLinking.routeOwners(view.model(), roots)) {
             val node = files.facts(name) ?: continue
             val seen = hashSetOf<String>()
             for (method in node.methods) {
@@ -170,23 +159,5 @@ object KatalystAotCompiler {
                     if (direct) emitter.route(node.name, method.name, method.desc) else PlanFormat.NO_CALL_SITE))
             }
         }
-    }
-
-    private fun findCycle(nodes: Map<String, PlanComponent>, edges: Map<String, Set<String>>): List<String> {
-        val visited = hashSetOf<String>()
-        val path = linkedSetOf<String>()
-        fun visit(name: String): List<String> {
-            if (name in path) return path.dropWhile { it != name } + name
-            if (!visited.add(name)) return emptyList()
-            path += name
-            for (next in edges.getValue(name)) {
-                if (nodes.getValue(name).dependencies.firstOrNull { it.type == next }?.optional == true) continue
-                val cycle = visit(next)
-                if (cycle.isNotEmpty()) return cycle
-            }
-            path -= name
-            return emptyList()
-        }
-        return nodes.keys.firstNotNullOfOrNull { visit(it).takeIf(List<String>::isNotEmpty) }.orEmpty()
     }
 }
