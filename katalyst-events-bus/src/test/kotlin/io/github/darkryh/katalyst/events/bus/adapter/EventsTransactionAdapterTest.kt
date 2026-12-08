@@ -504,7 +504,14 @@ class EventsTransactionAdapterTest {
     }
 
     @Test
-    fun `failed async delivery releases its claim for a later publish`() = runTest {
+    fun `failed async delivery releases its claim for a later publish`() =
+        assertFailedAsyncDeliveryCanRetry(InMemoryEventDeduplicationStore())
+
+    @Test
+    fun `failed async delivery can retry with a legacy custom store`() =
+        assertFailedAsyncDeliveryCanRetry(MockEventDeduplicationStore())
+
+    private fun assertFailedAsyncDeliveryCanRetry(store: EventDeduplicationStore) = runTest {
         val bus = ApplicationEventBus(StandardTestDispatcher(testScheduler))
         var deliveries = 0
         bus.register(object : EventHandler<TestEvent> {
@@ -514,7 +521,6 @@ class EventsTransactionAdapterTest {
             }
         })
         bus.configureHandlers(EventHandlerConfig(TestEvent::class.qualifiedName!!, EventHandlingMode.ASYNC_AFTER_COMMIT))
-        val store = InMemoryEventDeduplicationStore()
         val adapter = EventsTransactionAdapter(bus, deduplicationStore = store)
 
         repeat(2) {
