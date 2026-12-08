@@ -265,14 +265,16 @@ internal fun bootstrapKatalystContainerInternal(
             BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION,
             "Discovered repositories, services, components, and validators with dependency validation"
         )
-    } catch (e: FatalDependencyValidationException) {
-        logger.error(e.renderReport())
-        BootstrapProgress.failLifecycle(BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION, e)
-        throw e
-    } catch (e: Exception) {
-        logger.error("✗ Error during component registration: {}", e.message)
-        BootstrapProgress.failLifecycle(BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION, e)
-        throw e
+    } catch (failure: Throwable) {
+        if (failure is FatalDependencyValidationException) logger.error(failure.renderReport())
+        else logger.error("✗ Error during component registration: {}", failure.message)
+        BootstrapProgress.failLifecycle(BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION, failure)
+        if (aotPlan != null) {
+            runCatching { stopKatalystStandalone() }.onFailure { cleanup ->
+                if (cleanup !== failure) failure.addSuppressed(cleanup)
+            }
+        }
+        throw failure
     }
 
     if (databaseConfig == null) {

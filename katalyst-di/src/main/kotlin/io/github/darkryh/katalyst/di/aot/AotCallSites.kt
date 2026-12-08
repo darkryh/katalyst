@@ -3,7 +3,7 @@ package io.github.darkryh.katalyst.di.aot
 import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
-import io.github.darkryh.katalyst.di.invocation.ParameterResolver
+import io.github.darkryh.katalyst.di.invocation.resolveParameterValue
 import kotlin.coroutines.Continuation
 
 /**
@@ -54,7 +54,7 @@ fun resolveAotParameter(
     nullable: Boolean,
     optional: Boolean,
     owner: Class<*>,
-): Any? = ParameterResolver(container).resolveAot(type.kotlin, name, qualifier, optional, nullable) {
+): Any? = resolveParameterValue(container, type.kotlin, name, qualifier, optional, nullable) {
     val ownerType = owner.kotlin
     ownerType.qualifiedName ?: ownerType.simpleName ?: "component"
 }
@@ -69,7 +69,7 @@ fun resolveAotParameter(
     nullable: Boolean,
     optional: Boolean,
     ownerDescription: String,
-): Any? = ParameterResolver(container).resolveAot(type.kotlin, name, qualifier, optional, nullable) { ownerDescription }
+): Any? = resolveParameterValue(container, type.kotlin, name, qualifier, optional, nullable) { ownerDescription }
 
 /** `1 shl bit` when [value] is [AotSkipped], else 0: builds a `$default` constructor mask without branches. */
 @KatalystInternalApi

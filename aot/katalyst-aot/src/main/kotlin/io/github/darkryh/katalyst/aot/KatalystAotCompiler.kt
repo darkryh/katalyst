@@ -77,13 +77,13 @@ object KatalystAotCompiler {
             val binders = ConfigBinders(files)
             val binderEmitter = ConfigBinderEmitter(output)
             val configBinders = configs.map { name ->
-                binders.plan(checkNotNull(files.facts(name))).first?.let(binderEmitter::add) ?: PlanFormat.NO_CALL_SITE
+                binderEmitter.add(binders.requirePlan(checkNotNull(files.facts(name))))
             }
             binderEmitter.finish()
             val components = names.map { name ->
                 val node = checkNotNull(files.facts(name))
                 val interfaces = node.interfaces.map(String::binaryName)
-                val constructor = callables.constructor(node)
+                val constructor = callables.constructorForPlan(node)
                 val ancestors = files.ancestors(name)
                 val implemented = DiscoveryRules.categories.filter { it.marker in ancestors }
                 PlanComponent(
@@ -103,7 +103,8 @@ object KatalystAotCompiler {
             val linked = if (testPlan) null else PlanLinking.link(components, configs)
             val routes = routes(view, files, roots, callables, emitter)
             emitter.finish()
-            val (sections, contributed) = contribute(files, roots, categories, contributorClasspath, output)
+            val (contributedSections, contributed) = contribute(files, roots, categories, contributorClasspath, output)
+            val sections = callables.linkedMembers() + contributedSections
             val plan = PlanData(
                 roots, javaVersion, seal(linkedClasspath, javaVersion), categories, linked?.components ?: components,
                 linked?.order.orEmpty(), tables, configs, routes, configBinders, sections, mainClass, testPlan,
@@ -217,6 +218,7 @@ object KatalystAotCompiler {
                 }.mapTo(linkedSetOf()) { it.name }
                 if (calls.isEmpty()) continue
                 val direct = receiverName in Names.ktorReceiverTypes && callables.isSimpleRoute(node, method)
+                if (!direct) callables.recordExactRoute(node, method)
                 add(PlanRoute(name, method.name, method.desc, Names.installOrderFor(calls, method.name),
                     Names.KTOR_APPLICATION in lineage,
                     if (direct) emitter.route(node.name, method.name, method.desc) else PlanFormat.NO_CALL_SITE))

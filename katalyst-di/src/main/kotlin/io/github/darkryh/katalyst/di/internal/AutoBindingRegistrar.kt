@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.di.internal
 
+import io.github.darkryh.katalyst.di.aot.LinkedMembers
 import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.core.component.Component
@@ -319,13 +320,11 @@ class AutoBindingRegistrar(
             }
         }
 
-    internal fun registerPlannedRoutes(plan: LoadedPlan) {
+    internal fun registerPlannedRoutes(plan: LoadedPlan, members: LinkedMembers) {
         plan.data.routes.forEach { route ->
-            val installer = plan.routeInstaller(route)
-            val module = if (installer == null) {
-                RouteFunctionModule(plan.routeMethod(route), container, route.order)
-            } else {
-                DirectRouteFunctionModule(route.order, route.applicationReceiver, installer) { plan.routeMethod(route) }
+            val installer = plan.routeInstaller(route) ?: members.route(route, container)
+            val module = DirectRouteFunctionModule(route.order, route.applicationReceiver, installer) {
+                "${route.owner}.${route.name}${route.descriptor}"
             }
             registerRouteModule(route.owner, route.name, module)
         }
@@ -364,7 +363,7 @@ class AutoBindingRegistrar(
     }
 
     internal fun registerPlannedTables(plan: LoadedPlan) {
-        registerDiscoveredTables(instantiateTables(plan.data.tables.map { plan.type(it).java }))
+        registerDiscoveredTables(instantiateTables(plan.data.tables.map { plan.type(it).java }, planned = true))
     }
 
     private fun registerDiscoveredTables(tables: Map<KClass<*>, Any>) {
@@ -454,17 +453,18 @@ class AutoBindingRegistrar(
         }
     }
 
-    private fun instantiateTables(candidates: List<Class<*>>): Map<KClass<*>, Any> {
+    private fun instantiateTables(candidates: List<Class<*>>, planned: Boolean = false): Map<KClass<*>, Any> {
         val results = mutableMapOf<KClass<*>, Any>()
         return try {
             candidates.forEach { candidate ->
                 runCatching {
-                    val loadedClass = Class.forName(candidate.name, false, Thread.currentThread().contextClassLoader)
+                    val loadedClass = if (planned) candidate
+                    else Class.forName(candidate.name, false, Thread.currentThread().contextClassLoader)
                     val kClass = loadedClass.kotlin
                     val instance = loadedClass.instantiateTable()
 
                     // Validate that the table's generic Entity type implements Identifiable
-                    validateTableEntityIsIdentifiable(kClass, instance)
+                    validateTableEntityIsIdentifiable(kClass, planned)
 
                     results[kClass] = instance
                 }.onFailure { error ->
@@ -488,20 +488,19 @@ class AutoBindingRegistrar(
      * is somehow violated.
      *
      * @param kClass The Kotlin class of the table
-     * @param instance The instantiated table object
      */
-    private fun validateTableEntityIsIdentifiable(kClass: KClass<*>, instance: Any) {
+    private fun validateTableEntityIsIdentifiable(kClass: KClass<*>, planned: Boolean) {
         try {
             // Plain `Table<Id, Entity>` supertypes are answered from the JVM generic signature. kotlin-reflect's
             // `supertypes` builds a full descriptor per table class and cost ~1 ms each on a cold JVM; anything
             // the signature cannot answer exactly (wildcards, type variables) keeps the kotlin-reflect path.
-            when (val quick = quickTableEntity(kClass.java)) {
+            when (val quick = quickTableEntity(kClass.java, planned)) {
                 is QuickEntity.Absent -> return
                 is QuickEntity.Found -> {
                     reportTableEntity(kClass.java.simpleName, quick.type)
                     return
                 }
-                QuickEntity.Unknown -> Unit
+                QuickEntity.Unknown -> if (planned) return
             }
 
             // Find the Table<Id, Entity> supertype
@@ -525,7 +524,7 @@ class AutoBindingRegistrar(
     }
 
     /** First direct supertype named `Table` (superclass, then interfaces, as kotlin-reflect orders them). */
-    private fun quickTableEntity(type: Class<*>): QuickEntity {
+    private fun quickTableEntity(type: Class<*>, planned: Boolean): QuickEntity {
         val supertypes = listOfNotNull(type.genericSuperclass) + type.genericInterfaces
         for (supertype in supertypes) {
             val raw = when (supertype) {
@@ -541,10 +540,23 @@ class AutoBindingRegistrar(
                 is Class<*> -> QuickEntity.Found(entity)
                 is java.lang.reflect.ParameterizedType -> (entity.rawType as? Class<*>)?.let(QuickEntity::Found)
                     ?: QuickEntity.Unknown
-                else -> QuickEntity.Unknown
+                else -> if (planned) erasedJvmType(entity)?.let(QuickEntity::Found) ?: QuickEntity.Absent
+                    else QuickEntity.Unknown
             }
         }
         return QuickEntity.Absent
+    }
+
+    private fun erasedJvmType(type: java.lang.reflect.Type): Class<*>? = when (type) {
+        is Class<*> -> type
+        is java.lang.reflect.ParameterizedType -> type.rawType as? Class<*>
+        is java.lang.reflect.TypeVariable<*> -> type.bounds.mapNotNull(::erasedJvmType).let { bounds ->
+            bounds.firstOrNull { !it.isInterface } ?: bounds.firstOrNull()
+        }
+        is java.lang.reflect.WildcardType -> (type.lowerBounds.firstOrNull() ?: type.upperBounds.firstOrNull())
+            ?.takeUnless { it == Any::class.java }?.let(::erasedJvmType)
+        is java.lang.reflect.GenericArrayType -> erasedJvmType(type.genericComponentType)?.arrayType()
+        else -> null
     }
 
     private fun reportTableEntity(tableName: String?, entity: Class<*>) {
@@ -889,15 +901,14 @@ private class DirectRouteFunctionModule(
     override val order: Int,
     private val applicationReceiver: Boolean,
     private val installer: (Any) -> Unit,
-    private val method: () -> Method,
+    private val method: () -> String,
 ) : KtorModule, RouteModuleMarker {
     override fun install(application: Application) {
         try {
             if (applicationReceiver) installer(application)
             else application.routing { installer(this) }
         } catch (e: Exception) {
-            val target = method()
-            throw DependencyInjectionException("Failed to invoke route function $target: ${e.message}", e)
+            throw DependencyInjectionException("Failed to invoke route function ${method()}: ${e.message}", e)
         }
     }
 }

@@ -1,9 +1,13 @@
 package io.github.darkryh.katalyst.di.internal
 
+import io.github.darkryh.katalyst.di.aot.LinkedMembers
 import io.github.darkryh.katalyst.di.aot.LoadedPlan
+import io.github.darkryh.katalyst.di.aot.invokeExactConstructor
+import io.github.darkryh.katalyst.di.aot.validateLinkedDependencies
 import io.github.darkryh.katalyst.di.aot.RuntimeDiscovery
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
+import io.github.darkryh.katalyst.config.provider.ConfigAot
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.config.ConfigException
@@ -69,6 +73,7 @@ class ComponentRegistrationOrchestrator(
      * Discovery is expensive (reflection + bytecode scanning), so we cache results.
      */
     private var aotPlan: LoadedPlan? = null
+    private var linkedMembers: LinkedMembers? = null
     private var cachedConfigTypes: Set<KClass<*>>? = null
 
     /**
@@ -104,9 +109,10 @@ class ComponentRegistrationOrchestrator(
     }
 
     internal fun registerPlan(plan: LoadedPlan, availableTypes: Set<KClass<*>>) {
-        StartupPhaseTimer.measure("aot-preflight") { plan.preflight(container, availableTypes) }
+        StartupPhaseTimer.measure("aot-preflight") { plan.validateLinkedDependencies(container, availableTypes) }
         aotPlan = plan
         try {
+            linkedMembers = LinkedMembers(plan)
             StartupPhaseTimer.measure("aot-register", count = { plan.data.components.size }) {
                 ExtensionPoints.all.forEach {
                     warnIfFeatureDisabled(it, plan.data.categories[it.id].orEmpty().size)
@@ -115,6 +121,7 @@ class ComponentRegistrationOrchestrator(
                 registerComponentsInOrder(plan.data.order.map(plan::type), DiscoverySnapshot(emptyMap()))
             }
         } finally {
+            linkedMembers = null
             aotPlan = null
         }
     }
@@ -354,13 +361,16 @@ class ComponentRegistrationOrchestrator(
         logger.info("LIFECYCLE_ROUTE_DISCOVERY_REGISTRATION starting")
 
         // Register route functions discovered from packages
-        try {
-            if (plan == null) registrar.registerRouteFunctions() else registrar.registerPlannedRoutes(plan)
-            logger.info("✓ Route functions discovered and registered")
-        } catch (e: Exception) {
-            logger.warn("Could not register route functions: {}", e.message)
-            // Don't fail - routes are optional
+        if (plan != null) {
+            registrar.registerPlannedRoutes(plan, checkNotNull(linkedMembers))
+        } else {
+            try {
+                registrar.registerRouteFunctions()
+            } catch (e: Exception) {
+                logger.warn("Could not register route functions: {}", e.message)
+            }
         }
+        logger.info("✓ Route functions discovered and registered")
     }
 
     /**
@@ -421,7 +431,8 @@ class ComponentRegistrationOrchestrator(
             // discovered above instead of re-scanning the classpath inside ConfigBinder.
             val plan = aotPlan
             val configs = StartupPhaseTimer.measure("config-binding", count = { it.size }) {
-                if (plan == null) bindAllReflectively(configProvider, configTypes) else bindPlannedConfigurations(plan, configProvider)
+                if (plan == null) bindAllReflectively(configProvider, configTypes)
+                else ConfigAot.withBindingPhase(configProvider) { bindPlannedConfigurations(plan, configProvider) }
             }
 
             // Register each bound instance by its type.
@@ -526,11 +537,16 @@ class ComponentRegistrationOrchestrator(
 
         try {
             val construct = {
-                val instance = plannedComponent?.let { plan.newInstance(it, container) }
-                    ?: registrar.instantiate(componentType)
-                // The linker already ran the same superset test as the runtime pre-filter over the class
-                // hierarchy, so a component it ruled out skips the scan entirely.
-                instance.also { if (plannedComponent?.injectProperties != false) registrar.injectWellKnownProperties(it) }
+                val instance = if (plannedComponent == null) {
+                    registrar.instantiate(componentType)
+                } else if (plannedComponent.factory == PlanFormat.NO_CALL_SITE) {
+                    plan.invokeExactConstructor(plannedComponent, container)
+                } else {
+                    checkNotNull(plan.newInstance(plannedComponent, container))
+                }
+                if (plannedComponent == null) registrar.injectWellKnownProperties(instance)
+                else if (plannedComponent.injectProperties) checkNotNull(linkedMembers).inject(instance, container)
+                instance
             }
             val instance = instantiationTimer?.time(construct) ?: construct()
             val secondaryTypes = plannedComponent?.aliases?.map { plan.type(it) }
@@ -684,9 +700,7 @@ class ComponentRegistrationOrchestrator(
     }
 
     /**
-     * The AOT counterpart of `ConfigBinder.bindAll`: same order, same log lines and the same failure wrapping, but a
-     * type with a generated binder is bound by direct calls. A type the linker left to `ConfigBinder` (a constructor
-     * shape it could not call, an unsupported parameter) is bound reflectively here, one type at a time.
+     * Binds configurations in linked discovery order and wraps failures with the configuration type.
      */
     private fun bindPlannedConfigurations(plan: LoadedPlan, provider: ConfigProvider): Map<KClass<*>, Any> {
         if (plan.data.configs.isEmpty()) return emptyMap()
@@ -698,31 +712,14 @@ class ComponentRegistrationOrchestrator(
             val type = plan.type(name)
             try {
                 val site = plan.data.configBinders[index]
-                result[type] = if (site != PlanFormat.NO_CALL_SITE) {
-                    checkNotNull(generated).bind(site, provider)
-                } else {
-                    bindOneReflectively(type, provider)
-                }
+                check(site != PlanFormat.NO_CALL_SITE) { "Missing generated configuration binder for $name" }
+                result[type] = checkNotNull(generated).bind(site, provider)
                 binderLog.debug("Bound configuration {}", type.simpleName)
             } catch (e: Exception) {
                 throw ConfigException("Failed to bind configuration ${type.simpleName}: ${e.message}", e)
             }
         }
         return result
-    }
-
-    private fun bindOneReflectively(type: KClass<*>, provider: ConfigProvider): Any {
-        val binderClass = Class.forName("io.github.darkryh.katalyst.config.provider.ConfigBinder")
-        val binder = binderClass.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)
-        val isBinding = Class.forName("io.github.darkryh.katalyst.config.provider.ConfigBinding").isAssignableFrom(type.java)
-        val method = binderClass.getDeclaredMethod(
-            if (isBinding) "bindBinding" else "bind", KClass::class.java, ConfigProvider::class.java,
-        ).apply { isAccessible = true }
-        return try {
-            method.invoke(binder, type, provider)
-        } catch (error: InvocationTargetException) {
-            throw error.targetException ?: error
-        }
     }
 
     /**

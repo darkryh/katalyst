@@ -37,7 +37,10 @@ object ConfigBinder {
     /**
      * Bind an annotation-driven configuration class ([ConfigPrefix]) from the provider.
      */
-    fun bind(type: KClass<*>, provider: ConfigProvider): Any {
+    fun bind(type: KClass<*>, provider: ConfigProvider): Any =
+        ConfigAot.withBindingPhase(provider) { bindPrefixed(type, provider) }
+
+    private fun bindPrefixed(type: KClass<*>, provider: ConfigProvider): Any {
         val ctor = type.primaryConstructor
             ?: throw ConfigException("Config type ${type.simpleName} has no primary constructor")
 
@@ -52,26 +55,19 @@ object ConfigBinder {
 
             val key = param.findAnnotation<ConfigKey>()?.value
                 ?: if (prefix != null) {
-                    "$prefix.${kebab(name)}"
+                    "$prefix.${ConfigKeyNames.kebab(name)}"
                 } else {
                     throw ConfigException(
                         "Config parameter ${type.simpleName}.$name needs @ConfigKey or class @ConfigPrefix"
                     )
                 }
 
-            if (!provider.hasKey(key)) {
-                when {
-                    param.isOptional -> {
-                        warnOnNearMiss(provider, key, type.simpleName, name)
-                        continue // let the Kotlin default apply
-                    }
-                    param.type.isMarkedNullable -> args[param] = null
-                    else -> throw ConfigValues.missingKey(key, type.simpleName, name)
-                }
+            val raw = ConfigAot.read(provider, key, type.simpleName, name, param.isOptional, param.type.isMarkedNullable)
+            if (raw === ConfigAot.SKIPPED) continue
+            if (raw == null) {
+                args[param] = null
                 continue
             }
-
-            val raw = requireRaw(provider, key)
             val classifier = param.type.classifier
             val value: Any? = when (classifier) {
                 String::class -> raw.toString()
@@ -117,7 +113,11 @@ object ConfigBinder {
         } ?: throw ConfigException(
             "ConfigBinding ${type.simpleName} must declare a primary constructor taking a single ConfigProvider"
         )
-        return ctor.call(provider)
+        return try {
+            ctor.call(provider)
+        } catch (failure: InvocationTargetException) {
+            throw ConfigAot.bindingFailure(failure.targetException)
+        }
     }
 
     /**
@@ -220,6 +220,10 @@ object ConfigBinder {
 
         log.info("Discovered {} configuration type(s)", types.size)
 
+        return ConfigAot.withBindingPhase(provider) { bindTypes(types, provider) }
+    }
+
+    private fun bindTypes(types: Set<KClass<*>>, provider: ConfigProvider): Map<KClass<*>, Any> {
         val result = LinkedHashMap<KClass<*>, Any>()
         for (type in types) {
             try {
@@ -248,9 +252,6 @@ object ConfigBinder {
         !clazz.isInterface && !Modifier.isAbstract(clazz.modifiers)
 
     /**
-     * camelCase -> kebab-case (e.g. webhookSecret -> webhook-secret, secretApiKey -> secret-api-key).
-     */
-    /**
      * Warn when a key is absent but the configuration carries one that *almost* matches.
      *
      * An optional property falling back to its Kotlin default is normal — most applications leave
@@ -269,10 +270,7 @@ object ConfigBinder {
         typeName: String?,
         paramName: String,
     ) {
-        val wanted = normalizeKey(key)
-        val nearMiss = runCatching {
-            provider.getAllKeys().firstOrNull { it != key && normalizeKey(it) == wanted }
-        }.getOrNull()
+        val nearMiss = ConfigBindingKeys.nearMiss(provider, key)
 
         if (nearMiss != null) {
             log.warn(
@@ -287,15 +285,7 @@ object ConfigBinder {
         }
     }
 
-    /** Case- and separator-insensitive form, so `baseUrl`, `base_url` and `base-url` collapse. */
-    private fun normalizeKey(key: String): String =
-        key.lowercase().filter { it != '-' && it != '_' }
 
-    internal fun kebab(name: String): String {
-        return name.replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1-$2")
-            .replace(Regex("([a-z0-9])([A-Z])"), "$1-$2")
-            .lowercase()
-    }
 }
 
 /** Value conversions shared by [ConfigBinder]'s reflective path and the generated binders, so they cannot drift. */

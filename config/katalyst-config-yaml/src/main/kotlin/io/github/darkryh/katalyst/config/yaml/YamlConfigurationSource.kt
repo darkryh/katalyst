@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.config.yaml
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
+import io.github.darkryh.katalyst.core.config.StableConfigProvider
 import org.slf4j.LoggerFactory
 
 /**
@@ -71,7 +72,7 @@ import org.slf4j.LoggerFactory
 class YamlConfigurationSource(
     profileLoader: YamlProfileLoader = YamlProfileLoader(),
     substitutor: EnvironmentVariableSubstitutor = EnvironmentVariableSubstitutor()
-) : ConfigProvider, Component {
+) : ConfigProvider, Component, StableConfigProvider {
     companion object {
         private val log = LoggerFactory.getLogger(YamlConfigurationSource::class.java)
     }

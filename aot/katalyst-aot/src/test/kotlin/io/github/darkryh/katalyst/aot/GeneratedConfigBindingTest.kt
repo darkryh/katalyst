@@ -12,6 +12,7 @@ import java.net.URLClassLoader
 import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -148,10 +149,44 @@ class GeneratedConfigBindingTest {
     }
 
     @Test
-    fun `types the linker cannot call directly stay with ConfigBinder and say why`() = linked { linked ->
+    fun `types the linker cannot bind directly are build errors with the legacy reason`() = linked { linked ->
         for ((type, reason) in reflective) {
             assertTrue(type !in linked.indexes, "${type.simpleName} must not get a generated binder")
             assertTrue(linked.fallbacks.getValue(type)!!.contains(reason), "${type.simpleName}: ${linked.fallbacks[type]}")
+        }
+    }
+
+    @Test
+    fun `requiring a binder for an unsupported type fails the build naming the member and the ConfigBinder message`() {
+        val classes = File(javaClass.protectionDomain.codeSource.location.toURI())
+        val dependencies = listOf(ConfigBinding::class.java, ConfigProvider::class.java).map {
+            File(it.protectionDomain.codeSource.location.toURI())
+        }
+        ClassFiles(listOf(classes), dependencies, Runtime.version().feature()).use { files ->
+            val binders = ConfigBinders(files)
+            for (type in listOf(MissingPrefixConfig::class.java, BadShapeBinding::class.java, UnsupportedConfig::class.java)) {
+                val build = assertFailsWith<IllegalStateException> { binders.requirePlan(assertNotNull(files.facts(type.name))) }
+                val legacy = assertFailsWith<Exception> { reflectively(type, RecordingProvider(mapOf("unsupported.set" to "x"))) }
+                val expected = generateSequence<Throwable>(legacy) { it.cause }.first { it !is java.lang.reflect.InvocationTargetException }.message
+                assertTrue(build.message!!.startsWith("Cannot link configuration ${type.name}."), build.message)
+                assertTrue(expected!!.contains("Unsupported configuration type") || build.message!!.contains(expected.substringBefore(" (")),
+                    "build: ${build.message}; legacy: $expected")
+            }
+        }
+    }
+
+    @Test
+    fun `a ConfigBinding constructor failure reaches bindAll callers with its message and cause`() {
+        val failure = assertFailsWith<Exception> { ConfigBinder.bindBinding(ThrowingBinding::class, RecordingProvider(emptyMap())) }
+        assertEquals("boom", failure.message)
+        assertEquals(null, failure.cause?.takeIf { it is java.lang.reflect.InvocationTargetException })
+    }
+
+    @Test
+    fun `the generated plan and ConfigBinder derive the same kebab-case keys`() {
+        val samples = listOf("webhookSecret", "maxHTTPConnections", "secretApiKey", "a", "abTest", "x1Y2", "oAuthURL", "aB", "HTTPServer", "")
+        for (name in samples) {
+            assertEquals(io.github.darkryh.katalyst.config.provider.ConfigKeyNames.kebab(name), ConfigBinders(ClassFiles(emptyList(), emptyList(), 21)).kebab(name), name)
         }
     }
 

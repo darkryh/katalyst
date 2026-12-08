@@ -118,6 +118,28 @@ class GeneratedConstructorInvocationTest {
         }
     }
 
+    @Test
+    fun `constructors without a direct call are exact JVM members and illegal shapes fail the build`() {
+        val classes = File(javaClass.protectionDomain.codeSource.location.toURI())
+        val javaClasses = classes.parentFile.parentFile.resolve("java/test")
+        ClassFiles(listOf(classes, javaClasses), emptyList(), Runtime.version().feature()).use { files ->
+            val callables = Callables(files)
+            fun facts(type: Class<*>) = callables.constructorForPlan(assertNotNull(files.facts(type.name)))
+            fun failure(type: Class<*>) = kotlin.test.assertFailsWith<IllegalStateException> { facts(type) }.message.orEmpty()
+
+            assertEquals("JVM access", assertNotNull(facts(NoAccessor::class.java)).fallback)
+            assertNotNull(facts(ValueFixture::class.java))
+            assertNotNull(facts(CountFixture::class.java))
+            for ((type, reason) in listOf(
+                OuterFixture.InnerComponent::class.java to "inner class requires an outer receiver",
+                JavaMulti::class.java to "multiple Java constructors have the same minimum arity",
+            )) {
+                val message = failure(type)
+                assertEquals(true, message.startsWith("Unsupported Katalyst invocation ${type.name}.<init>") && reason in message, message)
+            }
+        }
+    }
+
     private class Recording(
         private val calls: MutableList<Pair<KClass<*>, String?>>,
         private val bound: Map<KClass<*>, Any>,

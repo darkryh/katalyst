@@ -76,6 +76,13 @@ class KatalystBeanModuleBuilder internal constructor() {
     }
 }
 
+/**
+ * Owns registration and lifecycle for the [KatalystContainer] used by an application.
+ *
+ * Bootstrap uses [KatalystContainer.contains] as a live resolution probe for each dependency
+ * occurrence. Engines can materialize lazy beans during a probe and surface provider failures.
+ * Constructor and route invocation resolve their own requests, including any named qualifiers.
+ */
 interface KatalystBeanEngine {
     val id: String
 

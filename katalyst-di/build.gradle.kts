@@ -51,6 +51,7 @@ dependencies {
     // (BeanEngineCloseContractTest) must run against the real KoinBeanEngine as well as the
     // in-module TestBeanEngine, so it needs the type at compile time.
     testImplementation(projects.katalystKoinBean)
+    testImplementation(projects.katalystAot)
     testImplementation(projects.katalystConfigYaml)
     testImplementation(libs.logback)
 }
