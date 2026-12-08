@@ -25,6 +25,7 @@ import io.github.darkryh.katalyst.di.extension.RegistrationPhase
 import io.github.darkryh.katalyst.events.bus.GlobalEventHandlerRegistry
 import io.github.darkryh.katalyst.ktor.KtorModule
 import io.github.darkryh.katalyst.migrations.KatalystMigration
+import io.github.darkryh.katalyst.scanner.index.BootClasspathIndex
 import io.github.darkryh.katalyst.repositories.CrudRepository
 import org.slf4j.LoggerFactory
 import java.lang.reflect.InvocationTargetException
@@ -65,6 +66,16 @@ class ComponentRegistrationOrchestrator(
     private var cachedConfigTypes: Set<KClass<*>>? = null
 
     /**
+     * The single classpath scan of this boot, shared by component, config, table and route
+     * discovery. Built at the start of [registerAllWithValidation] and released when it ends;
+     * null outside that window, in which case each discovery step scans on its own as before.
+     */
+    private var classpathIndex: BootClasspathIndex? = null
+
+    private fun newRegistrar(): AutoBindingRegistrar =
+        AutoBindingRegistrar(container, beanEngine, scanPackages).also { it.classpathIndex = classpathIndex }
+
+    /**
      * Executes the complete enhanced component registration process.
      *
      * Runs all phases in sequence, failing fast if validation errors are detected.
@@ -74,6 +85,19 @@ class ComponentRegistrationOrchestrator(
     fun registerAllWithValidation() = registerAllWithValidation(emptySet())
 
     internal fun registerAllWithValidation(availableTypes: Set<KClass<*>>) {
+        classpathIndex = StartupPhaseTimer.measure(StartupPhaseTimer.CLASSPATH_INDEX) {
+            BootClasspathIndex.build(scanPackages.filter { it.isNotBlank() })
+        }
+        try {
+            registerAllWithValidationInternal(availableTypes)
+        } finally {
+            // Release the scan: no discovery step runs after this point, and nothing keeps it reachable.
+            classpathIndex?.close()
+            classpathIndex = null
+        }
+    }
+
+    private fun registerAllWithValidationInternal(availableTypes: Set<KClass<*>>) {
         logger.info("Starting enhanced component registration process")
 
         // Phase 1: Discover components (using existing AutoBindingRegistrar)
@@ -145,7 +169,7 @@ class ComponentRegistrationOrchestrator(
         logger.info("LIFECYCLE_COMPONENT_DISCOVERY starting")
 
         val builder = DiscoverySnapshotBuilder()
-        val registrar = AutoBindingRegistrar(container, beanEngine, scanPackages)
+        val registrar = newRegistrar()
 
         // Discover each component type (methods are now internal - no reflection needed)
         // Lifecycle hooks are discovered as first-class categories: implementing
@@ -235,7 +259,7 @@ class ComponentRegistrationOrchestrator(
 
         logger.info("LIFECYCLE_COMPONENT_INSTANTIATION starting")
 
-        val registrar = AutoBindingRegistrar(container, beanEngine, scanPackages)
+        val registrar = newRegistrar()
         val allRegisteredComponents = mutableListOf<KClass<*>>()
         val instantiationTimer = PhaseAccumulator(StartupPhaseTimer.INSTANTIATION)
 
@@ -357,7 +381,7 @@ class ComponentRegistrationOrchestrator(
             val configs = bindAllReflectively(configProvider, configTypes)
 
             // Register each bound instance by its type.
-            val registrar = AutoBindingRegistrar(container, beanEngine, scanPackages)
+            val registrar = newRegistrar()
             configs.forEach { (configType, instance) ->
                 try {
                     registrar.registerInstance(instance, configType, emptyList())
@@ -580,13 +604,29 @@ class ComponentRegistrationOrchestrator(
             instanceField.isAccessible = true
             val binderInstance = instanceField.get(null)
 
-            val discoverMethod = binderClass.getDeclaredMethod(
-                "discoverConfigTypes",
-                Array<String>::class.java
-            ).apply { isAccessible = true }
+            // The shared index is only valid for the exact (non-blank) package list it was built for;
+            // ConfigBinder receives the raw array, so any blank entry keeps the self-scanning path.
+            val index = classpathIndex?.takeIf { !it.isClosed && scanPackages.all { pkg -> pkg.isNotBlank() } }
+            val indexedDiscover = index?.let {
+                runCatching {
+                    binderClass.getDeclaredMethod(
+                        "discoverConfigTypes",
+                        Array<String>::class.java,
+                        BootClasspathIndex::class.java
+                    ).apply { isAccessible = true }
+                }.getOrNull()
+            }
 
             @Suppress("UNCHECKED_CAST")
-            discoverMethod.invoke(binderInstance, scanPackages) as Set<KClass<*>>
+            if (indexedDiscover != null) {
+                indexedDiscover.invoke(binderInstance, scanPackages, index) as Set<KClass<*>>
+            } else {
+                val discoverMethod = binderClass.getDeclaredMethod(
+                    "discoverConfigTypes",
+                    Array<String>::class.java
+                ).apply { isAccessible = true }
+                discoverMethod.invoke(binderInstance, scanPackages) as Set<KClass<*>>
+            }
         } catch (_: ClassNotFoundException) {
             logger.debug("ConfigBinder not found - automatic config binding disabled")
             emptySet()

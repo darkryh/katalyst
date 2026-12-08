@@ -1,10 +1,12 @@
 package io.github.darkryh.katalyst.scanner.scanner
 
+import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.scanner.core.DiscoveryConfig
 import io.github.darkryh.katalyst.scanner.core.DiscoveryMetadata
 import io.github.darkryh.katalyst.scanner.core.DiscoveryPredicate
 import io.github.darkryh.katalyst.scanner.core.EmptyDiscoverySeverity
 import io.github.darkryh.katalyst.scanner.core.TypeDiscovery
+import io.github.darkryh.katalyst.scanner.index.BootClasspathIndex
 import org.reflections.Reflections
 import org.reflections.util.ClasspathHelper
 import org.reflections.util.ConfigurationBuilder
@@ -74,6 +76,17 @@ class ReflectionsTypeScanner<T>(
 
     private val logger = LoggerFactory.getLogger(ReflectionsTypeScanner::class.java)
 
+    private var bootIndex: BootClasspathIndex? = null
+
+    /**
+     * Framework-internal: answers from the boot-scoped [index] instead of the per-package-set
+     * cache, so the whole boot shares a single classpath scan. The index is only used when it was
+     * built for exactly this scanner's packages and has not been released; otherwise the scanner
+     * behaves as before.
+     */
+    @KatalystInternalApi
+    fun usingIndex(index: BootClasspathIndex?): ReflectionsTypeScanner<T> = apply { bootIndex = index }
+
     companion object {
         /**
          * Cache of built [Reflections] indexes keyed by the set of packages scanned.
@@ -135,10 +148,10 @@ class ReflectionsTypeScanner<T>(
 
             // Reuse the cached index for this scan-package-set instead of performing a
             // brand-new classpath scan on every call (see reflectionsCache above).
-            val reflections = reflectionsFor(config.scanPackages)
+            val index = bootIndex?.takeIf { !it.isClosed && it.isBuiltFor(config.scanPackages) }
 
             // Get all subtypes of the base type
-            val candidates = reflections.getSubTypesOf(baseType)
+            val candidates = (index?.subTypesOf(baseType) ?: reflectionsFor(config.scanPackages).getSubTypesOf(baseType))
                 .filterNot { clazz ->
                     clazz.isAnonymousClass || clazz.isLocalClass || clazz.isSynthetic || clazz.canonicalName == null
                 }

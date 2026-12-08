@@ -24,6 +24,7 @@ object StartupPhaseTimer {
     /** Logger every phase line is written to. */
     const val LOGGER_NAME: String = "io.github.darkryh.katalyst.startup.timing"
 
+    const val CLASSPATH_INDEX: String = "classpath-index"
     const val COMPONENT_DISCOVERY: String = "component-discovery"
     const val CONFIG_DISCOVERY: String = "config-discovery"
     const val TABLE_DISCOVERY: String = "table-discovery"

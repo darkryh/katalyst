@@ -27,6 +27,7 @@ import io.github.darkryh.katalyst.repositories.CrudRepository
 import io.github.darkryh.katalyst.scanner.core.DiscoveryConfig
 import io.github.darkryh.katalyst.scanner.core.DiscoveryPredicate
 import io.github.darkryh.katalyst.scanner.core.EmptyDiscoverySeverity
+import io.github.darkryh.katalyst.scanner.index.BootClasspathIndex
 import io.github.darkryh.katalyst.scanner.scanner.ReflectionsTypeScanner
 import io.ktor.server.application.*
 import io.ktor.server.routing.*
@@ -85,6 +86,15 @@ class AutoBindingRegistrar(
 
     private val packages: List<String> = scanPackages.filter { it.isNotBlank() }
 
+    /**
+     * The boot-scoped classpath index shared by every discovery step (set by the orchestrator for
+     * the duration of a boot). When null, or once released, each step scans on its own.
+     */
+    internal var classpathIndex: BootClasspathIndex? = null
+
+    private fun usableIndex(): BootClasspathIndex? =
+        classpathIndex?.takeIf { !it.isClosed && it.isBuiltFor(packages) }
+
     companion object {
         /**
          * Resets the secondary type ownership tracking.
@@ -119,7 +129,7 @@ class AutoBindingRegistrar(
             emptyResultSeverity = emptyDiscoverySeverity(baseType)
         )
 
-        val scanner = ReflectionsTypeScanner(baseType, config)
+        val scanner = ReflectionsTypeScanner(baseType, config).usingIndex(usableIndex())
         return scanner.discover()
     }
 
@@ -379,25 +389,29 @@ class AutoBindingRegistrar(
         val results = mutableMapOf<KClass<*>, Any>()
 
         return try {
-            val urls = packages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }
-            if (urls.isEmpty()) {
-                return results
-            }
-
-            val filter = packages.fold(FilterBuilder()) { builder, pkg ->
-                builder.includePackage(pkg)
-            }
-
-            val config = ConfigurationBuilder()
-                .setUrls(urls)
-                .filterInputsBy(filter)
-                .setScanners(Scanners.SubTypes)
-
-            val reflections = Reflections(config)
             val markerJava = Table::class.java
             val classLoader = Thread.currentThread().contextClassLoader
 
-            val candidates = reflections.getSubTypesOf(org.jetbrains.exposed.v1.core.Table::class.java)
+            val index = usableIndex()
+            val candidates: Set<Class<out org.jetbrains.exposed.v1.core.Table>> = if (index != null) {
+                index.subTypesOfInPackages(org.jetbrains.exposed.v1.core.Table::class.java)
+            } else {
+                val urls = packages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }
+                if (urls.isEmpty()) {
+                    return results
+                }
+
+                val filter = packages.fold(FilterBuilder()) { builder, pkg ->
+                    builder.includePackage(pkg)
+                }
+
+                val config = ConfigurationBuilder()
+                    .setUrls(urls)
+                    .filterInputsBy(filter)
+                    .setScanners(Scanners.SubTypes)
+
+                Reflections(config).getSubTypesOf(org.jetbrains.exposed.v1.core.Table::class.java)
+            }
             candidates.forEach { candidate ->
                 runCatching {
                     val loadedClass = Class.forName(candidate.name, false, classLoader)
@@ -534,25 +548,26 @@ class AutoBindingRegistrar(
     private fun discoverRouteFunctions(): List<Method> {
         if (packages.isEmpty()) return emptyList()
 
-        val urls = packages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }
-        if (urls.isEmpty()) return emptyList()
+        val typeNames: Set<String> = usableIndex()?.typeNamesInPackages() ?: run {
+            val urls = packages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }
+            if (urls.isEmpty()) return emptyList()
 
-        val config = ConfigurationBuilder()
-            .setUrls(urls)
-            .filterInputsBy(
-                packages.fold(FilterBuilder()) { builder, pkg ->
-                    builder.includePackage(pkg)
-                }
-            )
-            .setScanners(Scanners.SubTypes.filterResultsBy { _: String? -> true })
+            val config = ConfigurationBuilder()
+                .setUrls(urls)
+                .filterInputsBy(
+                    packages.fold(FilterBuilder()) { builder, pkg ->
+                        builder.includePackage(pkg)
+                    }
+                )
+                .setScanners(Scanners.SubTypes.filterResultsBy { _: String? -> true })
 
-        val reflections = Reflections(config)
+            Reflections(config).getAll(Scanners.SubTypes)
+        }
 
         val classLoader = Thread.currentThread().contextClassLoader
         val methods = mutableSetOf<Method>()
 
-        reflections
-            .getAll(Scanners.SubTypes)
+        typeNames
             .asSequence()
             .filter { typeName -> typeName.endsWith("Kt") && packages.any { typeName.startsWith(it) } }
             .forEach { typeName ->
