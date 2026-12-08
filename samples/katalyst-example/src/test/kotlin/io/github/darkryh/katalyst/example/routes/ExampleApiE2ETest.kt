@@ -1,6 +1,7 @@
 package io.github.darkryh.katalyst.example.routes
 
 import io.github.darkryh.katalyst.example.api.dto.AuthResponse
+import io.github.darkryh.katalyst.example.api.dto.ErrorResponse
 import io.github.darkryh.katalyst.example.api.dto.LoginRequest
 import io.github.darkryh.katalyst.example.api.dto.RegisterRequest
 import io.github.darkryh.katalyst.example.api.dto.UserProfileResponse
@@ -62,4 +63,34 @@ class ExampleApiE2ETest {
         val service = environment.get<UserProfileService>()
         assertTrue(service.listProfiles().any { it.accountId == registerBody.accountId })
     }
+
+    private fun badBodyTest(path: String, body: String) = katalystTestApplication(
+        configureEnvironment = {
+            database(inMemoryDatabaseConfig())
+            config(sampleJwtTestConfig())
+            scan("io.github.darkryh.katalyst.example")
+        }
+    ) {
+        val response = client.post(path) {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        val error = json.decodeFromString<ErrorResponse>(response.bodyAsText())
+        assertEquals("BAD_REQUEST", error.error)
+    }
+
+    @Test
+    fun `register with malformed JSON returns 400`() = badBodyTest("/api/auth/register", "{not json")
+
+    @Test
+    fun `register with missing fields returns 400`() =
+        badBodyTest("/api/auth/register", """{"email":"a@b.c"}""")
+
+    @Test
+    fun `login with malformed JSON returns 400`() = badBodyTest("/api/auth/login", "{not json")
+
+    @Test
+    fun `login with missing fields returns 400`() =
+        badBodyTest("/api/auth/login", """{"email":"a@b.c"}""")
 }

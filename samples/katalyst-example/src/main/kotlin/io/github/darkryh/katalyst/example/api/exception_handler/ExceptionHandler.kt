@@ -5,6 +5,7 @@ import io.github.darkryh.katalyst.example.domain.exception.UserExampleValidation
 import io.github.darkryh.katalyst.ktor.builder.katalystExceptionHandler
 import io.ktor.http.*
 import io.ktor.server.application.*
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.response.*
 import io.ktor.util.logging.*
 
@@ -69,6 +70,29 @@ fun Application.exceptionHandlers() = katalystExceptionHandler {
             ErrorResponse(
                 error = "VALIDATION_ERROR",
                 message = exception.message,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+    }
+
+    /**
+     * Handles unreadable request bodies
+     *
+     * Demonstrates: mapping Ktor's `call.receive<T>()` failures to a client error
+     * Status Code: 400 Bad Request
+     *
+     * Ktor wraps malformed JSON and missing required fields in a [BadRequestException]
+     * (`CannotTransformContentToTypeException` / `ContentTransformationException`). The most
+     * specific handler wins regardless of declaration order, so this takes precedence over the
+     * catch-all below. The raw exception text is logged, never returned to the client.
+     */
+    exception<BadRequestException> { call, exception ->
+        logger.warn("Bad request body: ${exception.message}")
+        call.respond(
+            HttpStatusCode.BadRequest,
+            ErrorResponse(
+                error = "BAD_REQUEST",
+                message = "Malformed or incomplete request body",
                 timestamp = System.currentTimeMillis()
             )
         )
