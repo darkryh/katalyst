@@ -11,22 +11,128 @@ import java.util.zip.CRC32
  * Relocatable fingerprints of the classpath a plan was linked against.
  *
  * The application part (the module's own class directories) is a content fingerprint of every class entry. Each
- * dependency is sealed by its file name and length (directories by content): reading the central directory of
- * every dependency jar cost ~85 ms on a 200-jar application, and a published dependency cannot change its classes
- * without changing its version, name or size.
+ * dependency jar is sealed by its file name, its length and a 64-bit checksum of its raw zip central directory
+ * (which holds the CRC-32, sizes and timestamps of every entry), so a rebuilt jar with the same name and size is
+ * detected; the directory is read with one positioned read per jar and never inflated (see [ZipDirectoryReader]).
+ * A dependency directory is sealed by content.
+ *
+ * [archive] is only meaningful for a single-archive (shadow / fat jar) deployment: the digest of every class
+ * entry the plan was linked against, which the build compares with the final archive before sealing it (see
+ * [ArchiveSeal]); [archiveNote] says why it is empty when the linked classes cannot be reproduced in one archive.
+ * Neither is part of the thin-layout comparison ([matches]).
  */
-data class ClasspathSeal(val application: String, val dependencies: List<String>) {
+data class ClasspathSeal(
+    val application: String,
+    val dependencies: List<String>,
+    val archive: String = "",
+    val archiveNote: String = "",
+) {
+    fun matches(other: ClasspathSeal): Boolean = application == other.application && dependencies == other.dependencies
+
     companion object {
+        private const val PARALLEL_THRESHOLD = 32
+        private const val MAX_WORKERS = 4
+
         fun compute(app: List<File>, dependencies: List<File>, roots: List<String>): ClasspathSeal {
             val application = sortedMapOf<String, Long>()
             app.forEach { file -> entries(file, roots).forEach { (name, crc) -> application.putIfAbsent(name, crc) } }
-            return ClasspathSeal(fingerprint(application), dependencies.map { dependencySignature(it, roots) })
+            return ClasspathSeal(fingerprint(application), signatures(dependencies, roots))
         }
 
-        private fun dependencySignature(file: File, roots: List<String>): String = when {
-            file.isFile -> "${file.name}:${file.length()}"
+        /**
+         * Signatures in classpath order. Opening hundreds of jars is dominated by per-file system calls, which run
+         * in parallel on a few short-lived threads (the calling thread takes a share too).
+         */
+        private fun signatures(files: List<File>, roots: List<String>): List<String> {
+            val result = arrayOfNulls<String>(files.size)
+            val workers = if (files.size < PARALLEL_THRESHOLD) 1 else
+                (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, MAX_WORKERS)
+            var failure: Throwable? = null
+            fun share(worker: Int) {
+                try {
+                    val reader = ZipDirectoryReader()
+                    for (index in worker until files.size step workers) result[index] = dependencySignature(files[index], roots, reader)
+                } catch (e: Throwable) {
+                    failure = e
+                }
+            }
+            val threads = (1 until workers).map { worker ->
+                Thread({ share(worker) }, "katalyst-seal-$worker").also { it.isDaemon = true; it.start() }
+            }
+            share(0)
+            threads.forEach(Thread::join)
+            failure?.let { throw it }
+            return result.map { checkNotNull(it) }
+        }
+
+        private fun dependencySignature(file: File, roots: List<String>, reader: ZipDirectoryReader): String = when {
+            file.isFile -> "${file.name}:${file.length()}" + (reader.read(file)?.let { ":" + it.fingerprint() }.orEmpty())
             file.isDirectory -> "dir:" + fingerprint(entries(file, roots))
             else -> "missing:${file.name}"
+        }
+
+        /**
+         * Digest of every linked class entry (name, CRC-32, size) of [files] in classpath order (first wins) and of
+         * which scanned root packages are visible as directory entries. Build-time only. Returns the digest and,
+         * when one archive cannot reproduce the plan's package view, the reason (digest is then empty).
+         */
+        fun linkedArchive(files: List<File>, roots: List<String>): Pair<String, String> {
+            val entries = java.util.TreeMap<String, Long>()
+            val visible = BooleanArray(roots.size)
+            val hidden = mutableListOf<String>()
+            val reader = ZipDirectoryReader()
+            val rootPaths = roots.map { it.replace('.', '/') }
+            for (file in files) {
+                val names = mutableListOf<String>()
+                val local = java.util.TreeMap<String, Long>()
+                val localVisible = BooleanArray(roots.size)
+                if (file.isDirectory) {
+                    rootPaths.forEachIndexed { index, path -> localVisible[index] = file.resolve(path).isDirectory }
+                    file.walkTopDown().filter { it.isFile }.forEach { candidate ->
+                        val name = candidate.relativeTo(file).invariantSeparatorsPath
+                        if (isClass(name)) local[name] = (crc(candidate) shl 32) or (candidate.length() and 0xFFFFFFFFL)
+                    }
+                } else if (file.isFile) {
+                    val directory = reader.read(file) ?: return "" to "${file.name} is not a readable archive"
+                    directory.forEachEntry { name, crc, size ->
+                        if (isClass(name)) local[name] = (crc shl 32) or (size and 0xFFFFFFFFL)
+                        rootPaths.forEachIndexed { index, path ->
+                            if (name == path || name == "$path/") localVisible[index] = true
+                        }
+                    }
+                }
+                names += local.keys
+                if (roots.isNotEmpty() && localVisible.none { it } && names.any {
+                        DiscoveryRules.inPackages(it.removeSuffix(".class").replace('/', '.'), roots)
+                    }) hidden += file.name
+                localVisible.forEachIndexed { index, value -> if (value) visible[index] = true }
+                local.forEach { (name, value) -> entries.putIfAbsent(name, value) }
+            }
+            if (hidden.isNotEmpty()) {
+                return "" to "classes under the scanned packages in ${hidden.joinToString()} are not visible to " +
+                    "package scanning on the thin classpath but would be in a single archive"
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            entries.forEach { (name, value) ->
+                digest.update(name.toByteArray(Charsets.UTF_8))
+                digest.update(0)
+                for (shift in 0..56 step 8) digest.update((value ushr shift).toByte())
+            }
+            visible.forEach { digest.update(if (it) 1 else 0) }
+            return HexFormat.of().formatHex(digest.digest()) to ""
+        }
+
+        private fun crc(file: File): Long {
+            val crc = CRC32()
+            file.inputStream().use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    crc.update(buffer, 0, count)
+                }
+            }
+            return crc.value
         }
 
         /**
@@ -70,16 +176,8 @@ data class ClasspathSeal(val application: String, val dependencies: List<String>
                 file.walkTopDown().filter { it.isFile }.forEach { candidate ->
                     val name = candidate.relativeTo(file).invariantSeparatorsPath
                     if (isClass(name)) {
-                        val crc = CRC32()
-                        candidate.inputStream().use { input ->
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                crc.update(buffer, 0, count)
-                            }
-                        }
-                        result[name] = crc.value
+                        val crc = crc(candidate)
+                        result[name] = crc
                     }
                 }
             } else if (file.isFile) {
@@ -99,17 +197,23 @@ data class ClasspathSeal(val application: String, val dependencies: List<String>
         }
 
         private fun isClass(name: String): Boolean = name.endsWith(".class") &&
+            name.substringAfterLast('/') != "module-info.class" &&
             !name.startsWith(PlanFormat.GENERATED_PACKAGE.replace('.', '/') + "/") &&
             !name.substringAfterLast('/').startsWith(PlanFormat.ACCESS_HELPER_PREFIX)
 
+        /** CRC-32 and Adler-32 of every (name, CRC-32) pair; native checksums keep security-provider start-up off the boot path. */
         private fun fingerprint(entries: Map<String, Long>): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-            entries.forEach { (name, crc) ->
-                digest.update(name.toByteArray(Charsets.UTF_8))
-                digest.update(0)
-                for (shift in 0..24 step 8) digest.update((crc ushr shift).toByte())
+            val crc = CRC32()
+            val adler = java.util.zip.Adler32()
+            val word = ByteArray(4)
+            entries.forEach { (name, value) ->
+                val bytes = name.toByteArray(Charsets.UTF_8)
+                crc.update(bytes); adler.update(bytes)
+                for (shift in 0..24 step 8) word[shift / 8] = (value ushr shift).toByte()
+                crc.update(word); adler.update(word)
+                crc.update(0); adler.update(0)
             }
-            return HexFormat.of().formatHex(digest.digest())
+            return java.lang.Long.toHexString(crc.value) + "-" + java.lang.Long.toHexString(adler.value) + "." + entries.size
         }
     }
 }

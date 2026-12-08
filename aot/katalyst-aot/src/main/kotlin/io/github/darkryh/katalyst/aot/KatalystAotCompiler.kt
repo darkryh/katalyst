@@ -80,7 +80,7 @@ object KatalystAotCompiler {
             val routes = routes(view, files, roots, callables, emitter)
             emitter.finish()
             val plan = PlanData(
-                roots, javaVersion, ClasspathSeal.compute(app, runtime, roots), categories,
+                roots, javaVersion, seal(app, runtime, roots), categories,
                 components.map { row ->
                     row.copy(dependencies = row.dependencies.map { it.copy(open = it.type !in resolved) })
                 },
@@ -93,6 +93,11 @@ object KatalystAotCompiler {
             GraphExport.write(graph, plan)
             return "${components.size} components, ${routes.size} routes, ${tables.size} tables, ${configs.size} configs"
         }
+    }
+
+    private fun seal(app: List<File>, runtime: List<File>, roots: List<String>): ClasspathSeal {
+        val (archive, note) = ClasspathSeal.linkedArchive(app + runtime, roots)
+        return ClasspathSeal.compute(app, runtime, roots).copy(archive = archive, archiveNote = note)
     }
 
     private fun routes(

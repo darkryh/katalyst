@@ -1,24 +1,33 @@
 package io.github.darkryh.katalyst.gradle
 
 import io.github.darkryh.katalyst.aot.KatalystAotCompiler
+import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
+import org.gradle.api.Action
 import org.gradle.api.DefaultTask
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.Task
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import org.gradle.jvm.tasks.Jar
-import org.gradle.work.DisableCachingByDefault
+import java.io.File
 
 /** Adds post-compile AOT linking to an existing JVM application build. */
 class KatalystAotPlugin : Plugin<Project> {
@@ -30,8 +39,9 @@ class KatalystAotPlugin : Plugin<Project> {
             val task = target.tasks.register("katalystAot", KatalystAotTask::class.java) { generator ->
                 generator.group = "build"
                 generator.description = "Links the Katalyst boot plan and emits JVM call sites."
-                generator.applicationClasses.from(main.output.classesDirs, target.tasks.named(main.processResourcesTaskName))
+                generator.applicationClasses.from(main.output.classesDirs)
                 generator.runtimeArtifacts.from(runtime)
+                generator.runtimeOrder.set(runtime.map { configuration -> configuration.files.map(File::getName) })
                 generator.javaVersion.set(java.toolchain.languageVersion.map { it.asInt() }.orElse(21))
                 generator.planDirectory.set(target.layout.buildDirectory.dir("generated/katalyst/aot/main"))
                 generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-graph.json"))
@@ -43,24 +53,56 @@ class KatalystAotPlugin : Plugin<Project> {
             target.tasks.named("run", JavaExec::class.java) {
                 it.classpath = target.files(main.output, planOutput, runtime)
             }
+            // A Shadow (fat jar) archive is recognised without any user configuration: the plan goes into it
+            // and, once the archive is final, it is sealed (or the reason it cannot be is recorded in it).
+            val planDirectory = target.layout.buildDirectory.dir("generated/katalyst/aot/main").get().asFile
+            target.tasks.withType(Jar::class.java).configureEach { archive ->
+                if (archive.javaClass.name.contains("ShadowJar")) {
+                    archive.from(planOutput)
+                    archive.doLast(SealFatArchive(planDirectory))
+                }
+            }
         }
     }
 }
 
-@DisableCachingByDefault(because = "The prototype preserves physical archive entry order for runtime parity")
+/** Runs as the last action of the shadow archive task so the archive's recorded outputs include the seal. */
+private class SealFatArchive(private val planDirectory: File) : Action<Task> {
+    override fun execute(task: Task) {
+        val archive = (task as AbstractArchiveTask).archiveFile.get().asFile
+        val started = System.nanoTime()
+        val result = ArchiveSeal.seal(archive, planDirectory)
+        if (result == "sealed") {
+            task.logger.lifecycle("Katalyst AOT: {} sealed for the AOT boot path ({} ms)", archive.name,
+                (System.nanoTime() - started) / 1_000_000)
+        } else {
+            task.logger.warn("Katalyst AOT: {} {}; the application will use runtime discovery", archive.name, result)
+        }
+    }
+}
+
+/**
+ * Cacheable: every input that influences the plan is declared. Application classes are fingerprinted as a classpath
+ * (content, not timestamps or locations). Runtime artifacts are fingerprinted by file name and exact bytes, because
+ * the seal records each dependency jar's name, length and central-directory checksum; their order is a separate
+ * input because the plan's classpath order is part of discovery.
+ */
+@CacheableTask
 abstract class KatalystAotTask : DefaultTask() {
     @get:Classpath abstract val applicationClasses: ConfigurableFileCollection
-    @get:Classpath abstract val runtimeArtifacts: ConfigurableFileCollection
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val runtimeArtifacts: ConfigurableFileCollection
+    @get:Input abstract val runtimeOrder: ListProperty<String>
     @get:Input abstract val javaVersion: Property<Int>
     @get:OutputDirectory abstract val planDirectory: DirectoryProperty
     @get:OutputFile abstract val graphFile: RegularFileProperty
 
     @TaskAction
     fun link() {
+        val started = System.nanoTime()
         val result = KatalystAotCompiler.generate(
             applicationClasses.files.toList(), runtimeArtifacts.files.toList(), javaVersion.get(),
             planDirectory.get().asFile, graphFile.get().asFile,
         )
-        logger.lifecycle("Katalyst AOT: {}", result)
+        logger.lifecycle("Katalyst AOT: {} ({} ms)", result, (System.nanoTime() - started) / 1_000_000)
     }
 }

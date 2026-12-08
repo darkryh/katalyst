@@ -31,7 +31,7 @@ internal class ClassFiles(
     fun classes(file: File, filter: (String) -> Boolean): Sequence<ClassNode> = when {
         file.isDirectory -> file.walkTopDown().filter(File::isFile).map { path ->
             path.relativeTo(file).invariantSeparatorsPath
-        }.filter { eligibleClass(it, filter) }.map { path ->
+        }.sorted().filter { eligibleClass(it, filter) }.map { path ->
             file.resolve(path).inputStream().use(::ClassReader).read()
         }
         file.isFile -> jar(file).versionedStream().use { stream ->

@@ -17,6 +17,7 @@ dependencies {
     // the plugin's runtime classpath; the consumer never declares them.
     implementation(libs.kotlin.gradle.plugin)
     implementation(projects.katalystAot)
+    implementation(projects.katalystDiscoveryModel)
     implementation(libs.kotlin.serialization.gradle.plugin)
 }
 

@@ -9,6 +9,7 @@ import io.github.darkryh.katalyst.di.analysis.DependencySource
 import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
 import io.github.darkryh.katalyst.di.exception.FatalDependencyValidationException
 import io.github.darkryh.katalyst.di.validation.DependencyValidator
+import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
 import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.discovery.model.PlanComponent
@@ -175,23 +176,38 @@ internal class LoadedPlan(val data: PlanData, private val loader: ClassLoader) {
             check(Runtime.version().feature() == data.javaVersion) {
                 "JVM feature version ${Runtime.version().feature()} differs from plan version ${data.javaVersion}"
             }
-            val dependencyCount = data.classpath.dependencies.size
-            val (app, dependencies) = ClasspathSeal.launchSplit(dependencyCount) ?: run {
-                val origins = ClasspathSeal.launchClasspath()
-                val split = origins.size - dependencyCount
-                check(split > 0) { "runtime classpath is missing plan inputs" }
-                origins.take(split) to origins.drop(split)
-            }
             val planOrigin = when (resource.protocol) {
                 "jar" -> File((resource.openConnection() as JarURLConnection).jarFileURL.toURI())
                 "file" -> generateSequence(File(resource.toURI())) { it.parentFile }
                     .drop(PlanFormat.RESOURCE.count { it == '/' } + 1).first()
                 else -> error("unsupported plan URL protocol ${resource.protocol}")
             }
-            check(planOrigin.canonicalFile in app) { "plan origin is outside the application classpath" }
-            check(ClasspathSeal.compute(app, dependencies, data.roots) == data.classpath) {
-                "runtime classpath differs from the linked application"
+            val dependencyCount = data.classpath.dependencies.size
+            val split = ClasspathSeal.launchSplit(dependencyCount)
+            val launch = if (split != null) null else ClasspathSeal.launchClasspath()
+            if (launch != null && launch.size == 1 && launch.single().isFile) {
+                // A single archive (Shadow / fat jar): application and dependency classes share one jar, so the
+                // per-jar comparison does not apply. The build sealed the archive after proving it holds exactly
+                // the classes the plan was linked against; here the seal must still match its central directory.
+                val archive = launch.single()
+                check(planOrigin.canonicalFile == archive) { "plan origin is outside the application classpath" }
+                val sealStart = System.nanoTime()
+                ArchiveSeal.verify(archive)?.let { reason -> error(reason) }
+                logger.debug("Katalyst AOT archive seal checked in {} ms", (System.nanoTime() - sealStart) / 1_000_000.0)
+                return LoadedPlan(data, loader)
             }
+            val (app, dependencies) = split ?: run {
+                val origins = checkNotNull(launch)
+                val head = origins.size - dependencyCount
+                check(head > 0) { "runtime classpath is missing plan inputs" }
+                origins.take(head) to origins.drop(head)
+            }
+            check(planOrigin.canonicalFile in app) { "plan origin is outside the application classpath" }
+            val sealStart = System.nanoTime()
+            val current = ClasspathSeal.compute(app, dependencies, data.roots)
+            logger.debug("Katalyst AOT seal of {} dependencies checked in {} ms", dependencies.size,
+                (System.nanoTime() - sealStart) / 1_000_000.0)
+            check(current.matches(data.classpath)) { "runtime classpath differs from the linked application" }
             return LoadedPlan(data, loader)
         }
     }

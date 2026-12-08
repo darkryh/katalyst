@@ -65,12 +65,12 @@ One plugin line in `server/app/build.gradle.kts` (after `telleny.ktor-app`):
 
 ## Limitations
 - Plan is bound to the detected `scanPackages` literal roots (single literal view); other roots fall back to runtime.
-- Launch must use the system class loader with an explicit classpath (jar + installDist). Fat/shadow jars, custom loaders,
-  IDE native builds use runtime discovery (or fail under strict).
-- Plan classpath seal makes a stale plan unusable (fallback), so the task is not cacheable (`@DisableCachingByDefault`).
+- Launch must use the system class loader with an explicit classpath (jar + installDist) or a sealed single archive
+  (P2a). Custom loaders and IDE native builds use runtime discovery (or fail under strict).
+- (Fixed in P2a) the task was not cacheable and a rebuilt dependency jar with the same name and size was not detected.
 - (Fixed in the optimization round below) instantiation was slower than master (429 vs 268 ms) and `aot-plan-load` took
   ~98 ms on Telleny.
-- Scheduler, tests, and Shadow are unchanged/deferred. The 30-interleaved-runs gate was not run.
+- Scheduler and tests are unchanged/deferred (Shadow: see P2a). The 30-interleaved-runs gate was not run.
 
 ## P2
 Dynamic-root relinking; scheduler plan; contributor/optional-module companions resolved in an isolated config; broader direct
@@ -138,3 +138,58 @@ used to pay earlier; it runs in the ready hook, so total wall still fell by abou
   ready) are the remaining framework-side reflection; both are P2 candidates (build-time config binders, scheduler plan).
 - Preflight 7 ms and plan load 15 ms are near the floor (probes of live bindings must stay; seal is stat-only).
 - The prefetch thread assumes a spare core; on one CPU it only reorders class loading.
+
+
+## P2a: packaging and build correctness
+
+### Shadow / fat jar (Telleny deploys `shadowJar`, 230 MB, 110,636 entries, zip64)
+- The plugin recognises any `ShadowJar` task (by type, both plugin ids, no user configuration): it adds the plan output to
+  the archive and, as the archive task's last action (so the recorded task outputs include it), runs `ArchiveSeal.seal`.
+- Seal design. The plan is linked against the thin classpath, so the build proves the final archive holds exactly the class
+  entries the plan was linked against: `ClasspathSeal.linkedArchive` is a SHA-256 over every class entry (name, CRC-32, size;
+  first-on-classpath wins; `module-info` ignored) plus which scanned root packages are visible as directory entries; the
+  plan stores it (plan format v3: `archive`, `archiveNote`), the build recomputes it over the final archive from its central
+  directory and compares, and also requires every generated file (plan, call-site table, access helpers) to be present
+  unchanged. Only then is a checksum of the archive's raw central directory (CRC-32 + length) written into the zip
+  end-of-central-directory comment (outside the directory, so no entry changes). If the proof fails, a `blocked:<reason>`
+  comment is written and the build logs a warning.
+- Boot (`LoadedPlan.load`): a single-jar classpath (Class-Path chase finds one jar) is verified with one positioned read of the
+  central directory and one CRC-32 (archive seal 3.6 ms on Telleny, `aot-plan-load` 7.7-8.0 ms); no seal, a blocked seal or a
+  seal that no longer matches (archive rewritten, entry added) gives runtime discovery with a reason, or a failure under
+  strict. Relocation, `minimize()`, exclusions, a different duplicate winner, or classes in a package-invisible jar that a
+  single archive would make visible (`archiveNote`) are all detected this way. Not implemented: generating against the final
+  bytes (relocated/minimized jars use runtime discovery).
+- Verified on Telleny: `shadowJar` seals (84-135 ms); `java -jar` logs `Katalyst discovery path: AOT`; AotParity on the jar
+  passes (372/35/85/20, 372 direct); relocating `com.fasterxml.jackson` makes the build warn and the boot log
+  `runtime (archive was built without a usable plan: archive classes differ ...)` (app boots normally), strict mode fails
+  before registration; appending one entry to a sealed jar gives `archive was modified after it was sealed`.
+
+### Thin-layout dependency fingerprint
+- Each dependency jar is now sealed by name, length and a CRC-32 (+ length) of its raw zip central directory (which holds every
+  entry's name, CRC-32, sizes and timestamps), read with one positioned read and never inflated. Reads run on up to 3 extra
+  daemon threads (per-file open/read syscalls dominate on macOS). The application-part fingerprint dropped SHA-256 for
+  CRC-32/Adler-32 so that no security provider is initialised on the boot path.
+- Telleny (550 dependency entries, 12.07 MB of central directories): seal 12.0 ms (previously name+length: 4.7 ms, measured by a
+  temporary switch), `aot-plan-load` 16-17 ms (name+length variant 9.1 ms; the P1-optimized build was 15.5 ms because its
+  SHA-256 init, now removed, hid inside the same phase). Verified: a copied sample install with one flipped central-directory
+  CRC byte in one jar (same name and length) boots with `runtime (runtime classpath differs from the linked application)`.
+
+### `katalystAot` task
+- `@CacheableTask`; `applicationClasses` is `@Classpath` (resources are no longer an input); runtime artifacts are `@InputFiles`
+  with `NAME_ONLY` path sensitivity (exact bytes, because the seal records name, length and central-directory checksum) plus an
+  ordered `runtimeOrder` input (file-name order is part of discovery); `javaVersion`. No `Project` access at execution; the
+  shadow action is a plain `Action` holding a `File`. Configuration cache: entry stored and reused on Telleny and the sample.
+  Build cache: `FROM-CACHE` after `clean` on Telleny.
+- Determinism: dependency-directory class walks are sorted; tests prove identical plan/call-site/graph bytes for identical inputs
+  from a different directory, and that deleted classes disappear and stale output files are removed. On Telleny two clean
+  regenerations give identical output hashes, and an unchanged plan keeps `jar`/`shadowJar` up to date.
+- Build times (Telleny clone, 551 jars, 372 components; Gradle wall, everything else up to date): clean `katalystAot` 450-760 ms of
+  task time (2.7 s wall including configuration); no-op (UP-TO-DATE) 2.2 s wall including configuration (entry stored); a forced
+  regeneration with the configuration cache reused 0.96 s wall; body change in one source file: `compileKotlin` + `katalystAot` (590 ms) + `jar` + `installDist` 2.1 s wall;
+  comment-only change: `katalystAot` UP-TO-DATE (classpath-normalized inputs unchanged); `shadowJar` seal 84-135 ms.
+  Per-artifact fact caching was not added: the whole task is under 1 s on Telleny.
+
+### Tests
+Library `./gradlew test apiCheck`: BUILD SUCCESSFUL, 2695 tests, 0 failures (6 new in `PlanPackagingTest`: determinism, deleted classes,
+same-name-and-length rebuilt jar, central-directory reader with 70,000 entries and comment, fat archive seal and tamper
+detection, blocked/relocated archive). Sample 27/27 and boots on the AOT path; `harness/aot-parity.py` accepts a fat jar.

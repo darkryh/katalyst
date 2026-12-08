@@ -54,7 +54,7 @@ data class PlanRoute(
 
 /** Compact startup descriptor. The human/IDE-readable graph is generated separately. */
 object PlanFormat {
-    const val VERSION = 2
+    const val VERSION = 3
     const val NO_CALL_SITE = -1
     const val RESOURCE = "META-INF/katalyst/boot-plan.bin"
     const val GENERATED_PACKAGE = "io.github.darkryh.katalyst.aot.generated"
@@ -69,6 +69,8 @@ object PlanFormat {
         writeInt(plan.javaVersion)
         writeUTF(plan.classpath.application)
         writeStrings(plan.classpath.dependencies)
+        writeUTF(plan.classpath.archive)
+        writeUTF(plan.classpath.archiveNote)
         writeList(plan.categories.entries.toList()) { (key, value) ->
             writeUTF(key)
             writeStrings(value)
@@ -113,7 +115,7 @@ object PlanFormat {
         PlanData(
             roots = readStrings(),
             javaVersion = readInt(),
-            classpath = ClasspathSeal(readUTF(), readStrings()),
+            classpath = ClasspathSeal(readUTF(), readStrings(), readUTF(), readUTF()),
             categories = readList { readUTF() to readStrings() }.toMap(),
             components = readList {
                 PlanComponent(
