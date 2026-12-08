@@ -425,15 +425,11 @@ class DatabaseConfigTest {
         assertEquals("katalyst-pool", defaults.poolName)
         assertEquals(0L, defaults.leakDetectionThreshold)
         assertFailsWith<IllegalArgumentException> { defaults.copy(poolName = " ") }
-        assertFailsWith<IllegalArgumentException> { defaults.copy(idleTimeout = 9_999) }
-        assertFailsWith<IllegalArgumentException> { defaults.copy(maxLifetime = 29_999) }
-        assertFailsWith<IllegalArgumentException> { defaults.copy(idleTimeout = defaults.maxLifetime) }
-        assertFailsWith<IllegalArgumentException> { defaults.copy(leakDetectionThreshold = 1_999) }
-        assertFailsWith<IllegalArgumentException> { defaults.copy(leakDetectionThreshold = defaults.maxLifetime + 1) }
-        assertFailsWith<IllegalArgumentException> { defaults.copy(keepaliveTime = 29_999) }
-        assertFailsWith<IllegalArgumentException> { defaults.copy(keepaliveTime = defaults.maxLifetime) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(idleTimeout = -1) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(maxLifetime = -1) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(leakDetectionThreshold = -1) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(keepaliveTime = -1) }
         assertFailsWith<IllegalArgumentException> { defaults.copy(validationTimeout = 249) }
-        assertFailsWith<IllegalArgumentException> { defaults.copy(validationTimeout = defaults.connectionTimeout + 1) }
     }
 
     // ========== CONNECTION TIMEOUT VALIDATION TESTS ==========

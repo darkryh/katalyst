@@ -76,7 +76,10 @@ class CrudRepositoryTest {
     }
 
     // Test repository implementation
-    class TestUserRepository(private val db: Database) : CrudRepository<Long, TestUser> {
+    class TestUserRepository(
+        private val db: Database,
+        override val batchInsertOnSaveAll: Boolean = false,
+    ) : CrudRepository<Long, TestUser> {
         override val table = TestUsersTable
         override fun map(row: ResultRow): TestUser = table.mapping.read(row)
 
@@ -519,10 +522,31 @@ class CrudRepositoryTest {
     }
 
     @Test
+    fun `saveAll calls overridden save for every entity unless batching is enabled`() {
+        val calls = mutableListOf<String>()
+        val repo = object : CrudRepository<Long, TestUser> {
+            override val table = TestUsersTable
+            override fun save(entity: TestUser): TestUser {
+                calls += entity.name
+                return super.save(entity.copy(name = entity.name.trim()))
+            }
+        }
+        val input = listOf(
+            TestUser(name = " first ", email = "first@example.com", age = 2),
+            TestUser(name = " second ", email = "second@example.com", age = 3),
+        )
+        transaction(database) {
+            assertTrue(db.dialect.supportsMultipleGeneratedKeys)
+            assertEquals(listOf("first", "second"), repo.saveAll(input).map { it.name })
+        }
+        assertEquals(input.map { it.name }, calls)
+    }
+
+    @Test
     fun `saveAll preserves mixed insert and update order with generated results`() {
         val config = inMemoryDatabaseConfig()
         DatabaseFactory.create(config).use { factory ->
-            val repo = TestUserRepository(factory.database)
+            val repo = TestUserRepository(factory.database, batchInsertOnSaveAll = true)
             transaction(factory.database) {
                 SchemaUtils.create(TestUsersTable)
                 assertTrue(db.dialect.supportsMultipleGeneratedKeys)

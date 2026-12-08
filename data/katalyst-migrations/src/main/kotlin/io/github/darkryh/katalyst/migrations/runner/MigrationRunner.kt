@@ -33,10 +33,12 @@ class MigrationRunner(
         val errors = mutableListOf<String>()
         collectMigrationDefinitionErrors(migrations, errors)
         MigrationValidationResult(errors).throwIfInvalid()
-        withMigrationLock(databaseFactory, options.staleLockTimeout) { runLocked(migrations) }
+        withMigrationLock(databaseFactory, options.staleLockTimeout) { checkOwnership ->
+            runLocked(migrations, checkOwnership)
+        }
     }
 
-    private fun runLocked(migrations: List<KatalystMigration>) {
+    private fun runLocked(migrations: List<KatalystMigration>, checkOwnership: () -> Unit) {
         migrations.filter { it !is SqlMigration && it.checksum == it.id }.forEach {
             logger.warn("[{}] checksum defaults to id; override it to detect migration drift", it.id)
         }
@@ -49,7 +51,7 @@ class MigrationRunner(
 
         val applied = loadApplied(historyTable).toMutableMap()
 
-        applyBaseline(historyTable, applied, migrations)
+        applyBaseline(historyTable, applied, migrations, checkOwnership)
 
         validateAppliedChecksums(migrations, applied)
 
@@ -69,6 +71,7 @@ class MigrationRunner(
         logger.info("Executing {} pending migration(s)", sorted.size)
 
         sorted.forEach { migration ->
+            checkOwnership()
             val context = "[${migration.id}]"
             if (options.dryRun) {
                 logger.info("Dry-run {} would execute migration (tags={})", context, migration.tags)
@@ -83,8 +86,9 @@ class MigrationRunner(
             // failure and is reported as one. Previously recordSuccess sat after the catch, so a
             // failed history write escaped uncaught — after the schema change had already landed.
             val duration = try {
-                executeMigration(historyTable, migration)
+                executeMigration(historyTable, migration, checkOwnership)
             } catch (error: Exception) {
+                checkOwnership()
                 val concurrent = try {
                     loadApplied(historyTable)[migration.id]
                 } catch (historyError: Exception) {
@@ -204,6 +208,7 @@ class MigrationRunner(
     private fun executeMigration(
         historyTable: MigrationHistoryTable,
         migration: KatalystMigration,
+        checkOwnership: () -> Unit,
     ): Long {
         if (!migration.transactional) {
             logger.warn(
@@ -213,6 +218,7 @@ class MigrationRunner(
                 migration.id,
             )
             val elapsed = measureTimeMillis { migration.up() }
+            checkOwnership()
             recordSuccess(historyTable, migration, elapsed)
             return elapsed
         }
@@ -220,6 +226,7 @@ class MigrationRunner(
         var elapsed = 0L
         transaction(databaseFactory.database) {
             elapsed = measureTimeMillis { migration.up() }
+            checkOwnership()
             writeHistoryRow(historyTable, migration, elapsed)
         }
         return elapsed
@@ -348,7 +355,8 @@ class MigrationRunner(
     private fun applyBaseline(
         table: MigrationHistoryTable,
         applied: MutableMap<String, AppliedMigration>,
-        migrations: List<KatalystMigration>
+        migrations: List<KatalystMigration>,
+        checkOwnership: () -> Unit,
     ) {
         val baseline = options.baselineVersion ?: return
         val candidates = migrations
@@ -358,6 +366,7 @@ class MigrationRunner(
 
         var historyChanged = false
         candidates.forEach { migration ->
+            checkOwnership()
             val executedAt = System.currentTimeMillis()
             try {
                 // One transaction per candidate is deliberate. A concurrent process can win the
