@@ -28,8 +28,8 @@ internal class ContributorLoader(companions: List<File>) : AutoCloseable {
     val contributors: List<AotContributor> by lazy {
         val providers = ServiceLoader.load(AotContributor::class.java, loader).stream().iterator()
         val loaded = linkedMapOf<String, AotContributor>()
-        while (attributed("provider discovery") { providers.hasNext() }) {
-            val provider = attributed("provider discovery") { providers.next() }
+        while (attributed(::discoveryLabel) { providers.hasNext() }) {
+            val provider = attributed(::discoveryLabel) { providers.next() }
             val implementation = attributed("provider type") { provider.type().name }
             val contributor = attributed(implementation) { provider.get() }
             val id = attributed(implementation) { contributor.id }
@@ -84,16 +84,48 @@ internal class ContributorLoader(companions: List<File>) : AutoCloseable {
         return contributions.mapValues { it.value.section } to notes
     }
 
-    private inline fun <T> attributed(label: String, operation: () -> T): T {
+    private inline fun <T> attributed(label: String, operation: () -> T): T = attributed({ label }, operation)
+
+    private inline fun <T> attributed(label: () -> String, operation: () -> T): T {
         try {
             return operation()
         } catch (failure: ServiceConfigurationError) {
-            throw failure(label, failure)
+            throw failure(label(), failure)
         } catch (failure: LinkageError) {
-            throw failure(label, failure)
+            throw failure(label(), failure)
         } catch (failure: Exception) {
-            throw failure(label, failure)
+            throw failure(label(), failure)
         }
+    }
+
+    /**
+     * Names the declared providers that cannot be loaded, because the service loader's own message may omit the
+     * implementation (a missing parent class is reported as the parent's internal name).
+     */
+    private fun discoveryLabel(): String {
+        val unloadable = sortedSetOf<String>()
+        val resources = try {
+            loader.getResources("META-INF/services/" + AotContributor::class.java.name).toList()
+        } catch (_: java.io.IOException) {
+            emptyList()
+        }
+        for (resource in resources) {
+            val lines = try {
+                resource.openStream().bufferedReader().use { it.readLines() }
+            } catch (_: java.io.IOException) {
+                continue
+            }
+            for (line in lines) {
+                val name = line.substringBefore('#').trim()
+                if (name.isEmpty()) continue
+                try {
+                    Class.forName(name, false, loader)
+                } catch (_: Throwable) {
+                    unloadable += name
+                }
+            }
+        }
+        return if (unloadable.isEmpty()) "provider discovery" else "provider discovery (${unloadable.joinToString()})"
     }
 
     private fun failure(label: String, cause: Throwable): IllegalStateException {
