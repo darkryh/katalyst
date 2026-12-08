@@ -74,8 +74,8 @@ class WorkflowStateRepositoryTest {
         val stores = List(2) {
             val backingStore = WorkflowStateRepository(database)
             object : WorkflowStateManager by backingStore {
-                override suspend fun getFailedWorkflowsPage(limit: Int, after: WorkflowPageCursor?) =
-                    backingStore.getFailedWorkflowsPage(limit, after).also {
+                override suspend fun getRecoverableWorkflowsPage(limit: Int, after: WorkflowPageCursor?, reclaimBefore: Long) =
+                    backingStore.getRecoverableWorkflowsPage(limit, after, reclaimBefore).also {
                         if (after == null) {
                             assertEquals(listOf("shared"), it.map { state -> state.workflowId })
                             if (readers.incrementAndGet() == 2) bothRead.complete(Unit)
@@ -100,12 +100,35 @@ class WorkflowStateRepositoryTest {
         assertEquals(WorkflowStatus.FAILED_UNDO, repository.getWorkflowState("shared")?.status)
     }
 
+    @Test
+    fun `stale recovering claims are reclaimed while fresh claims are not`() = runTest {
+        repository.startWorkflow("stranded", "example")
+        repository.failWorkflow("stranded", 0, "failed")
+        assertTrue(repository.claimFailedWorkflow("stranded", claimedAt = 1_000, reclaimBefore = 0))
+        assertEquals(WorkflowStatus.RECOVERING, repository.getWorkflowState("stranded")?.status)
+
+        // Claim is newer than the reclaim cutoff: still owned by the first worker.
+        assertFalse(repository.claimFailedWorkflow("stranded", claimedAt = 1_500, reclaimBefore = 500))
+        assertTrue(repository.getRecoverableWorkflowsPage(10, null, reclaimBefore = 500).isEmpty())
+
+        // Claim is older than the cutoff: another worker may take it over.
+        assertEquals(listOf("stranded"), repository.getRecoverableWorkflowsPage(10, null, 1_000).map { it.workflowId })
+        assertTrue(repository.claimFailedWorkflow("stranded", claimedAt = 2_000, reclaimBefore = 1_000))
+
+        // The previous owner's stale timestamp cannot overwrite the new claim.
+        repository.markRecoveryFailed("stranded", claimedAt = 1_000)
+        assertEquals(WorkflowStatus.RECOVERING, repository.getWorkflowState("stranded")?.status)
+        repository.markRecoveryFailed("stranded", claimedAt = 2_000)
+        assertEquals(WorkflowStatus.FAILED_UNDO, repository.getWorkflowState("stranded")?.status)
+        assertTrue(repository.getWorkflowState("stranded")!!.completedAt!! > 2_000)
+    }
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun `scheduler stops after five scan errors`() = runTest {
         var scans = 0
         val unavailable = object : WorkflowStateManager by repository {
-            override suspend fun getFailedWorkflowsPage(limit: Int, after: WorkflowPageCursor?): Nothing {
+            override suspend fun getRecoverableWorkflowsPage(limit: Int, after: WorkflowPageCursor?, reclaimBefore: Long): Nothing {
                 scans++
                 error("database unavailable")
             }

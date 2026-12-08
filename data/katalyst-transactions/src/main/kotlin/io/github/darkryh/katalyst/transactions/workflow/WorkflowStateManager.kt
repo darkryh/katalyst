@@ -1,5 +1,8 @@
 package io.github.darkryh.katalyst.transactions.workflow
 
+import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
+
 /**
  * Manages the lifecycle and state of workflows.
  *
@@ -54,11 +57,29 @@ interface WorkflowStateManager {
      */
     suspend fun markAsUndone(workflowId: String)
 
-    /** Atomically claims a failed workflow for recovery; unsupported stores decline the claim. */
-    suspend fun claimFailedWorkflow(workflowId: String): Boolean = false
+    /**
+     * Claims a failed workflow. The default preserves legacy non-atomic recovery.
+     * Override this method for atomic claims, or the timestamped overload to also reclaim expired claims.
+     */
+    suspend fun claimFailedWorkflow(workflowId: String): Boolean {
+        if (legacyClaimLogged.compareAndSet(false, true)) {
+            LoggerFactory.getLogger(WorkflowStateManager::class.java).info(
+                "Using legacy non-atomic workflow recovery claims. Override claimFailedWorkflow for atomic claims."
+            )
+        }
+        return true
+    }
+
+    /** Claims a failed or expired workflow and records the timestamp of the new claim. */
+    suspend fun claimFailedWorkflow(workflowId: String, claimedAt: Long, reclaimBefore: Long): Boolean =
+        claimFailedWorkflow(workflowId)
+
 
     /** Records that a claimed workflow requires manual intervention. */
     suspend fun markRecoveryFailed(workflowId: String) {}
+
+    /** Records manual intervention only if the timestamp still identifies the current claim. */
+    suspend fun markRecoveryFailed(workflowId: String, claimedAt: Long) = markRecoveryFailed(workflowId)
 
     /**
      * Get current state of a workflow.
@@ -98,6 +119,13 @@ interface WorkflowStateManager {
             .toList()
     }
 
+    /** Lists failed workflows and any recovery claims expired at the given epoch milliseconds. */
+    suspend fun getRecoverableWorkflowsPage(
+        limit: Int,
+        after: WorkflowPageCursor?,
+        reclaimBefore: Long,
+    ): List<WorkflowState> = getFailedWorkflowsPage(limit, after)
+
     /**
      * Delete old workflow state records (for cleanup/archival).
      *
@@ -135,3 +163,5 @@ enum class WorkflowStatus {
     /** A recovery worker has claimed the workflow. */
     RECOVERING
 }
+
+private val legacyClaimLogged = AtomicBoolean(false)

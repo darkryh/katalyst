@@ -147,7 +147,13 @@ class DatabaseTransactionManager(
 
     private var jdbcDispatcher: CoroutineDispatcher = Dispatchers.IO
 
-    /** Creates a manager with a dispatcher for root JDBC transactions. */
+    /**
+     * Creates a manager with a dispatcher for root JDBC transactions.
+     *
+     * @param jdbcDispatcher Dispatcher for root JDBC work. Its parallelism should exceed the
+     * pool size plus concurrent waiters. Otherwise blocked checkouts can prevent suspended
+     * connection holders from resuming until Hikari's connectionTimeout. Bounded admission is planned.
+     */
     constructor(
         database: Database,
         adapterRegistry: TransactionAdapterRegistry = TransactionAdapterRegistry(),
@@ -228,46 +234,55 @@ class DatabaseTransactionManager(
             val txStart = System.currentTimeMillis()
             val maxAttempts = activeConfig.retryPolicy.maxRetries + 1
             for (attempt in 0 until maxAttempts) {
-                val outcomeState = AttemptState()
+                val outcomeState = AttemptState<T>()
+                var committedFailure: Exception? = null
                 val eventContext = TransactionEventContext()
                 val scopeContext = TransactionScopeContext(UUID.randomUUID().toString(), resolvedWorkflowId)
                 try {
-                    val result = try {
-                        withTimeoutOrNull(activeConfig.timeout) {
+                    var result: ResultBox<T>? = null
+                    try {
+                        result = withTimeoutOrNull(activeConfig.timeout) {
                             ResultBox(executeTransactionBlock(
                                 resolvedWorkflowId, activeConfig, eventContext, scopeContext, outcomeState, block,
                             ))
-                        } ?: throw TransactionTimeoutException(
+                        } ?: outcomeState.committedResult() ?: throw TransactionTimeoutException(
                             message = "Transaction timeout after ${activeConfig.timeout}",
                             transactionId = resolvedWorkflowId,
                             attemptNumber = attempt,
                             timeout = activeConfig.timeout,
                         )
                     } catch (e: Exception) {
-                        val retry = !outcomeState.committed &&
-                            (!outcomeState.commitBoundary || outcomeState.isCommitAbort(e)) &&
-                            shouldRetryException(e, activeConfig.retryPolicy, attempt, maxAttempts, outcomeState.acquisitionFailed)
-                        if (!retry) {
-                            if (e !is CancellationException) logNonRetryableException(resolvedWorkflowId, e, activeConfig)
-                            val elapsed = System.currentTimeMillis() - txStart
-                            when {
-                                outcomeState.committed -> TransactionTelemetry.recordCommit(elapsed)
-                                e is TransactionTimeoutException -> TransactionTelemetry.recordTimeout(elapsed)
-                                !outcomeState.commitBoundary || outcomeState.isCommitAbort(e) -> TransactionTelemetry.recordRollback(elapsed)
+                        val committedBox: ResultBox<T>? = outcomeState.committedResult()
+                        if (committedBox != null) {
+                            committedFailure = e
+                            result = committedBox
+                        } else {
+                            val retry = (!outcomeState.commitBoundary || outcomeState.isCommitAbort(e)) &&
+                                shouldRetryException(e, activeConfig.retryPolicy, attempt, maxAttempts, outcomeState.acquisitionFailed)
+                            if (!retry) {
+                                if (e !is CancellationException) logNonRetryableException(resolvedWorkflowId, e, activeConfig)
+                                val elapsed = System.currentTimeMillis() - txStart
+                                when {
+                                    e is TransactionTimeoutException -> TransactionTelemetry.recordTimeout(elapsed)
+                                    !outcomeState.commitBoundary || outcomeState.isCommitAbort(e) -> TransactionTelemetry.recordRollback(elapsed)
+                                }
+                                throw e
                             }
-                            throw e
+                            logger.warn("Attempt {} failed for transaction {}; retrying", attempt + 1, resolvedWorkflowId, e)
                         }
-                        logger.warn("Attempt {} failed for transaction {}; retrying", attempt + 1, resolvedWorkflowId, e)
-                        null
                     }
-                    if (result != null) {
+                    val committed = result
+                    if (committed != null) {
                         TransactionTelemetry.recordCommit(System.currentTimeMillis() - txStart)
-                        adapterRegistry.executeAdapters(
-                            TransactionPhase.AFTER_COMMIT,
-                            eventContext,
-                            phaseLoggingEnabled = activeConfig.phaseLoggingEnabled,
-                        )
-                        return@withContext result.value
+                        withContext(NonCancellable) {
+                            adapterRegistry.executeAdapters(
+                                TransactionPhase.AFTER_COMMIT,
+                                eventContext,
+                                phaseLoggingEnabled = activeConfig.phaseLoggingEnabled,
+                            )
+                        }
+                        committedFailure?.let { throw it }
+                        return@withContext committed.value
                     }
                 } finally {
                     eventContext.clear()
@@ -333,7 +348,7 @@ class DatabaseTransactionManager(
         config: TransactionConfig,
         transactionEventContext: TransactionEventContext,
         transactionScopeContext: TransactionScopeContext,
-        outcomeState: AttemptState,
+        outcomeState: AttemptState<T>,
         block: suspend Transaction.() -> T
     ): T {
         return try {
@@ -422,6 +437,7 @@ class DatabaseTransactionManager(
                         phaseLoggingEnabled = config.phaseLoggingEnabled
                     )
 
+                    outcomeState.result = ResultBox(outcome)
                     outcomeState.commitBoundary = true
                     outcome
                 }
@@ -612,11 +628,14 @@ internal fun Throwable.matchesAny(types: Set<KClass<out Exception>>): Boolean =
 
 private class ResultBox<T>(val value: T)
 
-private class AttemptState {
+private class AttemptState<T> {
+    @Volatile var result: ResultBox<T>? = null
     @Volatile var acquisitionFailed = false
     @Volatile var commitBoundary = false
     @Volatile var committed = false
     @Volatile var rollbackBeforeCommitConfirmation = false
+
+    fun committedResult(): ResultBox<T>? = if (committed) result else null
 
     fun isCommitAbort(exception: Throwable): Boolean =
         !committed && rollbackBeforeCommitConfirmation && exception.isConfirmedAbort()

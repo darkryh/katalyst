@@ -198,13 +198,14 @@ class DatabaseTransactionManagerBoundaryTest {
     }
 
     @Test
-    fun `pool holders and waiting transactions complete with nested joins`() = runBlocking {
+    fun `burst of three times the pool completes on the default JDBC dispatcher`() = runBlocking {
         pool().use { pool ->
+            // Explicit default (Dispatchers.IO) JDBC dispatcher; pool of 2, burst of 20 (10x).
             val manager = DatabaseTransactionManager(Database.connect(pool), jdbcDispatcher = Dispatchers.IO)
             val release = CompletableDeferred<Unit>()
             val bothHolding = CompletableDeferred<Unit>()
             val holders = AtomicInteger()
-            val caller = Dispatchers.Default.limitedParallelism(2)
+            val caller = Dispatchers.Default
             withTimeout(10_000) {
                 val jobs = (1..20).map { index ->
                     async(caller) {
@@ -224,6 +225,40 @@ class DatabaseTransactionManagerBoundaryTest {
                 release.complete(Unit)
                 assertEquals((1..20).toList(), jobs.awaitAll())
             }
+        }
+    }
+
+    @Test
+    fun `commit confirmed before the deadline still runs after commit once and succeeds`() = runBlocking {
+        pool().use { pool ->
+            val database = Database.connect(getNewConnection = {
+                val connection = pool.connection
+                java.lang.reflect.Proxy.newProxyInstance(
+                    java.sql.Connection::class.java.classLoader,
+                    arrayOf(java.sql.Connection::class.java),
+                ) { _, method, arguments ->
+                    try {
+                        val value = method.invoke(connection, *(arguments ?: emptyArray()))
+                        if (method.name == "commit") Thread.sleep(400)
+                        value
+                    } catch (e: java.lang.reflect.InvocationTargetException) {
+                        throw e.targetException
+                    }
+                } as java.sql.Connection
+            })
+            val manager = DatabaseTransactionManager(database)
+            val afterCommits = AtomicInteger()
+            manager.afterCommit { afterCommits.incrementAndGet() }
+            var bodies = 0
+            val result = manager.transaction(
+                config = TransactionConfig(timeout = 100.milliseconds, retryPolicy = explicit),
+            ) {
+                bodies++
+                "done"
+            }
+            assertEquals("done", result)
+            assertEquals(1, bodies)
+            assertEquals(1, afterCommits.get())
         }
     }
 

@@ -5,6 +5,8 @@ import io.github.darkryh.katalyst.transactions.workflow.WorkflowState
 import io.github.darkryh.katalyst.transactions.workflow.WorkflowStateManager
 import io.github.darkryh.katalyst.transactions.workflow.WorkflowStatus
 import io.github.darkryh.katalyst.transactions.workflow.WorkflowPageCursor
+import org.jetbrains.exposed.v1.core.Op
+import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.eq
@@ -41,23 +43,48 @@ import org.slf4j.LoggerFactory
 internal class WorkflowStateRepository(private val database: Database) : WorkflowStateManager {
 
     override suspend fun claimFailedWorkflow(workflowId: String): Boolean =
-        updateRecoveryStatus(workflowId, WorkflowStatus.FAILED, WorkflowStatus.RECOVERING) == 1
+        claimFailedWorkflow(workflowId, System.currentTimeMillis(), Long.MIN_VALUE)
+
+    override suspend fun claimFailedWorkflow(workflowId: String, claimedAt: Long, reclaimBefore: Long): Boolean =
+        updateRecoveryStatus(
+            workflowId,
+            (WorkflowStateTable.status eq WorkflowStatus.FAILED.name) or expiredClaim(reclaimBefore),
+            WorkflowStatus.RECOVERING,
+            claimedAt,
+        ) == 1
 
     override suspend fun markRecoveryFailed(workflowId: String) {
-        updateRecoveryStatus(workflowId, WorkflowStatus.RECOVERING, WorkflowStatus.FAILED_UNDO)
+        updateRecoveryStatus(workflowId, WorkflowStateTable.status eq WorkflowStatus.RECOVERING.name, WorkflowStatus.FAILED_UNDO, System.currentTimeMillis())
     }
 
-    private suspend fun updateRecoveryStatus(workflowId: String, from: WorkflowStatus, to: WorkflowStatus): Int =
-        withContext(Dispatchers.IO) {
-            inTopLevelTransaction(database) {
-                maxAttempts = 1
-                WorkflowStateTable.update({
-                    (WorkflowStateTable.workflowId eq workflowId) and (WorkflowStateTable.status eq from.name)
-                }) {
-                    it[status] = to.name
-                }
+    override suspend fun markRecoveryFailed(workflowId: String, claimedAt: Long) {
+        updateRecoveryStatus(
+            workflowId,
+            (WorkflowStateTable.status eq WorkflowStatus.RECOVERING.name) and
+                (WorkflowStateTable.completedAt eq claimedAt),
+            WorkflowStatus.FAILED_UNDO,
+            System.currentTimeMillis(),
+        )
+    }
+
+    private fun expiredClaim(reclaimBefore: Long): Op<Boolean> =
+        (WorkflowStateTable.status eq WorkflowStatus.RECOVERING.name) and
+            ((WorkflowStateTable.completedAt lessEq reclaimBefore) or WorkflowStateTable.completedAt.isNull())
+
+    private suspend fun updateRecoveryStatus(
+        workflowId: String,
+        eligible: Op<Boolean>,
+        to: WorkflowStatus,
+        completedAtValue: Long,
+    ): Int = withContext(Dispatchers.IO) {
+        inTopLevelTransaction(database) {
+            maxAttempts = 1
+            WorkflowStateTable.update({ (WorkflowStateTable.workflowId eq workflowId) and eligible }) {
+                it[status] = to.name
+                it[completedAt] = completedAtValue
             }
         }
+    }
 
     private val logger = LoggerFactory.getLogger(WorkflowStateRepository::class.java)
 
@@ -226,15 +253,26 @@ internal class WorkflowStateRepository(private val database: Database) : Workflo
         }
     }
 
-    override suspend fun getFailedWorkflowsPage(
+    override suspend fun getFailedWorkflowsPage(limit: Int, after: WorkflowPageCursor?): List<WorkflowState> =
+        getWorkflowPage(
+            limit, after,
+            (WorkflowStateTable.status eq WorkflowStatus.FAILED.name) or
+                (WorkflowStateTable.status eq WorkflowStatus.FAILED_UNDO.name),
+        )
+
+    override suspend fun getRecoverableWorkflowsPage(
         limit: Int,
         after: WorkflowPageCursor?,
-    ): List<WorkflowState> {
+        reclaimBefore: Long,
+    ): List<WorkflowState> = getWorkflowPage(
+        limit, after,
+        (WorkflowStateTable.status eq WorkflowStatus.FAILED.name) or expiredClaim(reclaimBefore),
+    )
+
+    private fun getWorkflowPage(limit: Int, after: WorkflowPageCursor?, eligible: Op<Boolean>): List<WorkflowState> {
         require(limit > 0) { "limit must be positive" }
         return try {
             transaction(database) {
-                val failed = (WorkflowStateTable.status eq WorkflowStatus.FAILED.name) or
-                    (WorkflowStateTable.status eq WorkflowStatus.FAILED_UNDO.name)
                 val afterCursor = after?.let { cursor ->
                     (WorkflowStateTable.createdAt greater cursor.createdAt) or
                         ((WorkflowStateTable.createdAt eq cursor.createdAt) and
@@ -242,7 +280,7 @@ internal class WorkflowStateRepository(private val database: Database) : Workflo
                 }
                 WorkflowStateTable
                     .selectAll()
-                    .where { if (afterCursor == null) failed else failed and afterCursor }
+                    .where { if (afterCursor == null) eligible else eligible and afterCursor }
                     .orderBy(WorkflowStateTable.createdAt)
                     .orderBy(WorkflowStateTable.workflowId)
                     .limit(limit)
