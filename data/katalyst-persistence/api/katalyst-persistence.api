@@ -1,5 +1,5 @@
 public final class io/github/darkryh/katalyst/config/DatabaseConfig {
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;Ljava/lang/String;JJJ)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;Ljava/lang/String;JJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -18,7 +18,7 @@ public final class io/github/darkryh/katalyst/config/DatabaseConfig {
 	public final fun component7 ()J
 	public final fun component8 ()J
 	public final fun component9 ()J
-	public final synthetic fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;)Lio/github/darkryh/katalyst/config/DatabaseConfig;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;)Lio/github/darkryh/katalyst/config/DatabaseConfig;
 	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;Ljava/lang/String;JJJ)Lio/github/darkryh/katalyst/config/DatabaseConfig;
 	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/config/DatabaseConfig;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;ILjava/lang/Object;)Lio/github/darkryh/katalyst/config/DatabaseConfig;
 	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/config/DatabaseConfig;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;Ljava/lang/String;JJJILjava/lang/Object;)Lio/github/darkryh/katalyst/config/DatabaseConfig;
@@ -201,6 +201,7 @@ public abstract interface class io/github/darkryh/katalyst/repositories/CrudRepo
 	public fun findAll (Lio/github/darkryh/katalyst/repositories/model/QueryFilter;)Lkotlin/Pair;
 	public fun findById (Ljava/lang/Object;)Lio/github/darkryh/katalyst/repositories/Identifiable;
 	public fun findPage (Lio/github/darkryh/katalyst/repositories/model/QueryFilter;)Ljava/util/List;
+	public fun getBatchInsertOnSaveAll ()Z
 	public abstract fun getTable ()Lorg/jetbrains/exposed/v1/core/dao/id/IdTable;
 	public fun map (Lorg/jetbrains/exposed/v1/core/ResultRow;)Lio/github/darkryh/katalyst/repositories/Identifiable;
 	public fun save (Lio/github/darkryh/katalyst/repositories/Identifiable;)Lio/github/darkryh/katalyst/repositories/Identifiable;
@@ -214,6 +215,7 @@ public final class io/github/darkryh/katalyst/repositories/CrudRepository$Defaul
 	public static fun findAll (Lio/github/darkryh/katalyst/repositories/CrudRepository;Lio/github/darkryh/katalyst/repositories/model/QueryFilter;)Lkotlin/Pair;
 	public static fun findById (Lio/github/darkryh/katalyst/repositories/CrudRepository;Ljava/lang/Object;)Lio/github/darkryh/katalyst/repositories/Identifiable;
 	public static fun findPage (Lio/github/darkryh/katalyst/repositories/CrudRepository;Lio/github/darkryh/katalyst/repositories/model/QueryFilter;)Ljava/util/List;
+	public static fun getBatchInsertOnSaveAll (Lio/github/darkryh/katalyst/repositories/CrudRepository;)Z
 	public static fun map (Lio/github/darkryh/katalyst/repositories/CrudRepository;Lorg/jetbrains/exposed/v1/core/ResultRow;)Lio/github/darkryh/katalyst/repositories/Identifiable;
 	public static fun save (Lio/github/darkryh/katalyst/repositories/CrudRepository;Lio/github/darkryh/katalyst/repositories/Identifiable;)Lio/github/darkryh/katalyst/repositories/Identifiable;
 	public static fun saveAll (Lio/github/darkryh/katalyst/repositories/CrudRepository;Ljava/util/List;)Ljava/util/List;

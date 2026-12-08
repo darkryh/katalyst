@@ -53,7 +53,7 @@ data class DatabaseConfig(
     val keepaliveTime: Long = 0,
     val validationTimeout: Long = minOf(5_000L, connectionTimeout),
 ) {
-    @Deprecated("Retained for binary compatibility", level = DeprecationLevel.HIDDEN)
+    /** Creates database settings with the default pool options. */
     constructor(
         url: String,
         driver: String,
@@ -71,7 +71,7 @@ data class DatabaseConfig(
         idleTimeout, maxLifetime, autoCommit, transactionIsolation, poolName = "katalyst-pool",
     )
 
-    @Deprecated("Retained for binary compatibility", level = DeprecationLevel.HIDDEN)
+    /** Copies the legacy settings while retaining the current pool options. */
     fun copy(
         url: String = this.url,
         driver: String = this.driver,
@@ -102,24 +102,11 @@ data class DatabaseConfig(
         require(minIdleConnections <= maxPoolSize) { "Min idle connections cannot exceed max pool size" }
         require(poolName.isNotBlank()) { "Pool name cannot be blank" }
         require(connectionTimeout >= 250) { "Connection timeout must be at least 250 ms" }
-        require(validationTimeout in 250..connectionTimeout) {
-            "Validation timeout must be at least 250 ms and no greater than connection timeout"
-        }
-        require(idleTimeout == 0L || idleTimeout >= 10_000) { "Idle timeout must be 0 or at least 10000 ms" }
-        require(maxLifetime == 0L || maxLifetime >= 30_000) { "Max lifetime must be 0 or at least 30000 ms" }
-        require(idleTimeout == 0L || maxLifetime == 0L || minIdleConnections == maxPoolSize ||
-            idleTimeout <= maxLifetime - 1_000
-        ) {
-            "Idle timeout must be at least 1000 ms below a finite max lifetime in a variable-size pool"
-        }
-        require(keepaliveTime == 0L || keepaliveTime >= 30_000 && (maxLifetime == 0L || keepaliveTime < maxLifetime)) {
-            "Keepalive time must be 0 or at least 30000 ms and less than a finite max lifetime"
-        }
-        require(leakDetectionThreshold == 0L ||
-            leakDetectionThreshold >= 2_000 && (maxLifetime == 0L || leakDetectionThreshold <= maxLifetime)
-        ) {
-            "Leak detection threshold must be 0 or at least 2000 ms and no greater than a finite max lifetime"
-        }
+        require(validationTimeout >= 250) { "Validation timeout must be at least 250 ms" }
+        require(idleTimeout >= 0) { "Idle timeout cannot be negative" }
+        require(maxLifetime >= 0) { "Max lifetime cannot be negative" }
+        require(keepaliveTime >= 0) { "Keepalive time cannot be negative" }
+        require(leakDetectionThreshold >= 0) { "Leak detection threshold cannot be negative" }
     }
 
     /**

@@ -80,6 +80,9 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
      */
     val table: IdTable<Id>
 
+    /** Enables batching new entities in [saveAll], bypassing per-entity [save] overrides for those inserts. */
+    val batchInsertOnSaveAll: Boolean get() = false
+
     /**
      * Maps a database [ResultRow] to a domain [IdentifiableEntityId] using the
      * mapper provided by the associated Katalyst [io.github.darkryh.katalyst.core.persistence.Table].
@@ -127,6 +130,8 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
      * by primary key), returning the reloaded entities in the same order.
      */
     fun saveAll(entities: List<IdentifiableEntityId>): List<IdentifiableEntityId> {
+        if (!batchInsertOnSaveAll) return entities.map { save(it) }
+
         val dialect = TransactionManager.currentOrNull()?.db?.dialect
         if (dialect == null || !dialect.supportsGeneratedKeysRetrieval || !dialect.supportsMultipleGeneratedKeys ||
             entities.size < 2 || !table.id.columnType.isAutoInc
