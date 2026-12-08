@@ -1,0 +1,47 @@
+# scheduler boot v1
+failure io.github.darkryh.katalyst.scheduler.exception.SchedulerInvocationException: Scheduler invocation encountered 1 error(s): GenericService.forValue(): Cannot resolve parameter 'value' of type kotlin.String for scheduler method GenericService.forValue()
+events
+  INFO SchedulerInitializer Scheduler runtime-ready initialization started
+  WARN SchedulerInitializer Scheduler service method not registered: RejectedService.hidden() is private (scheduler methods must be public)
+  WARN SchedulerInitializer Scheduler service method not registered: RejectedService.neverSchedules() does not reach ServiceScheduler.jobs within 3 calls
+  DEBUG SchedulerInitializer Invoking scheduler service method GenericService.forValue()
+  ERROR SchedulerInitializer Scheduler service method failed: GenericService.forValue() - Cannot resolve parameter 'value' of type kotlin.String for scheduler method GenericService.forValue()
+  DEBUG SchedulerInitializer Invoking scheduler service method InheritingService.inherited()
+  INFO SchedulerService Scheduling cron task 'plan.inherited' with expression '0 0 7 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method InheritingService.own()
+  INFO SchedulerService Scheduling cron task 'plan.own' with expression '0 0 9 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method InternalVisibilityService.internalJob()
+  INFO SchedulerService Scheduling cron task 'plan.internal' with expression '0 0 12 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method InternalVisibilityService.protectedJob()
+  INFO SchedulerService Scheduling cron task 'plan.protected' with expression '0 0 13 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method OutsideThePlanService.outside()
+  INFO SchedulerService Scheduling cron task 'plan.outside' with expression '0 0 18 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method OverloadedService.overloaded()
+  INFO SchedulerService Scheduling cron task 'plan.overload' with expression '0 0 16 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method OverloadedService.overloaded()
+  INFO SchedulerService Scheduling cron task 'plan.overload' with expression '0 0 16 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method ParameterisedService.plain()
+  INFO SchedulerService Scheduling cron task 'plan.public' with expression '0 0 3 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method ParameterisedService.suspending()
+  INFO SchedulerService Scheduling cron task 'plan.suspend' with expression '0 0 5 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method ParameterisedService.withDefault()
+  INFO SchedulerService Scheduling cron task 'plan.default.plain' with expression '0 0 6 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method ParameterisedService.withDependencies()
+  INFO SchedulerService Scheduling cron task 'plan.deps.plain.special' with expression '0 0 4 1 1 ?', timezone: <system-default>, tags: []
+  DEBUG SchedulerInitializer Invoking scheduler service method RejectedService.delegating()
+  INFO SchedulerService Scheduling cron task 'plan.helper' with expression '0 0 14 1 1 ?', timezone: <system-default>, tags: []
+  INFO SchedulerInitializer Scheduler initialization completed: 12 registration(s), 2 rejection(s), 1 failure(s)
+  ERROR SchedulerInitializer Scheduler runtime-ready initialization failed: Scheduler invocation encountered 1 error(s): GenericService.forValue(): Cannot resolve parameter 'value' of type kotlin.String for scheduler method GenericService.forValue()
+container lookups
+  io.github.darkryh.katalyst.scheduler.service.SchedulerService qualifier=null
+  io.github.darkryh.katalyst.scheduler.service.SchedulerService qualifier=null
+  io.github.darkryh.katalyst.scheduler.service.SchedulerService qualifier=null
+  io.github.darkryh.katalyst.scheduler.service.SchedulerService qualifier=null
+  io.github.darkryh.katalyst.scheduler.service.SchedulerService qualifier=null
+  io.github.darkryh.katalyst.scheduler.service.SchedulerService qualifier=null
+  io.github.darkryh.katalyst.scheduler.service.SchedulerService qualifier=null
+  java.lang.String qualifier=null
+  io.github.darkryh.katalyst.scheduler.lifecycle.planfixtures.Dependency qualifier=null
+  io.github.darkryh.katalyst.scheduler.lifecycle.planfixtures.Dependency qualifier=null
+  io.github.darkryh.katalyst.scheduler.lifecycle.planfixtures.Dependency qualifier=null
+  io.github.darkryh.katalyst.scheduler.lifecycle.planfixtures.Dependency qualifier=special

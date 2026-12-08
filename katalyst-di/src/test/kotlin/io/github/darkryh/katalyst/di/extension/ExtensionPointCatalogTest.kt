@@ -39,7 +39,7 @@ class ExtensionPointCatalogTest {
     }
 
     // ---------------------------------------------------------------------------------
-    // Parity with the static-analysis source of truth
+    // Agreement with the static-analysis source of truth
     // ---------------------------------------------------------------------------------
 
     /**

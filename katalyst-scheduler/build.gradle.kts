@@ -63,3 +63,7 @@ tasks.processResources {
         expand(mapOf("katalystVersion" to version))
     }
 }
+
+kotlin.sourceSets.test {
+    kotlin.srcDir(rootProject.file("harness/discovery-snapshots/src/test/kotlin"))
+}

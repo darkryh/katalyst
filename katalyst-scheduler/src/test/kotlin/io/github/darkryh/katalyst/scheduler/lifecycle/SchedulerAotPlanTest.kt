@@ -8,6 +8,7 @@ import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.di.aot.AotPlanAccess
+import io.github.darkryh.katalyst.golden.assertDiscoveryGolden
 import io.github.darkryh.katalyst.di.internal.ServiceRegistry
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.discovery.model.SchedulerSection
@@ -15,6 +16,7 @@ import io.github.darkryh.katalyst.scheduler.lifecycle.planfixtures.Dependency
 import io.github.darkryh.katalyst.scheduler.service.SchedulerService
 import kotlinx.coroutines.test.runTest
 import org.slf4j.LoggerFactory
+import java.time.ZoneId
 import kotlin.reflect.KClass
 import kotlin.reflect.full.cast
 import kotlin.test.AfterTest
@@ -56,6 +58,7 @@ class SchedulerAotPlanTest {
             it.level = previous[it]
         }
         appender.stop()
+        container.scheduler.close()
         AotPlanAccess.reset()
         ServiceRegistry.clear()
         KatalystContainerProvider.reset()
@@ -88,7 +91,17 @@ class SchedulerAotPlanTest {
         type.getDeclaredConstructor().apply { isAccessible = true }.newInstance() as Service
 
     /** Everything observable about one boot of the scheduler hook over [types]. */
-    private data class Observed(val logs: List<String>, val failure: String?, val requests: List<Pair<String, String?>>)
+    private data class Observed(val logs: List<String>, val failure: String?, val requests: List<Pair<String, String?>>) {
+        fun snapshot(): String = buildString {
+            appendLine("# scheduler boot v1")
+            appendLine("failure $failure")
+            appendLine("events")
+            val systemZone = ZoneId.systemDefault().id
+            logs.forEach { appendLine("  ${it.replace(", timezone: $systemZone, tags:", ", timezone: <system-default>, tags:")}") }
+            appendLine("container lookups")
+            requests.forEach { (key, qualifier) -> appendLine("  $key qualifier=$qualifier") }
+        }
+    }
 
     private fun observe(types: List<Class<*>>, plan: SchedulerPlanSupport.Generated?): Observed {
         ServiceRegistry.clear()
@@ -116,9 +129,9 @@ class SchedulerAotPlanTest {
         val plan = SchedulerPlanSupport.generate(types.map { it.name })
         val dynamic = observe(types, null)
         val planned = observe(types, plan)
-        assertEquals(dynamic.failure, planned.failure)
-        assertEquals(dynamic.logs, planned.logs)
-        assertEquals(dynamic.requests, planned.requests, "parameters must be requested in the same order")
+        assertEquals(dynamic, planned)
+        assertDiscoveryGolden("scheduler-boot", dynamic.snapshot())
+        assertDiscoveryGolden("scheduler-boot", planned.snapshot())
         // The scenario is only meaningful if it really covers accepted jobs, rejections and a failure.
         assertTrue(dynamic.logs.any { it.contains("Scheduling cron task 'plan.public'") }, dynamic.logs.toString())
         assertTrue(dynamic.logs.any { it.contains("not registered") && it.contains("private") }, dynamic.logs.toString())
@@ -177,11 +190,11 @@ class SchedulerAotPlanTest {
     }
 
     @Test
-    fun `the parity tool finds no difference between the plan and runtime discovery`() {
+    fun `the discovery comparison tool finds no difference between the plan and runtime discovery`() {
         val types = fixtureTypes()
         val plan = SchedulerPlanSupport.generate(types.map { it.name })
         val notes = mutableListOf<String>()
-        val issues = SchedulerPlanParity().compare(plan.section, mapOf("services" to types)) { notes += it }
+        val issues = SchedulerPlanDiscoveryCheck().compare(plan.section, mapOf("services" to types)) { notes += it }
         assertEquals(emptyList(), issues)
         assertTrue(notes.first().contains("service(s) planned"), notes.toString())
     }

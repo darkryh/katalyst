@@ -1,0 +1,30 @@
+# discovery snapshot v1
+roots katalyst.ditest.probes
+probe container provided
+category repositories
+category components
+  katalyst.ditest.probes.ProbeConsumer
+category services
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  katalyst.ditest.probes.ProbeConsumer constructor=(Lkatalyst/ditest/probes/ExternalDependency;Lkatalyst/ditest/probes/ExternalDependency;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency optional type=katalyst.ditest.probes.ExternalDependency requested=katalyst.ditest.probes.ExternalDependency qualifier=null optional=true nullable=true deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
+    dependency required type=katalyst.ditest.probes.ExternalDependency requested=katalyst.ditest.probes.ExternalDependency qualifier=live optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=katalyst.ditest.probes.ExternalDependency
+analyzer probes
+  contains katalyst.ditest.probes.ExternalDependency qualifier=null -> java.lang.IllegalStateException: provider failed on its first attempt
+  contains katalyst.ditest.probes.ExternalDependency qualifier=null -> true
+validation passed
+computed order
+  katalyst.ditest.probes.ProbeConsumer

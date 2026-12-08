@@ -2,7 +2,7 @@ package io.github.darkryh.katalyst.scheduler.lifecycle
 
 import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.core.component.Service
-import io.github.darkryh.katalyst.di.aot.AotSectionParity
+import io.github.darkryh.katalyst.di.aot.AotSectionDiscoveryCheck
 import io.github.darkryh.katalyst.di.injection.InjectNamed
 import io.github.darkryh.katalyst.discovery.model.SchedulerSection
 import io.github.darkryh.katalyst.scheduler.job.SchedulerJobHandle
@@ -18,10 +18,10 @@ import kotlin.jvm.javaObjectType
 /**
  * Compares the scheduler section of the boot plan with what the scheduler's own runtime discovery decides for the same
  * service classes (kotlin-reflect candidates, the bytecode proof and the parameter shape of every direct call site).
- * A diagnostic for the parity harness; the boot path never calls it.
+ * A diagnostic for the discovery comparison harness; the boot path never calls it.
  */
 @KatalystInternalApi
-class SchedulerPlanParity : AotSectionParity {
+class SchedulerPlanDiscoveryCheck : AotSectionDiscoveryCheck {
     override fun compare(section: ByteArray, categories: Map<String, List<Class<*>>>, report: (String) -> Unit): List<String> {
         val plan = SchedulerSection.decode(section)
         val issues = mutableListOf<String>()

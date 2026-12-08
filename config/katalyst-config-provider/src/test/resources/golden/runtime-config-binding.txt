@@ -1,0 +1,38 @@
+root io.github.darkryh.katalyst.config.provider.charfixtures
+  io.github.darkryh.katalyst.config.provider.charfixtures.AnnotatedBinding ctor=io.github.darkryh.katalyst.core.config.ConfigProvider
+    bound io.github.darkryh.katalyst.config.provider.charfixtures.AnnotatedBinding
+  io.github.darkryh.katalyst.config.provider.charfixtures.ConfigHolder$NestedPrefixed ctor=kotlin.String
+    bound io.github.darkryh.katalyst.config.provider.charfixtures.ConfigHolder$NestedPrefixed
+  io.github.darkryh.katalyst.config.provider.charfixtures.ConcretePrefixed ctor=kotlin.String
+    bound io.github.darkryh.katalyst.config.provider.charfixtures.ConcretePrefixed
+  io.github.darkryh.katalyst.config.provider.charfixtures.ConcreteBinding ctor=io.github.darkryh.katalyst.core.config.ConfigProvider
+    bound io.github.darkryh.katalyst.config.provider.charfixtures.ConcreteBinding
+  io.github.darkryh.katalyst.config.provider.charfixtures.ConfigFactory$anonymous$1 ctor=null
+    io.github.darkryh.katalyst.core.config.ConfigException: ConfigBinding null must declare a primary constructor taking a single ConfigProvider
+root io.github.darkryh.katalyst.config.provider.binderfixtures
+  io.github.darkryh.katalyst.config.provider.binderfixtures.AlphaConfig ctor=kotlin.String, kotlin.Int
+    bound AlphaConfig(name=default-name, size=10)
+  io.github.darkryh.katalyst.config.provider.binderfixtures.BetaBinding ctor=io.github.darkryh.katalyst.core.config.ConfigProvider
+    bound flag=false
+bind DbConfig defaults
+    io.github.darkryh.katalyst.core.config.ConfigException: Required configuration key 'db.url' is missing for DbConfig.url
+    hasKey db.url -> false
+bind DbConfig valid
+    bound DbConfig(url=test-db, timeoutMs=42, poolSize=4)
+    hasKey db.url -> true
+    get db.url -> test-db
+    hasKey custom.timeout.ms -> true
+    get custom.timeout.ms -> 42
+    hasKey db.pool-size -> true
+    get db.pool-size -> 4
+bind DbConfig malformed
+    io.github.darkryh.katalyst.core.config.ConfigException: Configuration key 'db.pool-size' must be a valid integer, got: invalid
+    hasKey db.url -> true
+    get db.url -> test-db
+    hasKey custom.timeout.ms -> false
+    getAllKeys
+    hasKey db.pool-size -> true
+    get db.pool-size -> invalid
+bind ValidatedConfig invalid constructor value
+    io.github.darkryh.katalyst.core.config.ConfigException: Invalid configuration ValidatedConfig: port must be in 1..65535, was 70000
+    java.lang.IllegalArgumentException: port must be in 1..65535, was 70000

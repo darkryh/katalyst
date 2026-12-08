@@ -18,3 +18,7 @@ dependencies {
     // configuration key is reported, which needs a real appender to capture.
     testImplementation(libs.logback)
 }
+
+kotlin.sourceSets.test {
+    kotlin.srcDir(rootProject.file("harness/discovery-snapshots/src/test/kotlin"))
+}

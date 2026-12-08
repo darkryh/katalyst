@@ -50,3 +50,7 @@ tasks.jar {
 tasks.register("prepareKotlinBuildScriptModel") {
     dependsOn(":prepareKotlinBuildScriptModel")
 }
+
+kotlin.sourceSets.test {
+    kotlin.srcDir(rootProject.file("../harness/discovery-snapshots/src/test/kotlin"))
+}

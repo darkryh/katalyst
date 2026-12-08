@@ -12,7 +12,7 @@
 - `katalyst-discovery-model`: pure rules shared by runtime and AOT (category markers, alias rules, route DSL shape,
   topological ordering, binary plan format, classpath seal) so the two cannot drift.
 - `katalyst-di` (`io.github.darkryh.katalyst.di.aot`, `@KatalystInternalApi`): `LoadedPlan` (select/load/preflight),
-  `AotConstructor` / `AotRouteInstaller` SPI, `AotParity` tool. `bootstrapKatalystContainer` selects the path ONCE before
+  `AotConstructor` / `AotRouteInstaller` SPI, `AotDiscoveryCheck` tool. `bootstrapKatalystContainer` selects the path ONCE before
   registration (`select`), then `registerPlan` replaces `registerAllWithValidation`; lifecycle, hooks, diagnostics and
   cleanup are the existing code. Generated constructors resolve parameters through `ParameterResolver` (same qualifier,
   nullable and failure semantics).
@@ -38,18 +38,18 @@ the scheduler (runtime discovery, P2) and `ConfigBinder`; route methods without 
   `bootstrapKatalystTestContainer` so test environments keep runtime discovery (the characterization tests keep their meaning).
 - Published to ~/.m2 as 1.0.0-beta05-aot (plugin marker `io.github.darkryh.katalyst.aot` present).
 - Sample (`samples/katalyst-example`): boots with `Katalyst discovery path: AOT`; 27/27 tests pass (runtime discovery);
-  `harness/aot-parity.py build/install/katalyst-example` passes (10 components, 11 routes, 2 tables, 0 configs).
+  `harness/check-aot-discovery.py build/install/katalyst-example` passes (10 components, 11 routes, 2 tables, 0 configs).
   `-Dkatalyst.aot.enabled=false` logs runtime path; strict+disabled fails before registration.
 - Sample 3-run benchmark (`:memory-profile:startupBenchmark -Pstartup.runs=3`): wall to health 885 ms median; aot-plan-load 46.5,
   aot-preflight 1.2, instantiation 49.7, aot-register 59.4, katalyst-bootstrap 586.7. Not compared with master here.
 - Telleny (clone, variant `aot`): `katalystAot` emits 372 components, 35 routes, 85 tables, 20 configs. Boot uses the AOT
   path; registers 372 components, 35 route functions, 85 tables, 39 scheduler jobs; same WARN count as master (16).
-  Parity (`harness/aot-parity.py <installDir>`): identical by name for categories (components, services, repositories,
+  Discovery comparison (`harness/check-aot-discovery.py <installDir>`): identical by name for categories (components, services, repositories,
   event handlers, ktor modules, migrations, hooks), configs, tables, routes (owner, name, descriptor, install order),
   per-component constructor descriptor, aliases, multibindings, dependencies and edges. Only difference: registration/category
   order of 4 names (AiRunLatencyTracker / StoryChapterExportRendererRegistry, CoverDeliveryWorker / StoryStructureService)
   that collide in a Reflections hash bucket. The runtime indexes jars in parallel into HashSets, so the relative order
-  of colliding names is scheduling-dependent in runtime discovery itself (observed stable only by timing); the parity tool
+  of colliding names is scheduling-dependent in runtime discovery itself (observed stable only by timing); the discovery comparison tool
   requires identical membership, and ignores relative position only of such names (it prints them).
 - Telleny smoke (label aot-smoke, 1 run, no warmup): 1985.8 ms to HTTP 200. Quick 3 runs after 1 warmup (aot-3): median
   1907.4 ms (min 1893.8, max 1908.1) vs 2232.5 ms master baseline (earlier 10-run summary) — about 325 ms. These are
@@ -61,7 +61,7 @@ the scheduler (runtime discovery, P2) and `ConfigBinder`; route methods without 
 ## Telleny setup
 One plugin line in `server/app/build.gradle.kts` (after `telleny.ktor-app`):
 `id("io.github.darkryh.katalyst.aot") version "<katalyst version>"` (the main katalyst plugin also applies it). Build with
-`installDist`; run the generated start script. Parity: `python3 harness/aot-parity.py server/app/build/install/app`.
+`installDist`; run the generated start script. Discovery comparison: `python3 harness/check-aot-discovery.py server/app/build/install/app`.
 
 ## Limitations
 - Plan is bound to the detected `scanPackages` literal roots (single literal view); other roots fall back to runtime.
@@ -105,7 +105,7 @@ benchmark vs master; JDK 25 AppCDS/AOT cache (P3).
 4. Preflight: each distinct dependency type is loaded and probed once (first-use order); plus a daemon thread loads (never
    initializes) all plan classes while the main thread opens the database. Preflight 44 -> 7 ms.
 5. Well-known property injection is skipped for components the linker proved cannot match (same superset predicate as the runtime
-   pre-filter, computed from class files and compared by `AotParity`); `registerInstance` DEBUG arguments only built when DEBUG
+   pre-filter, computed from class files and compared by `AotDiscoveryCheck`); `registerInstance` DEBUG arguments only built when DEBUG
    is on; table `Identifiable` validation reads the JVM generic signature (kotlin-reflect only for wildcards/type variables).
 
 ### Before / after (Telleny, label aot-opt: 5 runs after 2 warmups, fresh JVM each, wall to first HTTP 200)
@@ -123,13 +123,13 @@ Master baseline from the earlier 10-run summary: 2233 ms wall, build-time index 
 phase grew because its `KClass.functions` use now pays kotlin-reflect's first-use warm-up that the old reflective constructor path
 used to pay earlier; it runs in the ready hook, so total wall still fell by about 330 ms.
 
-### Parity and tests
+### Discovery comparison and tests
 - Library `./gradlew test apiCheck`: BUILD SUCCESSFUL, 2689 tests, 0 failures (no `.api` change). `katalyst-aot` tests now cover the
   defaults constructor (single and mixed bound/unbound, primitives), the same-package helper for private nested classes, the
   private-constructor and value-class fallbacks, and the property-injection superset.
-- `harness/aot-parity.py` Telleny: passed (372 components, 35 routes, 85 tables, 20 configs; 372 direct, 0 reflective; only the
+- `harness/check-aot-discovery.py` Telleny: passed (372 components, 35 routes, 85 tables, 20 configs; 372 direct, 0 reflective; only the
   known 4 hash-collision ordering names). Sample: passed, 10 components, 11 routes, 2 tables; sample tests 27/27.
-- `AotParity` now also asserts that a component the linker rules out of property injection is one the runtime pre-filter rules out.
+- `AotDiscoveryCheck` now also asserts that a component the linker rules out of property injection is one the runtime pre-filter rules out.
 
 ### Remaining cost and whether it is inherent
 - Instantiation ~275-290 ms: user constructors and first-use initialization of third-party code (Exposed tables, JWT/Jackson,
@@ -159,7 +159,7 @@ used to pay earlier; it runs in the ready hook, so total wall still fell by abou
   strict. Relocation, `minimize()`, exclusions, a different duplicate winner, or classes in a package-invisible jar that a
   single archive would make visible (`archiveNote`) are all detected this way. Not implemented: generating against the final
   bytes (relocated/minimized jars use runtime discovery).
-- Verified on Telleny: `shadowJar` seals (84-135 ms); `java -jar` logs `Katalyst discovery path: AOT`; AotParity on the jar
+- Verified on Telleny: `shadowJar` seals (84-135 ms); `java -jar` logs `Katalyst discovery path: AOT`; AotDiscoveryCheck on the jar
   passes (372/35/85/20, 372 direct); relocating `com.fasterxml.jackson` makes the build warn and the boot log
   `runtime (archive was built without a usable plan: archive classes differ ...)` (app boots normally), strict mode fails
   before registration; appending one entry to a sealed jar gives `archive was modified after it was sealed`.
@@ -192,7 +192,7 @@ used to pay earlier; it runs in the ready hook, so total wall still fell by abou
 ### Tests
 Library `./gradlew test apiCheck`: BUILD SUCCESSFUL, 2695 tests, 0 failures (6 new in `PlanPackagingTest`: determinism, deleted classes,
 same-name-and-length rebuilt jar, central-directory reader with 70,000 entries and comment, fat archive seal and tamper
-detection, blocked/relocated archive). Sample 27/27 and boots on the AOT path; `harness/aot-parity.py` accepts a fat jar.
+detection, blocked/relocated archive). Sample 27/27 and boots on the AOT path; `harness/check-aot-discovery.py` accepts a fat jar.
 
 ## P2b: build-time config binding and the optional-module contributor SPI
 
@@ -230,17 +230,17 @@ detection, blocked/relocated archive). Sample 27/27 and boots on the AOT path; `
 | wall to HTTP 200 (median) | 1577 | 1567 |
 Scheduler: 39 registrations, 0 rejections, 0 failures both ways; WARN/ERROR lines identical (modulo worker thread name).
 
-### Parity
+### Discovery comparison
 - Sample: plan matches runtime discovery; scheduler 3 services planned, 2 candidates, 2 direct sites.
-- Telleny: `Katalyst AOT parity passed: 372 components, 35 routes, 85 tables, 20 configs (20 generated binders, 40 compared)`;
+- Telleny: `Katalyst AOT discovery check passed: 372 components, 35 routes, 85 tables, 20 configs (20 generated binders, 40 compared)`;
   scheduler: 254 services planned (0 left to runtime), 39 candidates, 0 private, 39 accepted, 39 direct call sites.
   Config comparison binds each type through both paths with a recording provider and compares outcome and provider call sequence.
 
 ### Tests
-Library `./gradlew test apiCheck`: BUILD SUCCESSFUL, 2716 tests, 0 failures (21 new): `ConfigBinderParityTest` (4: every accepted
+Library `./gradlew test apiCheck`: BUILD SUCCESSFUL, 2716 tests, 0 failures (21 new): `GeneratedConfigBindingTest` (4: every accepted
 fixture x 5 scenarios compared on outcome and provider calls, 34-parameter defaults, fallback reasons, ConfigBinder error text),
 `PlanRoundTripTest` (2), `SchedulerAotPlanTest` (5: planned vs dynamic boot identical in logs/order/requests, mixed plan, corrupt
-section, call-site shapes, parity tool) and `SchedulerInitializerPlannedContractTest` (10: the whole existing discovery contract run
+section, call-site shapes, discovery comparison tool) and `SchedulerInitializerPlannedContractTest` (10: the whole existing discovery contract run
 again over the plan). Sample 27/27, boots on the AOT path. No public API dump changes (apiCheck passes).
 
 ### Limitations / open issues
@@ -266,7 +266,7 @@ again over the plan). Sample 27/27, boots on the AOT path. No public API dump ch
   binders are root independent and reused; the scheduler section is keyed by class, so extra planned services are ignored.
 - Tests (`PlanRelinkTest`): plans re-linked from a wide plan equal plans linked directly for six root sets (single, nested, mixed), a
   jar without a directory entry for a package is invisible exactly as in package scanning, index round trip, coverage rules.
-- Parity (`harness/aot-parity.py <install|jar> <packages...>` now re-links and compares with runtime discovery): sample for
+- Discovery comparison (`harness/check-aot-discovery.py <install|jar> <packages...>` now re-links and compares with runtime discovery): sample for
   `service+domain`, `service+routes`, `routes+domain+infra`, `api`; Telleny thin install and shadowJar for `billing`, `chat+routes`,
   `auth+user+writing+config`, `common`, `billing+chat` - all passed (components, routes, tables, configs, order, edges). Re-link cost on Telleny
   (550 jars, cold JVM): 10.7-12.1 ms.
@@ -293,7 +293,7 @@ again over the plan). Sample 27/27, boots on the AOT path. No public API dump ch
 - Deliberately still reflective, with the reflective path unchanged so behaviour is identical by construction: Kotlin inner classes ("inner class
   receiver"), private constructors without an accessor ("JVM access"), nullable or optional value-class parameters, Java classes with several
   constructors of the minimal parameter count (declaration order is not guaranteed by the JVM), Java enums/inner classes/arrays/private constructors.
-- `AbiParityTest` runs each direct shape against the reflective call (same instance fields, same container requests and order, same failure
+- `GeneratedConstructorInvocationTest` runs each direct shape against the reflective call (same instance fields, same container requests and order, same failure
   chain with nothing bound) for value classes (String and Int underlying), accessor-reached private constructor, Java single/qualified/nullable-annotated/package-private;
   `shapes without a legal direct call stay reflective` pins the fallback reasons. Telleny and the sample were already 100% direct (372/372, 10/10); nothing changed there.
 
@@ -315,9 +315,9 @@ Measured with `jcmd GC.heap_info` right after boot (the benchmark's "used heap",
 - Nothing to fix in our code: AOT retains 22 MB less than runtime discovery.
 
 ### Verification
-- Library `./gradlew test apiCheck`: BUILD SUCCESSFUL, 2723 tests, 0 failures (+7: `PlanRelinkTest` 4, `AbiParityTest` 4, minus one test replaced by the latter); no `.api` change.
-- Sample: 27/27 default, 27/27 with test plans; boots on the AOT path; parity passes (exact and four narrower root sets).
-- Telleny (thin and shadowJar): parity passes for exact and narrower roots (372 components / 35 routes / 85 tables / 20 configs; 372 direct, 0 reflective);
+- Library `./gradlew test apiCheck`: BUILD SUCCESSFUL, 2723 tests, 0 failures (+7: `PlanRelinkTest` 4, `GeneratedConstructorInvocationTest` 4, minus one test replaced by the latter); no `.api` change.
+- Sample: 27/27 default, 27/27 with test plans; boots on the AOT path; the discovery comparison passes (exact and four narrower root sets).
+- Telleny (thin and shadowJar): the discovery comparison passes for exact and narrower roots (372 components / 35 routes / 85 tables / 20 configs; 372 direct, 0 reflective);
   shadowJar seals (105 ms) and `java -jar` logs `Katalyst discovery path: AOT` (wall 1443-1563 ms, 39 jobs, 0 rejections, 16 WARN/ERROR as on master).
 - Telleny smoke (3 runs after 2 warmups, label p2c-prefetch-on): wall median 1565 ms (1561-1576) vs 1567 in P2b; aot-plan-load 16.7-17.3, preflight 6.2-6.5, config-binding 10.2-10.9,
   aot-register 331-335, scheduler-discovery 1.7, katalyst-bootstrap 1314-1337. An earlier 3-run set on a busy machine (p2c-final) read 1623-1837.

@@ -47,3 +47,7 @@ dependencies {
     testFixturesImplementation(libs.kotlin.test.junit5)
     testFixturesImplementation(project(":katalyst-events"))
 }
+
+kotlin.sourceSets.test {
+    kotlin.srcDir(rootProject.file("harness/discovery-snapshots/src/test/kotlin"))
+}

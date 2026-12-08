@@ -1,0 +1,8 @@
+boot 1 hooks early-startup, bare-startup, component-marked-startup:injected, injecting-startup:injected, late-startup, bare-ready, injecting-ready:injected
+boot 1 hooks after close early-startup, bare-startup, component-marked-startup:injected, injecting-startup:injected, late-startup, bare-ready, injecting-ready:injected
+boot 1 container after close false
+boot 2 hooks early-startup, bare-startup, component-marked-startup:injected, injecting-startup:injected, late-startup, bare-ready, injecting-ready:injected
+boot 2 hooks after close early-startup, bare-startup, component-marked-startup:injected, injecting-startup:injected, late-startup, bare-ready, injecting-ready:injected
+boot 2 container after close false
+failure io.github.darkryh.katalyst.di.exception.FatalDependencyValidationException Dependency injection validation failed with 2 error(s) - 1 missing dependencies
+container after failed boot false

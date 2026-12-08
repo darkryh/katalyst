@@ -26,7 +26,7 @@ import kotlin.test.assertNull
  * Every constructor shape the emitter calls directly must behave exactly like the reflective call it replaces: the same
  * instance, the same container requests in the same order, and the same failure when a dependency is missing.
  */
-class AbiParityTest {
+class GeneratedConstructorInvocationTest {
     @TempDir
     lateinit var output: File
 

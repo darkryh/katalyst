@@ -31,19 +31,19 @@ internal data class RuntimeDiscovery(
 )
 
 /**
- * Implemented by an optional module that consumes a plan section, so the parity tool can compare the section with what
- * that module's own runtime discovery decides for the same classes. Named by the `parity` key of the module's
+ * Implemented by an optional module that consumes a plan section, so the discovery comparison tool can compare the section with what
+ * that module's own runtime discovery decides for the same classes. Named by the `discoveryCheck` key of the module's
  * `META-INF/katalyst/aot-contributor.properties`.
  */
 @KatalystInternalApi
-interface AotSectionParity {
+interface AotSectionDiscoveryCheck {
     /** Returns the mismatches (empty when identical); [report] receives informational lines. */
     fun compare(section: ByteArray, categories: Map<String, List<Class<*>>>, report: (String) -> Unit): List<String>
 }
 
 /** Compares discovery, binding and ordering against the runtime scanner without starting the app. */
 @KatalystInternalApi
-object AotParity {
+object AotDiscoveryCheck {
     @JvmStatic
     fun main(args: Array<String>) {
         val plan = LoadedPlan.load(args.takeIf { it.isNotEmpty() }?.let { DiscoveryRules.roots(it.asList()) })
@@ -51,7 +51,7 @@ object AotParity {
         val roots = if (args.isEmpty()) data.roots.toTypedArray() else args
         val engine = Proxy.newProxyInstance(
             javaClass.classLoader, arrayOf(KatalystBeanEngine::class.java),
-        ) { _, method, _ -> error("Parity discovery attempted to use the bean engine: ${method.name}") } as KatalystBeanEngine
+        ) { _, method, _ -> error("Runtime discovery attempted to use the bean engine: ${method.name}") } as KatalystBeanEngine
         val registrar = AutoBindingRegistrar(EmptyContainer, engine, roots)
         val runtime = ComponentRegistrationOrchestrator(EmptyContainer, engine, roots).inspectRuntimeDiscovery()
         val issues = mutableListOf<String>()
@@ -135,21 +135,21 @@ object AotParity {
             val properties = url.openStream().use { java.util.Properties().apply { load(it) } }
             val id = properties.getProperty("section") ?: continue
             val section = data.sections[id]
-            val hook = properties.getProperty("parity")
+            val hook = properties.getProperty("discoveryCheck")
             if (section == null) {
-                println("Katalyst AOT parity note: no '$id' section in the plan (the module uses its dynamic path)")
+                println("Katalyst AOT discovery check note: no '$id' section in the plan (the module uses its dynamic path)")
                 continue
             }
             if (hook == null) continue
-            val parity = Class.forName(hook, true, javaClass.classLoader).getDeclaredConstructor().newInstance() as AotSectionParity
-            issues += parity.compare(section, categories) { println("Katalyst AOT parity [$id]: $it") }.map { "[$id] $it" }
+            val sectionCheck = Class.forName(hook, true, javaClass.classLoader).getDeclaredConstructor().newInstance() as AotSectionDiscoveryCheck
+            issues += sectionCheck.compare(section, categories) { println("Katalyst AOT discovery check [$id]: $it") }.map { "[$id] $it" }
         }
         if (racing.isNotEmpty()) {
-            println("Katalyst AOT parity note: ${racing.size} names occupy hash-colliding positions whose relative " +
+            println("Katalyst AOT discovery check note: ${racing.size} names occupy hash-colliding positions whose relative " +
                 "order is scheduling-dependent in runtime discovery: ${racing.joinToString()}")
         }
-        check(issues.isEmpty()) { issues.joinToString("\n", prefix = "Katalyst AOT parity failed:\n") }
-        println("Katalyst AOT parity passed: ${data.components.size} components, ${data.routes.size} routes, " +
+        check(issues.isEmpty()) { issues.joinToString("\n", prefix = "Katalyst AOT discovery check failed:\n") }
+        println("Katalyst AOT discovery check passed: ${data.components.size} components, ${data.routes.size} routes, " +
             "${data.tables.size} tables, ${data.configs.size} configs " +
             "(${data.configBinders.count { it != PlanFormat.NO_CALL_SITE }} generated binders, $comparedBinders compared); " +
             "${data.components.count { it.factory != PlanFormat.NO_CALL_SITE }} direct constructor call sites, " +

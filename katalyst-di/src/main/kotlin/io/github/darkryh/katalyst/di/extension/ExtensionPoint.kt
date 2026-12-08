@@ -96,7 +96,7 @@ internal data class ExtensionPoint(
  * reason [KatalystMigration] itself lives here.
  *
  * This is the runtime twin of [KatalystConventions], which encodes the same rules for static
- * analysis and the IntelliJ plugin. `ExtensionPointCatalogParityTest` asserts the two agree,
+ * analysis and the IntelliJ plugin. `ExtensionPointCatalogTest` asserts the two agree,
  * so the runtime, the analysis layer and the IDE cannot drift apart.
  */
 internal object ExtensionPoints {

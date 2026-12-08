@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
  * The generated binders and `ConfigBinder` are fed the same provider for every fixture: they must read the same keys
  * in the same order and end the same way (the same value, or the same failure with the same causes).
  */
-class ConfigBinderParityTest {
+class GeneratedConfigBindingTest {
     @TempDir
     lateinit var output: File
 

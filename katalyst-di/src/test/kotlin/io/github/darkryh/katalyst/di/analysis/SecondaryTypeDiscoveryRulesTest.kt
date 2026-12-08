@@ -17,7 +17,7 @@ import kotlin.test.assertEquals
  * kotlin-reflect formula it replaced (`supertypes`, erased, interfaces only, minus the reserved
  * framework markers) over a range of component shapes.
  */
-class SecondaryTypesParityTest {
+class SecondaryTypeDiscoveryRulesTest {
     private lateinit var engine: TestBeanEngine
 
     @BeforeTest

@@ -13,7 +13,7 @@ version = (System.getenv("PLUGIN_VERSION") ?: "0.3.0").removePrefix("plugin-v").
 
 repositories {
     // mavenLocal first so a not-yet-published framework version (e.g. publishToMavenLocal during
-    // development) resolves for the conventions parity test; CI uses the released artifact on Central.
+    // development) resolves for the conventions test; CI uses the released artifact on Central.
     mavenLocal()
     mavenCentral()
     intellijPlatform {
@@ -21,14 +21,14 @@ repositories {
     }
 }
 
-// The framework version this plugin release is aligned with. PluginConventionsParityTest checks the
+// The framework version this plugin release is aligned with. PluginDiscoveryConventionsTest checks the
 // vendored contract against exactly this version, so a future framework rename that isn't mirrored
 // here fails the build.
 val katalystVersion = "1.0.0-alpha02"
 
 // The canonical katalyst-conventions jar, resolved on its OWN configuration so its newer Kotlin
 // metadata never reaches the plugin's (older, 2.0) Kotlin compile classpath — which would reject it
-// at the .kotlin_module level. The parity test loads this jar in an isolated classloader at runtime.
+// at the .kotlin_module level. The conventions test loads this jar in an isolated classloader at runtime.
 val katalystConventions: Configuration by configurations.creating { isTransitive = false }
 
 // The plugin recognises Katalyst entrypoints in the editor (PSI) and consumes the
@@ -55,7 +55,7 @@ dependencies {
     // 'junit'"), which went unnoticed because plugin-ci.yml only runs on plugin/conventions changes.
     testImplementation("junit:junit:4.13.2")
 
-    // Canonical discovery contract for the parity test — kept off the compile classpath (see above).
+    // Canonical discovery contract for the conventions test — kept off the compile classpath (see above).
     katalystConventions("io.github.darkryh.katalyst:katalyst-conventions:$katalystVersion")
 
     // The graph schema is intentionally vendored as plain Kotlin DTOs in this build (see
@@ -110,7 +110,7 @@ kotlin {
 // IntelliJ platform tests (BasePlatformTestCase) run on JUnit4, not the JUnit Platform.
 tasks.test {
     useJUnit()
-    // Hand the parity test the canonical conventions jar to load in an isolated classloader.
+    // Hand the conventions test the canonical conventions jar to load in an isolated classloader.
     // Captured as a ConfigurableFileCollection: a Provider derived from Configuration.elements
     // still drags the Configuration object into the cached closure and fails configuration-cache
     // serialization ("error writing value of type DefaultLegacyConfiguration"); a file collection

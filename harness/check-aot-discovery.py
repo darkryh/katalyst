@@ -19,7 +19,7 @@ def main() -> None:
     java = str(Path(java_home) / "bin" / "java") if java_home else "java"
     if installation.is_file() and installation.suffix == ".jar":
         # A single-archive (Shadow / fat jar) deployment: the archive is the whole classpath.
-        os.execvp(java, [java, "-cp", str(installation), "io.github.darkryh.katalyst.di.aot.AotParity", *args.packages])
+        os.execvp(java, [java, "-cp", str(installation), "io.github.darkryh.katalyst.di.aot.AotDiscoveryCheck", *args.packages])
     launcher = installation / "bin" / (args.launcher or installation.name)
     if not launcher.is_file() and args.launcher is None:
         candidates = [path for path in launcher.parent.glob("*") if path.is_file() and path.suffix != ".bat"]
@@ -35,7 +35,7 @@ def main() -> None:
     else:
         parser.error(f"{launcher.name} does not declare an explicit Gradle distribution classpath.")
 
-    os.execvp(java, [java, "-cp", classpath, "io.github.darkryh.katalyst.di.aot.AotParity", *args.packages])
+    os.execvp(java, [java, "-cp", classpath, "io.github.darkryh.katalyst.di.aot.AotDiscoveryCheck", *args.packages])
 
 
 if __name__ == "__main__":

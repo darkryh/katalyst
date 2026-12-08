@@ -1,0 +1,28 @@
+# scheduler discovery contract v1
+failure Scheduler invocation encountered 1 error(s): NullMessageFailureService.failingJob(): java.lang.IllegalStateException
+INFO Scheduler runtime-ready initialization started
+WARN Scheduler service method not registered: CyclicDelegationService.cyclicJob() does not reach ServiceScheduler.jobs within 3 calls
+WARN Scheduler service method not registered: CyclicDelegationService.ping() is private (scheduler methods must be public)
+WARN Scheduler service method not registered: CyclicDelegationService.pong() is private (scheduler methods must be public)
+WARN Scheduler service method not registered: NonSchedulingService.looksLikeAJob() does not reach ServiceScheduler.jobs within 3 calls
+WARN Scheduler service method not registered: PrivateSchedulerService.privateJob() is private (scheduler methods must be public)
+WARN Scheduler service method not registered: TooDeepDelegationService.first() is private (scheduler methods must be public)
+WARN Scheduler service method not registered: TooDeepDelegationService.fourth() is private (scheduler methods must be public)
+WARN Scheduler service method not registered: TooDeepDelegationService.second() is private (scheduler methods must be public)
+WARN Scheduler service method not registered: TooDeepDelegationService.third() is private (scheduler methods must be public)
+WARN Scheduler service method not registered: TooDeepDelegationService.tooDeepJob() does not reach ServiceScheduler.jobs within 3 calls
+DEBUG Invoking scheduler service method DeepestAllowedDelegationService.deepJob()
+DEBUG Invoking scheduler service method DelegatingSchedulerService.delegatingJob()
+DEBUG Invoking scheduler service method InheritingSchedulerService.inheritedJob()
+DEBUG Invoking scheduler service method InternalSchedulerService.internalJob()
+DEBUG Invoking scheduler service method NullMessageFailureService.failingJob()
+ERROR Scheduler service method failed: NullMessageFailureService.failingJob() - java.lang.IllegalStateException
+DEBUG Invoking scheduler service method SuspendSchedulerService.suspendJob()
+INFO Scheduler initialization completed: 5 registration(s), 10 rejection(s), 1 failure(s)
+ERROR Scheduler runtime-ready initialization failed: Scheduler invocation encountered 1 error(s): NullMessageFailureService.failingJob(): java.lang.IllegalStateException
+job scheduler.test.deep-delegation CRON 0 0 8 1 1 ?
+job scheduler.test.delegating CRON 0 0 4 1 1 ?
+job scheduler.test.inherited CRON 0 0 3 1 1 ?
+job scheduler.test.internal CRON 0 0 10 1 1 ?
+job scheduler.test.null-message CRON 0 0 7 1 1 ?
+job scheduler.test.suspend CRON 0 0 6 1 1 ?

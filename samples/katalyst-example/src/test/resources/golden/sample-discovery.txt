@@ -1,0 +1,122 @@
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.example
+probe container empty
+category repositories
+  io.github.darkryh.katalyst.example.infra.database.repositories.UserProfileRepository
+  io.github.darkryh.katalyst.example.infra.database.repositories.AuthAccountRepository
+category components
+  io.github.darkryh.katalyst.example.domain.AuthValidator
+  io.github.darkryh.katalyst.example.domain.events.observers.UserRegistrationFlowMonitor
+  io.github.darkryh.katalyst.example.util.PasswordHasher
+  io.github.darkryh.katalyst.example.service.AuthenticationService
+  io.github.darkryh.katalyst.example.config.JwtSettingsService
+  io.github.darkryh.katalyst.example.service.UserProfileService
+category services
+  io.github.darkryh.katalyst.example.service.AuthenticationService
+  io.github.darkryh.katalyst.example.config.JwtSettingsService
+  io.github.darkryh.katalyst.example.service.UserProfileService
+category event handlers
+  io.github.darkryh.katalyst.example.domain.events.handlers.UserRegistrationHandler
+category ktor modules
+category migrations
+  io.github.darkryh.katalyst.example.migrations.V1NormalizeAuthAccountStatus
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+  io.github.darkryh.katalyst.example.infra.database.tables.UserProfilesTable
+  io.github.darkryh.katalyst.example.infra.database.tables.AuthAccountsTable
+configs
+routes
+  -100 io.github.darkryh.katalyst.example.api.exception_handler.ExceptionHandlerKt.exceptionHandlers(Lio/ktor/server/application/Application;)V
+  -100 io.github.darkryh.katalyst.example.api.exception_handler.ExceptionHandlerTestKt.exceptionHandlersTest(Lio/ktor/server/application/Application;)V
+  -50 io.github.darkryh.katalyst.example.config.CorrelationIdMiddlewareKt.correlationIdMiddleware(Lio/ktor/server/application/Application;)V
+  -50 io.github.darkryh.katalyst.example.config.security.SecurityMiddlewareKt.securityMiddleware(Lio/ktor/server/application/Application;)V
+  -50 io.github.darkryh.katalyst.example.config.RequestLoggingMiddlewareKt.requestLoggingMiddleware(Lio/ktor/server/application/Application;)V
+  -50 io.github.darkryh.katalyst.example.config.HttpConfigMiddlewareKt.httpConfigMiddleware(Lio/ktor/server/application/Application;)V
+  0 io.github.darkryh.katalyst.example.routes.UserRoutesKt.userRoutes(Lio/ktor/server/routing/Route;)V
+  0 io.github.darkryh.katalyst.example.routes.HealthCheckRoutesKt.healthCheckRoutes(Lio/ktor/server/routing/Route;)V
+  0 io.github.darkryh.katalyst.example.routes.NotificationWebSocketRoutesKt.notificationWebSocketRoutes(Lio/ktor/server/routing/Route;)V
+  0 io.github.darkryh.katalyst.example.routes.MemoryValidationRoutesKt.memoryValidationRoutes(Lio/ktor/server/routing/Route;)V
+  0 io.github.darkryh.katalyst.example.routes.AuthRoutesKt.authRoutes(Lio/ktor/server/routing/Route;Lio/github/darkryh/katalyst/example/service/AuthenticationService;)V
+binding nodes
+  io.github.darkryh.katalyst.example.infra.database.repositories.UserProfileRepository constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    edges=
+  io.github.darkryh.katalyst.example.infra.database.repositories.AuthAccountRepository constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    edges=
+  io.github.darkryh.katalyst.example.domain.AuthValidator constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    edges=
+  io.github.darkryh.katalyst.example.domain.events.observers.UserRegistrationFlowMonitor constructor=(Lio/github/darkryh/katalyst/events/bus/EventBus;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency eventBus type=io.github.darkryh.katalyst.events.bus.EventBus requested=io.github.darkryh.katalyst.events.bus.EventBus qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.events.bus.EventBus
+  io.github.darkryh.katalyst.example.util.PasswordHasher constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    edges=
+  io.github.darkryh.katalyst.example.service.AuthenticationService constructor=(Lio/github/darkryh/katalyst/example/infra/database/repositories/AuthAccountRepository;Lio/github/darkryh/katalyst/example/domain/AuthValidator;Lio/github/darkryh/katalyst/example/util/PasswordHasher;Lio/github/darkryh/katalyst/events/bus/EventBus;Lio/github/darkryh/katalyst/example/config/JwtSettingsService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency repository type=io.github.darkryh.katalyst.example.infra.database.repositories.AuthAccountRepository requested=io.github.darkryh.katalyst.example.infra.database.repositories.AuthAccountRepository qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    dependency validator type=io.github.darkryh.katalyst.example.domain.AuthValidator requested=io.github.darkryh.katalyst.example.domain.AuthValidator qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    dependency passwordHasher type=io.github.darkryh.katalyst.example.util.PasswordHasher requested=io.github.darkryh.katalyst.example.util.PasswordHasher qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    dependency eventBus type=io.github.darkryh.katalyst.events.bus.EventBus requested=io.github.darkryh.katalyst.events.bus.EventBus qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    dependency jwtSettings type=io.github.darkryh.katalyst.example.config.JwtSettingsService requested=io.github.darkryh.katalyst.example.config.JwtSettingsService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.example.infra.database.repositories.AuthAccountRepository, io.github.darkryh.katalyst.example.domain.AuthValidator, io.github.darkryh.katalyst.example.util.PasswordHasher, io.github.darkryh.katalyst.events.bus.EventBus, io.github.darkryh.katalyst.example.config.JwtSettingsService
+  io.github.darkryh.katalyst.example.config.JwtSettingsService constructor=(Lio/github/darkryh/katalyst/core/config/ConfigProvider;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency config type=io.github.darkryh.katalyst.core.config.ConfigProvider requested=io.github.darkryh.katalyst.core.config.ConfigProvider qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.core.config.ConfigProvider
+  io.github.darkryh.katalyst.example.service.UserProfileService constructor=(Lio/github/darkryh/katalyst/example/infra/database/repositories/UserProfileRepository;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency repository type=io.github.darkryh.katalyst.example.infra.database.repositories.UserProfileRepository requested=io.github.darkryh.katalyst.example.infra.database.repositories.UserProfileRepository qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.example.infra.database.repositories.UserProfileRepository
+  io.github.darkryh.katalyst.example.domain.events.handlers.UserRegistrationHandler constructor=(Lio/github/darkryh/katalyst/example/service/UserProfileService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.events.EventHandler
+    multibindings=io.github.darkryh.katalyst.events.EventHandler
+    dependency userProfileService type=io.github.darkryh.katalyst.example.service.UserProfileService requested=io.github.darkryh.katalyst.example.service.UserProfileService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.example.service.UserProfileService
+  io.github.darkryh.katalyst.example.migrations.V1NormalizeAuthAccountStatus constructor=(Lio/github/darkryh/katalyst/database/DatabaseFactory;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.migrations.KatalystMigration
+    multibindings=io.github.darkryh.katalyst.migrations.KatalystMigration
+    dependency databaseFactory type=io.github.darkryh.katalyst.database.DatabaseFactory requested=io.github.darkryh.katalyst.database.DatabaseFactory qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
+    edges=io.github.darkryh.katalyst.database.DatabaseFactory
+analyzer probes
+  contains io.github.darkryh.katalyst.example.infra.database.repositories.AuthAccountRepository qualifier=null -> false
+  contains io.github.darkryh.katalyst.example.domain.AuthValidator qualifier=null -> false
+  contains io.github.darkryh.katalyst.example.util.PasswordHasher qualifier=null -> false
+  contains io.github.darkryh.katalyst.example.config.JwtSettingsService qualifier=null -> false
+  contains io.github.darkryh.katalyst.example.infra.database.repositories.UserProfileRepository qualifier=null -> false
+  contains io.github.darkryh.katalyst.example.service.UserProfileService qualifier=null -> false
+  contains io.github.darkryh.katalyst.database.DatabaseFactory qualifier=null -> false
+validation failed
+  SecondaryTypeBindingError Component V1NormalizeAuthAccountStatus requires DatabaseFactory for parameter 'databaseFactory' which is not provided by any discovered component
+computed order
+  io.github.darkryh.katalyst.example.infra.database.repositories.UserProfileRepository
+  io.github.darkryh.katalyst.example.infra.database.repositories.AuthAccountRepository
+  io.github.darkryh.katalyst.example.domain.AuthValidator
+  io.github.darkryh.katalyst.example.domain.events.observers.UserRegistrationFlowMonitor
+  io.github.darkryh.katalyst.example.util.PasswordHasher
+  io.github.darkryh.katalyst.example.config.JwtSettingsService
+  io.github.darkryh.katalyst.example.service.UserProfileService
+  io.github.darkryh.katalyst.example.service.AuthenticationService
+  io.github.darkryh.katalyst.example.domain.events.handlers.UserRegistrationHandler

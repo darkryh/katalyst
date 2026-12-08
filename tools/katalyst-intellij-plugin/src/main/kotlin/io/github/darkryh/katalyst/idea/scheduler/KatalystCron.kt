@@ -9,9 +9,9 @@ package io.github.darkryh.katalyst.idea.scheduler
  * `second minute hour dayOfMonth month dayOfWeek`, Quartz `?`, `*`, `/`, `,`, `-`). It is vendored
  * here for the same reason as [io.github.darkryh.katalyst.idea.convention.PluginConventions]: the
  * plugin is a separate composite build and cannot depend on katalyst-scheduler. A golden-table test
- * (`KatalystCronTest`) pins parity with the canonical validator's accept/reject behaviour.
+ * (`KatalystCronTest`) matches the canonical validator's accept/reject behaviour.
  *
- * Parity-critical detail: day-of-week is `0=Sunday .. 6=Saturday` (the engine matches
+ * Discovery rule: day-of-week is `0=Sunday .. 6=Saturday` (the engine matches
  * `DayOfWeek.value % 7`), so the describer must use that mapping.
  */
 internal object KatalystCron {

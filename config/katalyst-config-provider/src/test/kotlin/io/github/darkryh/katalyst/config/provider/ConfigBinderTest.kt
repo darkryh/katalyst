@@ -4,6 +4,8 @@ import io.github.darkryh.katalyst.config.provider.binderfixtures.AlphaConfig
 import io.github.darkryh.katalyst.config.provider.binderfixtures.BetaBinding
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
+import io.github.darkryh.katalyst.golden.assertDiscoveryGolden
+import kotlin.reflect.full.primaryConstructor
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.test.Test
@@ -65,6 +67,68 @@ class ConfigBinderTest {
         val ratio: Double, val fraction: Float, val mode: Mode, val timeout: Duration,
         val labels: List<String>, val optional: String?, val fallback: Int = 7,
     )
+
+    @Test
+    fun `runtime discovery and binding retain ordered types, reads, values and failures`() {
+        val sibling = "io.github.darkryh.katalyst.config.provider"
+        val roots = listOf("$sibling.charfixtures", "$sibling.binderfixtures")
+        val snapshot = buildString {
+            for (root in roots) {
+                appendLine("root $root")
+                for (type in ConfigBinder.discoverConfigTypes(arrayOf(root))) {
+                    appendLine("  ${type.java.name} ctor=${type.primaryConstructor?.parameters?.joinToString { it.type.toString() }}")
+                    appendBindingOutcome {
+                        if (ConfigBinding::class.java.isAssignableFrom(type.java)) {
+                            ConfigBinder.bindBinding(type.java.asSubclass(ConfigBinding::class.java).kotlin, FakeConfigProvider())
+                        } else {
+                            ConfigBinder.bind(type, FakeConfigProvider())
+                        }
+                    }
+                }
+            }
+            val scenarios = mapOf(
+                "defaults" to emptyMap(),
+                "valid" to mapOf("db.url" to "test-db", "custom.timeout.ms" to 42L, "db.pool-size" to 4),
+                "malformed" to mapOf("db.url" to "test-db", "db.pool-size" to "invalid"),
+            )
+            for ((label, values) in scenarios) {
+                val calls = mutableListOf<String>()
+                val underlying = FakeConfigProvider(values)
+                val provider = object : ConfigProvider by underlying {
+                    override fun hasKey(key: String): Boolean =
+                        underlying.hasKey(key).also { calls += "hasKey $key -> $it" }
+
+                    override fun <T> get(key: String, defaultValue: T?): T? =
+                        underlying.get(key, defaultValue).also { calls += "get $key -> $it" }
+
+                    override fun getAllKeys(): Set<String> =
+                        underlying.getAllKeys().also { calls += "getAllKeys" }
+                }
+                appendLine("bind DbConfig $label")
+                appendBindingOutcome { ConfigBinder.bind(DbConfig::class, provider) }
+                calls.forEach { appendLine("    $it") }
+            }
+            appendLine("bind ValidatedConfig invalid constructor value")
+            appendBindingOutcome { ConfigBinder.bind(ValidatedConfig::class, FakeConfigProvider(mapOf("v.port" to 70000))) }
+        }
+        assertDiscoveryGolden("runtime-config-binding", snapshot)
+    }
+
+    private fun StringBuilder.appendBindingOutcome(bind: () -> Any) {
+        try {
+            val bound = bind()
+            val description = when (bound) {
+                is AlphaConfig, is DbConfig, is ValidatedConfig -> bound.toString()
+                is BetaBinding -> "flag=${bound.flag}"
+                else -> bound.javaClass.name
+            }
+            appendLine("    bound $description")
+        } catch (failure: Exception) {
+            generateSequence<Throwable>(failure) { it.cause }.forEach {
+                appendLine("    ${it.javaClass.name}: ${it.message}")
+            }
+        }
+    }
 
     @Test
     fun `binds extended types and acronym keys`() {

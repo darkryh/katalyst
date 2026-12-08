@@ -23,7 +23,7 @@ import java.net.URLClassLoader
  * via the `katalyst.conventions.jar` system property; here we load it reflectively (the JVM ignores
  * Kotlin metadata) and still compare against the real published artifact.
  */
-class PluginConventionsParityTest {
+class PluginDiscoveryConventionsTest {
 
     private val conventions: Class<*> = run {
         val jar = System.getProperty("katalyst.conventions.jar")

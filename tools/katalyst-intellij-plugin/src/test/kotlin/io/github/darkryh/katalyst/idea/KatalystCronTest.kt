@@ -8,13 +8,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Golden-table parity + readability tests for the vendored cron mirror. The accept/reject column
- * pins parity with the canonical `CronValidator`/`CronField` grammar (6 fields, Quartz `?`, `*`,
+ * Golden-table acceptance and readability tests for the vendored cron mirror. The accept/reject column
+ * matches the canonical `CronValidator`/`CronField` grammar (6 fields, Quartz `?`, `*`,
  * `/`, `,`, `-`, day-of-week `0=Sun`); the description column pins the human-readable rendering.
  */
 class KatalystCronTest {
 
-    // --- validity (parity with CronValidator) ---
+    // --- validity (matching CronValidator) ---
 
     private val valid = listOf(
         "0 0 2 * * ?",        // 2am daily

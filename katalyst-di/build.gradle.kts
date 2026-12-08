@@ -65,3 +65,7 @@ kover {
         }
     }
 }
+
+kotlin.sourceSets.test {
+    kotlin.srcDir(rootProject.file("harness/discovery-snapshots/src/test/kotlin"))
+}
