@@ -1,5 +1,12 @@
 package io.github.darkryh.katalyst.testing.core
 
+import io.github.darkryh.katalyst.database.DatabaseFactory
+import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
+import io.github.darkryh.katalyst.di.feature.KatalystBeanContext
+import io.github.darkryh.katalyst.di.feature.KatalystFeature
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.di.config.KatalystDIOptions
 import io.github.darkryh.katalyst.ktor.KtorModule
@@ -19,6 +26,36 @@ class KatalystTestEnvironmentLifecycleTest {
         env.close()
 
         assertTrue(closed, "shutdown hook should be invoked on close()")
+    }
+
+    @Test
+    fun `failed reflective bootstrap stops features before closing the database`() {
+        val failure = IllegalStateException("ready hook failed")
+        lateinit var factory: DatabaseFactory
+        var shutdownCalled = false
+        val feature = object : KatalystFeature {
+            override val id = "failure-probe"
+
+            override fun onReady(context: KatalystBeanContext) {
+                factory = context.get<DatabaseFactory>()
+                throw failure
+            }
+
+            override fun onShutdown(context: KatalystBeanContext) {
+                shutdownCalled = !factory.poolSnapshot().closed
+            }
+        }
+
+        val thrown = assertFailsWith<IllegalStateException> {
+            katalystTestEnvironment {
+                disableDefaultFeatures()
+                feature(feature)
+            }
+        }
+        assertSame(failure, thrown)
+        assertTrue(shutdownCalled)
+        assertTrue(factory.poolSnapshot().closed)
+        assertNull(KatalystContainerProvider.currentOrNull())
     }
 
     private fun fakeEnvironment(onClose: () -> Unit): KatalystTestEnvironment {
