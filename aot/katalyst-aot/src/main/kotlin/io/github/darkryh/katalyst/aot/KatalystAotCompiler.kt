@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.aot
 import io.github.darkryh.katalyst.conventions.KatalystConventions as Names
 import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
+import io.github.darkryh.katalyst.discovery.model.GenerationManifest
 import io.github.darkryh.katalyst.discovery.model.PlanComponent
 import io.github.darkryh.katalyst.discovery.model.PlanData
 import io.github.darkryh.katalyst.discovery.model.PlanLinking
@@ -14,6 +15,8 @@ import org.objectweb.asm.Type
 import org.objectweb.asm.tree.MethodInsnNode
 import java.io.DataOutputStream
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** Distinguishes an exact production plan from coverage for a test suite. */
 enum class RootsMode { SINGLE_VIEW, UNION }
@@ -25,14 +28,33 @@ object KatalystAotCompiler {
         application: List<File>, dependencies: List<File>, javaVersion: Int, output: File, graph: File,
         contributorClasspath: List<File> = emptyList(),
         rootsMode: RootsMode = RootsMode.SINGLE_VIEW, rootsOverride: List<String>? = null, mainClass: String? = null,
+        platformHome: File? = null,
     ): String {
-        output.deleteRecursively()
-        output.mkdirs()
+        output.absoluteFile.parentFile.mkdirs()
+        val staged = Files.createTempDirectory(output.absoluteFile.parentFile.toPath(), ".katalyst-link-").toFile()
+        try {
+            val result = link(application, dependencies, javaVersion, staged, graph, contributorClasspath, rootsMode,
+                rootsOverride, mainClass, platformHome)
+            check(output.deleteRecursively()) { "Cannot replace generated AOT output $output" }
+            Files.move(staged.toPath(), output.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            return result
+        } finally {
+            staged.deleteRecursively()
+        }
+    }
+
+    private fun link(
+        application: List<File>, dependencies: List<File>, javaVersion: Int, output: File, graph: File,
+        contributorClasspath: List<File>, rootsMode: RootsMode, rootsOverride: List<String>?, mainClass: String?,
+        platformHome: File?,
+    ): String {
         graph.delete()
-        val app = application.filter(File::exists).map(File::getCanonicalFile).distinct()
-        val runtime = dependencies.filter(File::exists).map(File::getCanonicalFile).distinct() - app.toSet()
+        val app = application.filter(File::exists)
+        val runtime = dependencies.filter(File::exists)
+        val linkedClasspath = ClasspathSeal.link(app, runtime, javaVersion)
         val testPlan = rootsMode == RootsMode.UNION
-        ClassFiles(app, runtime, javaVersion).use { files ->
+        ClassFiles(linkedClasspath.app, linkedClasspath.dependencies, javaVersion, platformHome).use { files ->
+            files.checkReservedPaths()
             val roots = if (testPlan) {
                 rootsOverride?.let(DiscoveryRules::roots) ?: PackageRoots.testCoverage(files)
                     ?: return "test scanPackages coverage could not be inferred; the runtime scanner will be used"
@@ -83,7 +105,7 @@ object KatalystAotCompiler {
             emitter.finish()
             val (sections, contributed) = contribute(files, roots, categories, contributorClasspath, output)
             val plan = PlanData(
-                roots, javaVersion, seal(app, runtime, javaVersion), categories, linked?.components ?: components,
+                roots, javaVersion, seal(linkedClasspath, javaVersion), categories, linked?.components ?: components,
                 linked?.order.orEmpty(), tables, configs, routes, configBinders, sections, mainClass, testPlan,
             )
             output.resolve(PlanFormat.RESOURCE).apply {
@@ -94,6 +116,7 @@ object KatalystAotCompiler {
                 parentFile.mkdirs()
                 DataOutputStream(outputStream().buffered()).use { ViewIndex.write(it, view.index) }
             }
+            GenerationManifest.write(output)
             GraphExport.write(graph, plan, files::artifact)
             return "${components.size} components, ${routes.size} routes, ${tables.size} tables, ${configs.size} configs " +
                 "(${configBinders.count { it != PlanFormat.NO_CALL_SITE }} generated binders)" +
@@ -117,13 +140,27 @@ object KatalystAotCompiler {
                         notes += "${contributor.id}: nothing to plan"
                         continue
                     }
-                    sections[contributor.id] = contribution.section
-                    for ((name, bytes) in contribution.classes.toSortedMap()) {
+                    val classes = contribution.classes.toSortedMap()
+                    check(contributor.id !in sections) { "Duplicate contributor section ${contributor.id}" }
+                    for ((name, bytes) in classes) {
+                        val path = "$name.class"
+                        check(name.split('/').all { part ->
+                            part.isNotEmpty() && Character.isJavaIdentifierStart(part.first()) &&
+                                part.all(Character::isJavaIdentifierPart)
+                        } && output.resolve(path).let { !it.exists() } && !files.containsResource(path)) {
+                            "Generated contributor class $name conflicts with another class"
+                        }
+                        check(org.objectweb.asm.ClassReader(bytes).className == name) {
+                            "Generated contributor class $name declares a different binary name"
+                        }
+                    }
+                    for ((name, bytes) in classes) {
                         output.resolve("$name.class").apply {
                             parentFile.mkdirs()
                             writeBytes(bytes)
                         }
                     }
+                    sections[contributor.id] = contribution.section
                     notes += "${contributor.id}: ${contribution.section.size} bytes, ${contribution.classes.size} class(es)"
                 } catch (failure: Exception) {
                     notes += "${contributor.id} FAILED (${failure.javaClass.simpleName}: ${failure.message}); the runtime will use its dynamic path"
@@ -153,9 +190,11 @@ object KatalystAotCompiler {
         }
     }
 
-    private fun seal(app: List<File>, runtime: List<File>, javaVersion: Int): ClasspathSeal {
-        val (archive, note) = ClasspathSeal.linkedArchive(app + runtime, javaVersion)
-        return ClasspathSeal.compute(app, runtime, javaVersion).copy(archive = archive, archiveNote = note)
+    private fun seal(classpath: ClasspathSeal.Linked, javaVersion: Int): ClasspathSeal {
+        val (archive, note) = ClasspathSeal.linkedArchive(classpath.app + classpath.dependencies, javaVersion)
+        val (application, appNote) = ClasspathSeal.linkedArchive(classpath.app, javaVersion)
+        check(application.isNotEmpty()) { appNote }
+        return classpath.seal.copy(archive = archive, archiveNote = note, applicationPayload = application)
     }
 
     private fun routes(

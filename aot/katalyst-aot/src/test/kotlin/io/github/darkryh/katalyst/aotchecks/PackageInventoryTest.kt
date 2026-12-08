@@ -122,16 +122,16 @@ class PackageInventoryTest {
     fun `multi-release selection applies before checking subsequent classpath entries`() {
         val mr = jar("multi-release", mapOf(
             "a/b/Shared.class" to classFile("a/b/Shared"),
-            "META-INF/versions/21/a/b/Shared.class" to classFile("a/b/Shared", interfaces = listOf(marker)),
-            "META-INF/versions/21/a/b/VersionOnly.class" to classFile("a/b/VersionOnly", interfaces = listOf(marker)),
+            "META-INF/versions/22/a/b/Shared.class" to classFile("a/b/Shared", interfaces = listOf(marker)),
+            "META-INF/versions/22/a/b/VersionOnly.class" to classFile("a/b/VersionOnly", interfaces = listOf(marker)),
         ), multiRelease = true)
         val fallback = jar("fallback", mapOf("a/b/Shared.class" to classFile("a/b/Shared", interfaces = listOf(marker))))
-        val low = link(emptyList(), listOf(mr, fallback), listOf("a.b"), javaVersion = 17).plan
-        val high = link(emptyList(), listOf(mr, fallback), listOf("a.b"), javaVersion = 21).plan
+        val low = link(emptyList(), listOf(mr, fallback), listOf("a.b"), javaVersion = 21).plan
+        val high = link(emptyList(), listOf(mr, fallback), listOf("a.b"), javaVersion = 22).plan
         assertTrue(low.components.isEmpty())
         assertEquals(setOf("a.b.Shared", "a.b.VersionOnly"), high.components.map { it.name }.toSet())
         assertTrue(low.classpath.archive != high.classpath.archive)
-        assertEquals(high.classpath.archive, ClasspathSeal.linkedArchive(listOf(mr) + jars, 21).first)
+        assertEquals(high.classpath.archive, ClasspathSeal.linkedArchive(listOf(mr) + jars, 22).first)
     }
 
     @Test

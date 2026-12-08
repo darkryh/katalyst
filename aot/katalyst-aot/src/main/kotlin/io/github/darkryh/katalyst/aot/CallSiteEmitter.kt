@@ -15,10 +15,8 @@ private const val OBJECT = "Ljava/lang/Object;"
 private const val CALL_SITES_KT = "$DI_AOT/AotCallSitesKt"
 
 /**
- * Emits one class, [PlanFormat.CALL_SITES], holding every direct call site as a private static method behind two
- * `tableswitch` dispatchers (`create`, `install`). A component whose class or constructor is not public from
- * the generated package gets a tiny public helper class in the component's own package instead, which the
- * dispatcher calls; that keeps a single class load for the common case.
+ * Emits stable constructor and route indices behind [PlanFormat.CALL_SITES]. Large tables use bounded
+ * dispatch classes. Non-public components use access helpers in their own packages.
  */
 internal class CallSiteEmitter(private val output: File) {
     private sealed interface Site {
@@ -71,64 +69,101 @@ internal class CallSiteEmitter(private val output: File) {
                 visitMaxs(0, 0)
                 visitEnd()
             }
-            constructors.forEachIndexed { index, site ->
-                if (site is Site.Inline) {
-                    writer.visitMethod(ACC_PRIVATE or ACC_STATIC, "c$index", "($CONTAINER)$OBJECT", null, null).apply {
-                        visitCode()
-                        construct(site.owner, site.descriptor, site.defaults, site.dependencies, site.accessor, site.unboxed)
-                        visitMaxs(0, 0)
-                        visitEnd()
+            emitTable(writer, name, "create", CONTAINER, OBJECT, constructors)
+            emitTable(writer, name, "install", OBJECT, "V", routes)
+        }
+    }
+
+    private fun emitTable(
+        writer: ClassWriter, name: String, method: String, argument: String, result: String, sites: List<Site>,
+    ) {
+        val descriptor = "(I$argument)$result"
+        val opcode = if (result == "V") RETURN else ARETURN
+        if (sites.size <= SHARD_SIZE) {
+            emitSites(writer, sites, argument, result)
+            writer.body(ACC_PUBLIC, method, descriptor) {
+                dispatch(0, sites.size, 1) { index ->
+                    invokeSite(name, sites, index, argument, result, 2)
+                    visitInsn(opcode)
+                }
+            }
+            return
+        }
+        val shards = sites.chunked(SHARD_SIZE)
+        shards.forEachIndexed { shard, slice ->
+            val owner = "${name}\$$method$shard"
+            writeClass(owner, null, emptyArray()) { split ->
+                emitSites(split, slice, argument, result)
+                split.body(ACC_PUBLIC or ACC_STATIC, method, descriptor) {
+                    dispatch(shard * SHARD_SIZE, slice.size, 0) { index ->
+                        invokeSite(owner, slice, index, argument, result, 1)
+                        visitInsn(opcode)
                     }
                 }
             }
-            routes.forEachIndexed { index, site ->
-                writer.visitMethod(ACC_PRIVATE or ACC_STATIC, "r$index", "($OBJECT)V", null, null).apply {
-                    visitCode()
-                    visitVarInsn(ALOAD, 0)
-                    visitTypeInsn(CHECKCAST, Type.getArgumentTypes(site.descriptor).single().internalName)
-                    visitMethodInsn(INVOKESTATIC, site.owner, site.method, site.descriptor, false)
-                    if (Type.getReturnType(site.descriptor) != Type.VOID_TYPE) visitInsn(POP)
-                    visitInsn(RETURN)
-                    visitMaxs(0, 0)
-                    visitEnd()
-                }
-            }
-            writer.visitMethod(ACC_PUBLIC, "create", "(I$CONTAINER)$OBJECT", null, null).apply {
-                visitCode()
-                dispatch(constructors.size, 2) { index ->
-                    when (val site = constructors[index]) {
-                        is Site.Inline -> visitMethodInsn(INVOKESTATIC, name, "c$index", "($CONTAINER)$OBJECT", false)
-                        is Site.Helper -> visitMethodInsn(INVOKESTATIC, site.name, "create", "($CONTAINER)$OBJECT", false)
-                        else -> error("route in constructor table")
-                    }
-                    visitInsn(ARETURN)
-                }
-                visitMaxs(0, 0)
-                visitEnd()
-            }
-            writer.visitMethod(ACC_PUBLIC, "install", "(I$OBJECT)V", null, null).apply {
-                visitCode()
-                dispatch(routes.size, 2) { index ->
-                    visitMethodInsn(INVOKESTATIC, name, "r$index", "($OBJECT)V", false)
-                    visitInsn(RETURN)
-                }
-                visitMaxs(0, 0)
-                visitEnd()
+        }
+        writer.body(ACC_PUBLIC, method, descriptor) {
+            dispatch(0, shards.size, 1, SHARD_SIZE) { shard ->
+                visitVarInsn(ILOAD, 1)
+                visitVarInsn(ALOAD, 2)
+                visitMethodInsn(INVOKESTATIC, "${name}\$$method$shard", method, descriptor, false)
+                visitInsn(opcode)
             }
         }
     }
 
-    /** `switch (index)` over [count] cases; each case loads the argument in [argumentSlot] and runs [call]. */
-    private fun MethodVisitor.dispatch(count: Int, argumentSlot: Int, call: MethodVisitor.(Int) -> Unit) {
+    private fun emitSites(writer: ClassWriter, sites: List<Site>, argument: String, result: String) {
+        sites.forEachIndexed { index, site ->
+            if (site !is Site.Helper) writer.body(ACC_PRIVATE or ACC_STATIC, siteName(index, result), "($argument)$result") {
+                when (site) {
+                    is Site.Inline -> construct(site.owner, site.descriptor, site.defaults, site.dependencies, site.accessor, site.unboxed)
+                    is Site.Route -> {
+                        visitVarInsn(ALOAD, 0)
+                        visitTypeInsn(CHECKCAST, Type.getArgumentTypes(site.descriptor).single().internalName)
+                        visitMethodInsn(INVOKESTATIC, site.owner, site.method, site.descriptor, false)
+                        if (Type.getReturnType(site.descriptor) != Type.VOID_TYPE) visitInsn(POP)
+                        visitInsn(RETURN)
+                    }
+                    is Site.Helper -> error("access helpers already have their own call site")
+                }
+            }
+        }
+    }
+
+    private fun MethodVisitor.invokeSite(owner: String, sites: List<Site>, index: Int, argument: String, result: String, slot: Int) {
+        visitVarInsn(ALOAD, slot)
+        val site = sites[index]
+        if (site is Site.Helper) visitMethodInsn(INVOKESTATIC, site.name, "create", "($argument)$result", false)
+        else visitMethodInsn(INVOKESTATIC, owner, siteName(index, result), "($argument)$result", false)
+    }
+
+    private fun siteName(index: Int, result: String): String = if (result == "V") "r$index" else "c$index"
+
+    private fun ClassWriter.body(access: Int, name: String, descriptor: String, emit: MethodVisitor.() -> Unit) {
+        visitMethod(access, name, descriptor, null, null).apply {
+            visitCode()
+            emit()
+            visitMaxs(0, 0)
+            visitEnd()
+        }
+    }
+
+    /** Emits a switch over a slice or over shard numbers. */
+    private fun MethodVisitor.dispatch(countStart: Int, count: Int, indexSlot: Int, divisor: Int = 1,
+        call: MethodVisitor.(Int) -> Unit,
+    ) {
         val fallback = Label()
         if (count > 0) {
             val cases = Array(count) { Label() }
-            visitVarInsn(ILOAD, 1)
-            visitTableSwitchInsn(0, count - 1, fallback, *cases)
+            visitVarInsn(ILOAD, indexSlot)
+            if (divisor != 1) {
+                visitLdcInsn(divisor)
+                visitInsn(IDIV)
+            }
+            visitTableSwitchInsn(countStart, countStart + count - 1, fallback, *cases)
             cases.forEachIndexed { index, label ->
                 visitLabel(label)
                 visitFrame(F_SAME, 0, null, 0, null)
-                visitVarInsn(ALOAD, argumentSlot)
                 call(index)
             }
             visitLabel(fallback)
@@ -138,6 +173,10 @@ internal class CallSiteEmitter(private val output: File) {
         visitInsn(DUP)
         visitMethodInsn(INVOKESPECIAL, "java/lang/IllegalStateException", "<init>", "()V", false)
         visitInsn(ATHROW)
+    }
+
+    private companion object {
+        const val SHARD_SIZE = 256
     }
 
     /**
