@@ -32,6 +32,15 @@ class DatabaseFactoryTest {
     // ========== FACTORY CREATION TESTS ==========
 
     @Test
+    fun `factory disables Exposed transaction retries`() {
+        DatabaseFactory.create(
+            DatabaseConfig("jdbc:h2:mem:no-exposed-retry", "org.h2.Driver", "sa", "")
+        ).use { factory ->
+            assertEquals(1, factory.database.config.defaultMaxAttempts)
+        }
+    }
+
+    @Test
     fun `create should return DatabaseFactory with valid config`() {
         // Given
         val config = createTestConfig()

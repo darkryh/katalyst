@@ -340,7 +340,7 @@ class DatabaseConfigTest {
             driver = "org.h2.Driver",
             username = "sa",
             password = "",
-            maxPoolSize = 1
+            maxPoolSize = 1, minIdleConnections = 1
         )
 
         // Then
@@ -413,20 +413,27 @@ class DatabaseConfigTest {
     }
 
     @Test
-    fun `should accept minIdleConnections greater than maxPoolSize`() {
-        // When - HikariCP will handle this internally
-        val config = DatabaseConfig(
-            url = "jdbc:h2:mem:test",
-            driver = "org.h2.Driver",
-            username = "sa",
-            password = "",
-            maxPoolSize = 5,
-            minIdleConnections = 10
-        )
+    fun `rejects minimum idle above maximum pool size`() {
+        assertFailsWith<IllegalArgumentException> {
+            DatabaseConfig("jdbc:h2:mem:test", "org.h2.Driver", "sa", "", maxPoolSize = 5, minIdleConnections = 10)
+        }
+    }
 
-        // Then
-        assertEquals(5, config.maxPoolSize)
-        assertEquals(10, config.minIdleConnections)
+    @Test
+    fun `invalid Hikari settings are rejected before opening a pool`() {
+        val defaults = DatabaseConfig("jdbc:h2:mem:test", "org.h2.Driver", "sa", "")
+        assertEquals("katalyst-pool", defaults.poolName)
+        assertEquals(0L, defaults.leakDetectionThreshold)
+        assertFailsWith<IllegalArgumentException> { defaults.copy(poolName = " ") }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(idleTimeout = 9_999) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(maxLifetime = 29_999) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(idleTimeout = defaults.maxLifetime) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(leakDetectionThreshold = 1_999) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(leakDetectionThreshold = defaults.maxLifetime + 1) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(keepaliveTime = 29_999) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(keepaliveTime = defaults.maxLifetime) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(validationTimeout = 249) }
+        assertFailsWith<IllegalArgumentException> { defaults.copy(validationTimeout = defaults.connectionTimeout + 1) }
     }
 
     // ========== CONNECTION TIMEOUT VALIDATION TESTS ==========
@@ -444,7 +451,7 @@ class DatabaseConfigTest {
             )
         }
 
-        assertEquals("Connection timeout must be greater than 0", exception.message)
+        assertEquals("Connection timeout must be at least 250 ms", exception.message)
     }
 
     @Test
@@ -460,22 +467,22 @@ class DatabaseConfigTest {
             )
         }
 
-        assertEquals("Connection timeout must be greater than 0", exception.message)
+        assertEquals("Connection timeout must be at least 250 ms", exception.message)
     }
 
     @Test
-    fun `should accept connectionTimeout of 1 millisecond`() {
+    fun `should accept connection and validation timeouts at the minimum`() {
         // When
         val config = DatabaseConfig(
             url = "jdbc:h2:mem:test",
             driver = "org.h2.Driver",
             username = "sa",
             password = "",
-            connectionTimeout = 1L
+            connectionTimeout = 250L, validationTimeout = 250L
         )
 
         // Then
-        assertEquals(1L, config.connectionTimeout)
+        assertEquals(250L, config.connectionTimeout)
     }
 
     @Test

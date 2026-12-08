@@ -11,6 +11,10 @@ import io.github.darkryh.katalyst.repositories.model.SortOrder
 import io.github.darkryh.katalyst.testing.core.inMemoryDatabaseConfig
 import kotlinx.coroutines.test.runTest
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.Transaction
+import org.jetbrains.exposed.v1.core.statements.BatchInsertStatement
+import org.jetbrains.exposed.v1.core.statements.StatementContext
+import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
 import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
@@ -93,6 +97,9 @@ class CrudRepositoryTest {
 
         override fun findAll(filter: QueryFilter): Pair<List<TestUser>, PageInfo> =
             blockingTx { super<CrudRepository>.findAll(filter) }
+
+        override fun findPage(filter: QueryFilter): List<TestUser> =
+            blockingTx { super<CrudRepository>.findPage(filter) }
 
         override suspend fun count(): Long =
             suspendedTx { super<CrudRepository>.count() }
@@ -485,6 +492,66 @@ class CrudRepositoryTest {
         assertTrue(saved.all { it.id != null }, "every saved entity should have a generated ID")
         assertEquals(listOf("Alice", "Bob", "Carol"), saved.map { it.name })
         assertEquals(3, repository.findAll().size)
+    }
+
+    private data class IdOnly(override val id: Long? = null) : Identifiable<Long>
+
+    private object IdOnlyTable : LongIdTable("id_only"), Table<Long, IdOnly> {
+        override val mapping = mapping<Long, IdOnly> {
+            generatedId(id, IdOnly::id)
+            construct { IdOnly(this[id]) }
+        }
+    }
+
+    @Test
+    fun `save maps a complete insert result without another read`() {
+        val repo = object : CrudRepository<Long, IdOnly> {
+            override val table = IdOnlyTable
+
+            override fun findById(id: Long): IdOnly? =
+                error("The generated ID was already returned by the insert")
+        }
+        transaction(database) {
+            SchemaUtils.create(IdOnlyTable)
+            val saved = repo.save(IdOnly())
+            assertEquals(IdOnlyTable.selectAll().single()[IdOnlyTable.id].value, saved.id)
+        }
+    }
+
+    @Test
+    fun `saveAll preserves mixed insert and update order with generated results`() {
+        val config = inMemoryDatabaseConfig()
+        DatabaseFactory.create(config).use { factory ->
+            val repo = TestUserRepository(factory.database)
+            transaction(factory.database) {
+                SchemaUtils.create(TestUsersTable)
+                assertTrue(db.dialect.supportsMultipleGeneratedKeys)
+                val existing = repo.save(TestUser(name = "old", email = "old@example.com", age = 1))
+                val input = listOf(
+                    TestUser(name = "first", email = "first@example.com", age = 2),
+                    TestUser(name = "second", email = "second@example.com", age = 3),
+                    existing.copy(name = "updated"),
+                    TestUser(name = "third", email = "third@example.com", age = 4),
+                    TestUser(name = "fourth", email = "fourth@example.com", age = 5),
+                )
+
+                val batches = mutableListOf<BatchInsertStatement>()
+                val observer = object : StatementInterceptor {
+                    override fun beforeExecution(transaction: Transaction, context: StatementContext) {
+                        (context.statement as? BatchInsertStatement)?.let(batches::add)
+                    }
+                }
+                registerInterceptor(observer)
+                val saved = repo.saveAll(input)
+                unregisterInterceptor(observer)
+                assertEquals(2, batches.distinct().size)
+                assertTrue(batches.all { it.shouldReturnGeneratedValues })
+                assertEquals(input.map { it.name }, saved.map { it.name })
+                assertEquals(existing.id, saved[2].id)
+                assertEquals(5, saved.map { it.id }.distinct().size)
+                assertEquals(saved, saved.map { repo.findById(requireNotNull(it.id)) })
+            }
+        }
     }
 
     @Test
@@ -907,19 +974,6 @@ class CrudRepositoryTest {
         assertEquals(1, pageInfo.total)
     }
 
-    @Test
-    fun `findAll with zero limit should return empty list`() = runTest {
-        // Given
-        repository.save(TestUser(name = "User1", email = "user1@example.com", age = 20))
-
-        // When
-        val filter = QueryFilter(limit = 0, offset = 0)
-        val (results, pageInfo) = repository.findAll(filter)
-
-        // Then
-        assertEquals(0, results.size)
-    }
-
     // ========== SORTING TESTS ==========
 
     @Test
@@ -1012,16 +1066,20 @@ class CrudRepositoryTest {
     }
 
     @Test
-    fun `findAll should handle invalid sortBy column gracefully`() = runTest {
-        // Given
-        repository.save(TestUser(name = "User1", email = "user1@example.com", age = 20))
+    fun `pagination rejects unknown sort columns`() = runTest {
+        val error = assertFailsWith<IllegalArgumentException> {
+            repository.findPage(QueryFilter(sortBy = "nonexistent_column"))
+        }
+        assertTrue(error.message.orEmpty().contains("nonexistent_column"))
+    }
 
-        // When
-        val filter = QueryFilter(sortBy = "nonexistent_column", sortOrder = SortOrder.ASCENDING)
-        val (results, _) = repository.findAll(filter)
-
-        // Then - should fallback to ID sort
-        assertEquals(1, results.size)
+    @Test
+    fun `count-free pages use id to break sort ties`() = runTest {
+        val first = repository.save(TestUser(name = "same", email = "a@example.com", age = 20))
+        val second = repository.save(TestUser(name = "same", email = "b@example.com", age = 20))
+        val filter = QueryFilter(sortBy = "name")
+        assertEquals(listOf(first.id, second.id), repository.findPage(filter).map { it.id })
+        assertEquals(2L, repository.findAll(filter).second.totalLong)
     }
 
     // ========== COMBINED PAGINATION + SORTING TESTS ==========

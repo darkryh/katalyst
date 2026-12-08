@@ -1,9 +1,15 @@
 public final class io/github/darkryh/katalyst/config/DatabaseConfig {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;Ljava/lang/String;JJJ)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;Ljava/lang/String;JJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component10 ()Z
 	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()Ljava/lang/String;
+	public final fun component13 ()J
+	public final fun component14 ()J
+	public final fun component15 ()J
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
@@ -12,20 +18,26 @@ public final class io/github/darkryh/katalyst/config/DatabaseConfig {
 	public final fun component7 ()J
 	public final fun component8 ()J
 	public final fun component9 ()J
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;)Lio/github/darkryh/katalyst/config/DatabaseConfig;
+	public final synthetic fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;)Lio/github/darkryh/katalyst/config/DatabaseConfig;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;Ljava/lang/String;JJJ)Lio/github/darkryh/katalyst/config/DatabaseConfig;
 	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/config/DatabaseConfig;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;ILjava/lang/Object;)Lio/github/darkryh/katalyst/config/DatabaseConfig;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/config/DatabaseConfig;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIJJJZLjava/lang/String;Ljava/lang/String;JJJILjava/lang/Object;)Lio/github/darkryh/katalyst/config/DatabaseConfig;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAutoCommit ()Z
 	public final fun getConnectionTimeout ()J
 	public final fun getDriver ()Ljava/lang/String;
 	public final fun getIdleTimeout ()J
+	public final fun getKeepaliveTime ()J
+	public final fun getLeakDetectionThreshold ()J
 	public final fun getMaxLifetime ()J
 	public final fun getMaxPoolSize ()I
 	public final fun getMinIdleConnections ()I
 	public final fun getPassword ()Ljava/lang/String;
+	public final fun getPoolName ()Ljava/lang/String;
 	public final fun getTransactionIsolation ()Ljava/lang/String;
 	public final fun getUrl ()Ljava/lang/String;
 	public final fun getUsername ()Ljava/lang/String;
+	public final fun getValidationTimeout ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -188,6 +200,7 @@ public abstract interface class io/github/darkryh/katalyst/repositories/CrudRepo
 	public fun findAll ()Ljava/util/List;
 	public fun findAll (Lio/github/darkryh/katalyst/repositories/model/QueryFilter;)Lkotlin/Pair;
 	public fun findById (Ljava/lang/Object;)Lio/github/darkryh/katalyst/repositories/Identifiable;
+	public fun findPage (Lio/github/darkryh/katalyst/repositories/model/QueryFilter;)Ljava/util/List;
 	public abstract fun getTable ()Lorg/jetbrains/exposed/v1/core/dao/id/IdTable;
 	public fun map (Lorg/jetbrains/exposed/v1/core/ResultRow;)Lio/github/darkryh/katalyst/repositories/Identifiable;
 	public fun save (Lio/github/darkryh/katalyst/repositories/Identifiable;)Lio/github/darkryh/katalyst/repositories/Identifiable;
@@ -200,6 +213,7 @@ public final class io/github/darkryh/katalyst/repositories/CrudRepository$Defaul
 	public static fun findAll (Lio/github/darkryh/katalyst/repositories/CrudRepository;)Ljava/util/List;
 	public static fun findAll (Lio/github/darkryh/katalyst/repositories/CrudRepository;Lio/github/darkryh/katalyst/repositories/model/QueryFilter;)Lkotlin/Pair;
 	public static fun findById (Lio/github/darkryh/katalyst/repositories/CrudRepository;Ljava/lang/Object;)Lio/github/darkryh/katalyst/repositories/Identifiable;
+	public static fun findPage (Lio/github/darkryh/katalyst/repositories/CrudRepository;Lio/github/darkryh/katalyst/repositories/model/QueryFilter;)Ljava/util/List;
 	public static fun map (Lio/github/darkryh/katalyst/repositories/CrudRepository;Lorg/jetbrains/exposed/v1/core/ResultRow;)Lio/github/darkryh/katalyst/repositories/Identifiable;
 	public static fun save (Lio/github/darkryh/katalyst/repositories/CrudRepository;Lio/github/darkryh/katalyst/repositories/Identifiable;)Lio/github/darkryh/katalyst/repositories/Identifiable;
 	public static fun saveAll (Lio/github/darkryh/katalyst/repositories/CrudRepository;Ljava/util/List;)Ljava/util/List;
@@ -217,9 +231,11 @@ public final class io/github/darkryh/katalyst/repositories/StaleEntityException 
 
 public final class io/github/darkryh/katalyst/repositories/model/PageInfo {
 	public fun <init> (III)V
+	public fun <init> (IIJ)V
 	public final fun component1 ()I
 	public final fun component2 ()I
 	public final fun component3 ()I
+	public final fun component4 ()J
 	public final fun copy (III)Lio/github/darkryh/katalyst/repositories/model/PageInfo;
 	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/repositories/model/PageInfo;IIIILjava/lang/Object;)Lio/github/darkryh/katalyst/repositories/model/PageInfo;
 	public fun equals (Ljava/lang/Object;)Z
@@ -228,7 +244,9 @@ public final class io/github/darkryh/katalyst/repositories/model/PageInfo {
 	public final fun getLimit ()I
 	public final fun getOffset ()I
 	public final fun getTotal ()I
+	public final fun getTotalLong ()J
 	public final fun getTotalPages ()I
+	public final fun getTotalPagesLong ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

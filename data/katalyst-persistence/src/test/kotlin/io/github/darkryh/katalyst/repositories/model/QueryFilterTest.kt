@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.repositories.model
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertFailsWith
 
 /**
  * Tests for QueryFilter query model.
@@ -95,12 +96,9 @@ class QueryFilterTest {
     }
 
     @Test
-    fun `QueryFilter should handle zero limit`() {
-        // When
-        val filter = QueryFilter(limit = 0)
-
-        // Then
-        assertEquals(0, filter.limit)
+    fun `invalid pagination is rejected`() {
+        assertFailsWith<IllegalArgumentException> { QueryFilter(limit = 0) }
+        assertFailsWith<IllegalArgumentException> { QueryFilter(offset = -1) }
     }
 
     @Test
