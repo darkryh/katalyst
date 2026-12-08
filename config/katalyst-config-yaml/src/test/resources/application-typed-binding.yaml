@@ -6,3 +6,6 @@ sample:
   mode: fAsT
   optional: ${KATALYST_OPTIONAL:}
   fallback: ${KATALYST_FALLBACK:}
+  banner: ""
+  substituted-banner: ${KATALYST_BANNER:}
+  empty-env-banner: ${KATALYST_EMPTY_BANNER:should-not-use-placeholder-default}

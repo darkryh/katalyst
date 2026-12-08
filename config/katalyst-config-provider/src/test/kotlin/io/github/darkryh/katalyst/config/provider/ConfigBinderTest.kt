@@ -72,7 +72,6 @@ class ConfigBinderTest {
             "extended.jwt-url" to "url", "extended.max-http-connections" to 4,
             "extended.user-id" to "id", "extended.ratio" to "1.5", "extended.fraction" to "0.5",
             "extended.mode" to "fast", "extended.timeout" to "30s", "extended.labels" to "a, b",
-            "extended.optional" to "", "extended.fallback" to "",
         )
         val config = ConfigBinder.bind(ExtendedConfig::class, FakeConfigProvider(values)) as ExtendedConfig
         assertEquals(ExtendedConfig("url", 4, "id", 1.5, 0.5f, Mode.FAST, 30.seconds, listOf("a", "b"), null), config)

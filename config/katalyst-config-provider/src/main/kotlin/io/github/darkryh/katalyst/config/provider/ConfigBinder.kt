@@ -72,10 +72,6 @@ object ConfigBinder {
             }
 
             val raw = requireRaw(provider, key)
-            if (raw is String && raw.isBlank() && (param.isOptional || param.type.isMarkedNullable)) {
-                if (!param.isOptional) args[param] = null
-                continue
-            }
             val classifier = param.type.classifier
             val value: Any? = when (classifier) {
                 String::class -> raw.toString()

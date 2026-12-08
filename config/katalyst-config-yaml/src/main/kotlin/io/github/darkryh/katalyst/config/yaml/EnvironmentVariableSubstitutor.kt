@@ -51,22 +51,27 @@ open class EnvironmentVariableSubstitutor(
      * @param map Configuration map to process
      * @return Map with environment variables substituted
      */
+    fun substitute(map: Map<String, Any>): Map<String, Any> =
+        substituteMap(map, omitEmptySubstitutions = false)
+
+    internal fun substituteConfig(map: Map<String, Any>): Map<String, Any> =
+        substituteMap(map, omitEmptySubstitutions = true)
+
     @Suppress("UNCHECKED_CAST")
-    fun substitute(map: Map<String, Any>): Map<String, Any> {
-        return map.mapValues { (_, value) ->
-            when (value) {
-                is String -> substitute(value)
-                is Map<*, *> -> substitute(value as Map<String, Any>)
-                is List<*> -> value.map { item ->
-                    when (item) {
-                        is String -> substitute(item)
-                        is Map<*, *> -> substitute(item as Map<String, Any>)
-                        else -> item
-                    }
-                }
-                else -> value
+    private fun substituteMap(map: Map<*, *>, omitEmptySubstitutions: Boolean): Map<String, Any> =
+        buildMap<Any?, Any?> {
+            for ((key, value) in map) {
+                val resolved = substituteValue(value, omitEmptySubstitutions)
+                if (omitEmptySubstitutions && resolved == "" && value is String && "\${" in value) continue
+                put(key, resolved)
             }
-        }
+        } as Map<String, Any>
+
+    private fun substituteValue(value: Any?, omitEmptySubstitutions: Boolean): Any? = when (value) {
+        is String -> substitute(value)
+        is Map<*, *> -> substituteMap(value, omitEmptySubstitutions)
+        is List<*> -> value.map { substituteValue(it, omitEmptySubstitutions) }
+        else -> value
     }
 
     /**
