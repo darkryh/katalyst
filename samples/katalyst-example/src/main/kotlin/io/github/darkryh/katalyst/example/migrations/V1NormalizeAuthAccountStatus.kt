@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.example.migrations
 import io.github.darkryh.katalyst.database.DatabaseFactory
 import io.github.darkryh.katalyst.example.infra.database.tables.AuthAccountsTable
 import io.github.darkryh.katalyst.migrations.KatalystMigration
+import org.jetbrains.exposed.v1.jdbc.exists
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 
 /**
@@ -18,6 +19,9 @@ class V1NormalizeAuthAccountStatus(
 
     override fun up() {
         transaction(databaseFactory.database) {
+            // Migrations run before tables are auto-created; a fresh database has nothing to backfill.
+            if (!AuthAccountsTable.exists()) return@transaction
+
             exec(
                 """
                 UPDATE ${AuthAccountsTable.tableName}

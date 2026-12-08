@@ -97,4 +97,13 @@ class AuthAccountStatusMigrationTest {
 
         assertEquals(1L, historyCount)
     }
+
+    @Test
+    fun `up is a no-op when the table does not exist`() {
+        transaction(databaseFactory.database) {
+            SchemaUtils.drop(AuthAccountsTable)
+        }
+
+        V1NormalizeAuthAccountStatus(databaseFactory).up()
+    }
 }
