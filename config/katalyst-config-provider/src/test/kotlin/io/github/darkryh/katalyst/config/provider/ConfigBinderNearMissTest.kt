@@ -167,4 +167,50 @@ class ConfigBinderNearMissTest {
         assertTrue(warnings().any { it.contains("notification.baseUrl") }, "got ${warnings()}")
         assertTrue(warnings().any { it.contains("notification.Retries") }, "got ${warnings()}")
     }
+
+    /** A snapshot provider that counts how often the whole key set is read. */
+    private class StableProvider(values: Map<String, Any>) : io.github.darkryh.katalyst.core.config.StableConfigProvider,
+        ConfigProvider by MapProvider(values) {
+        private val keys = values.keys
+        var keyReads = 0
+        override fun getAllKeys(): Set<String> = keys.also { keyReads++ }
+    }
+
+    @ConfigPrefix("search")
+    data class SearchConfig(val baseUrl: String = "a", val maxItems: Int = 1, val timeoutMs: Int = 2)
+
+    @Test
+    fun `a stable provider is indexed once per binding phase and warns exactly as a dynamic one`() {
+        val values = mapOf("search.baseUrl" to "x", "search.max_items" to 3, "search.timeoutMS" to 4)
+        val dynamic = MapProvider(values)
+        ConfigBinder.bind(SearchConfig::class, dynamic)
+        val expected = warnings()
+        appender.list.clear()
+
+        val stable = StableProvider(values)
+        ConfigBinder.bindAll(setOf(SearchConfig::class), stable)
+        assertEquals(expected, warnings(), "same warnings in the same order")
+        assertEquals(1, stable.keyReads, "one normalized index serves every miss of the phase")
+        assertEquals(3, expected.size)
+    }
+
+    @Test
+    fun `the kebab rule is shared and handles acronyms and digits`() {
+        assertEquals("max-http-connections", ConfigKeyNames.kebab("maxHTTPConnections"))
+        assertEquals("o-auth-url", ConfigKeyNames.kebab("oAuthURL"))
+        assertEquals("x1-y2", ConfigKeyNames.kebab("x1Y2"))
+    }
+
+    class FailingBinding(@Suppress("UNUSED_PARAMETER") provider: ConfigProvider) : ConfigBinding {
+        init {
+            error("constructor failed")
+        }
+    }
+
+    @Test
+    fun `a binding constructor failure keeps its message and cause`() {
+        val failure = kotlin.test.assertFailsWith<Exception> { ConfigBinder.bindBinding(FailingBinding::class, MapProvider(emptyMap())) }
+        assertEquals("constructor failed", failure.message)
+        assertTrue(failure !is java.lang.reflect.InvocationTargetException)
+    }
 }

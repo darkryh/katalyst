@@ -73,7 +73,7 @@ internal class LinkedMembers(plan: LoadedPlan) {
         for (property in properties[instance.javaClass.name].orEmpty()) {
             val owner = Class.forName(property.owner, false, loader)
             val type = Class.forName(property.type, false, loader)
-            val ownerName = instance::class.qualifiedName
+            val ownerName = instance.javaClass.let { it.canonicalName ?: it.name }
             val value = container.getFromContainerOrNull(
                 type.kotlin, ownerDescription = "property '${property.name}' of $ownerName",
             ) ?: continue

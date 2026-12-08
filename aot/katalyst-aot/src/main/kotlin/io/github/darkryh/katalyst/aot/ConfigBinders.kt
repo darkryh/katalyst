@@ -162,9 +162,12 @@ internal class ConfigBinders(private val files: ClassFiles) {
         }
     }
 
-    /** Same camelCase to kebab-case rule as `ConfigBinder.kebab`. */
+    private val acronymBoundary = Regex("([A-Z]+)([A-Z][a-z])")
+    private val upperBoundary = Regex("([a-z0-9])([A-Z])")
+
+    /** Same camelCase to kebab-case rule as `ConfigKeyNames.kebab`, which a test keeps in step. */
     internal fun kebab(name: String): String =
-        name.replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1-$2").replace(Regex("([a-z0-9])([A-Z])"), "$1-$2").lowercase()
+        name.replace(acronymBoundary, "$1-$2").replace(upperBoundary, "$1-$2").lowercase()
 }
 
 /** Writes [PlanFormat.CONFIG_BINDERS]: one private static method per bound type behind a `tableswitch`. */
