@@ -352,15 +352,20 @@ class ApplicationEventBus(
         val publisherContext = currentCoroutineContext()
         val sequential = publisherContext.isInTransactionContext() ||
             getHandlerConfig(event).handlingMode == EventHandlingMode.SYNC_BEFORE_COMMIT
+        fun recordFailure(handler: RegisteredHandler, error: Exception) {
+            logger.error("Event handler failed for {}: {}", event.eventType(), handler.handlerClassName, error)
+            failures.add(HandlerFailure(handler.handlerClassName, error))
+        }
+
         supervisorScope {
             suspend fun awaitHandler(handler: RegisteredHandler, task: Deferred<Unit>) {
                 try {
                     task.await()
                 } catch (e: CancellationException) {
                     publisherContext.ensureActive()
-                    failures.add(HandlerFailure(handler.handlerClassName, e))
+                    recordFailure(handler, e)
                 } catch (e: Exception) {
-                    failures.add(HandlerFailure(handler.handlerClassName, e))
+                    recordFailure(handler, e)
                 }
             }
             val tasks = handlers.map { handler ->
