@@ -7,6 +7,7 @@ import io.github.darkryh.katalyst.core.di.getOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -39,6 +40,14 @@ class KoinKatalystContainerTest {
         assertNull(container.getOrNull<MissingDependency>())
         assertTrue(container.contains(SampleDependency::class))
         assertFalse(container.contains(MissingDependency::class))
+    }
+
+    @Test
+    fun `optional lookup propagates construction failures`() {
+        val koin = startKoin { modules(module { single<SampleDependency> { error("broken") } }) }.koin
+        val container = KoinKatalystContainer(koin)
+        assertFailsWith<Exception> { container.getOrNull<SampleDependency>() }
+        assertFailsWith<Exception> { container.contains(SampleDependency::class) }
     }
 
     @Test

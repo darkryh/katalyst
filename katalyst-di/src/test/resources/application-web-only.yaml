@@ -1,0 +1,13 @@
+ktor:
+  deployment:
+    host: 127.0.0.1
+    port: 8080
+    shutdownGracePeriod: 1000
+    shutdownTimeout: 5000
+    connectionGroupSize: 1
+    workerGroupSize: 1
+    callGroupSize: 1
+    maxInitialLineLength: 4096
+    maxHeaderSize: 8192
+    maxChunkSize: 8192
+    connectionIdleTimeoutMs: 180000

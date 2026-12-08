@@ -263,12 +263,7 @@ class ComponentRegistrationOrchestrator(
 
         // Register Exposed table implementations for schema creation
         // Tables must be registered before route discovery so they're available during Phase 4
-        try {
-            registerDatabaseTables(registrar)
-        } catch (e: Exception) {
-            logger.warn("Could not register database tables: {}", e.message)
-            // Don't fail - tables are optional
-        }
+        registerDatabaseTables(registrar)
 
         logger.info("LIFECYCLE_POST_REGISTRATION_VERIFICATION starting")
 
@@ -386,7 +381,7 @@ class ComponentRegistrationOrchestrator(
             logger.info("✓ Database table discovery and registration completed")
         } catch (e: Exception) {
             logger.error("Error during table discovery and registration: {}", e.message)
-            logger.debug("Full error during table discovery", e)
+            throw KatalystDIException("Database table discovery and registration failed", e)
         }
     }
 
@@ -532,17 +527,11 @@ class ComponentRegistrationOrchestrator(
             return emptySet()
         }
 
-        return try {
-            val configTypes = discoverConfigTypesReflectively()
-            if (configTypes.isNotEmpty()) {
-                logger.debug("Pre-discovered {} configuration types", configTypes.size)
-            }
-            configTypes
-        } catch (e: Exception) {
-            logger.warn("Error pre-discovering configuration types: {}", e.message)
-            logger.debug("Full error during config type pre-discovery", e)
-            emptySet()
+        val configTypes = discoverConfigTypesReflectively()
+        if (configTypes.isNotEmpty()) {
+            logger.debug("Pre-discovered {} configuration types", configTypes.size)
         }
+        return configTypes
     }
 
     /**
@@ -583,8 +572,8 @@ class ComponentRegistrationOrchestrator(
             logger.debug("ConfigBinder not found - automatic config binding disabled")
             emptySet()
         } catch (e: Exception) {
-            logger.debug("Error discovering configuration types: {}", e.message)
-            emptySet()
+            logger.warn("Error discovering configuration types", e)
+            throw KatalystDIException("Configuration type discovery failed", e)
         }
 
         // Cache the result

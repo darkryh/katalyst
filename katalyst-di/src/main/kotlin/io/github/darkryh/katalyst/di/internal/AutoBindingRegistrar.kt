@@ -41,9 +41,7 @@ import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KClass
 import kotlin.reflect.KMutableProperty1
-import kotlin.reflect.KParameter
 import kotlin.reflect.full.memberProperties
-import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.isAccessible
 import kotlin.reflect.jvm.kotlinFunction
 import kotlin.reflect.jvm.jvmErasure
@@ -143,8 +141,7 @@ class AutoBindingRegistrar(
      * @throws DependencyInjectionException if dependencies cannot be resolved
      */
     internal fun <T : Any> instantiate(target: KClass<T>): T {
-        val constructor = target.primaryConstructor ?: target.constructors
-            .minByOrNull { ctor -> ctor.parameters.count { !it.isOptional && it.kind == KParameter.Kind.VALUE } }
+        val constructor = selectConstructor(target)
             ?: throw IllegalStateException("No usable constructor found for ${target.qualifiedName}")
 
         return CallableInvoker.callConstructor(
@@ -356,7 +353,7 @@ class AutoBindingRegistrar(
                     tableClass.qualifiedName,
                     e.message
                 )
-                logger.debug("Full error registering table ${tableClass.qualifiedName}", e)
+                throw e
             }
         }
     }
@@ -419,27 +416,14 @@ class AutoBindingRegistrar(
 
                     results[kClass] = instance
                 }.onFailure { error ->
-                    // Previously the constructor failure was swallowed by getOrNull() inside
-                    // instantiateIfPossible() and the `?: return@forEach` skipped the table
-                    // before this handler could ever run: a Table whose constructor throws was
-                    // dropped with no output at any level, and its schema was then never
-                    // created. A discovered concrete table that cannot be built is always worth
-                    // a warning - the application will run against a missing table.
-                    logger.warn(
-                        "Table {} was discovered but could not be instantiated; it will not be " +
-                            "registered and its schema will never be created. Reason: {}: {}",
-                        candidate.name,
-                        error::class.simpleName,
-                        error.message,
-                        error
-                    )
+                    logger.warn("Could not instantiate table {}; its schema cannot be initialized", candidate.name, error)
+                    throw IllegalStateException("Could not instantiate table ${candidate.name}: ${error.message}", error)
                 }
             }
 
             results
         } catch (e: Exception) {
-            logger.debug("Error during Exposed table discovery: {}", e.message)
-            results
+            throw IllegalStateException("Exposed table discovery failed", e)
         }
     }
 

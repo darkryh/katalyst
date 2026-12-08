@@ -14,7 +14,7 @@ import kotlin.reflect.KClass
 import kotlin.reflect.KMutableProperty1
 import kotlin.reflect.full.findAnnotation
 import kotlin.reflect.full.memberProperties
-import kotlin.reflect.full.primaryConstructor
+import io.github.darkryh.katalyst.di.internal.selectConstructor
 import kotlin.reflect.jvm.jvmErasure
 
 private val logger = LoggerFactory.getLogger("DependencyAnalyzer")
@@ -178,7 +178,7 @@ class DependencyAnalyzer(
      * @return List of constructor parameter dependencies
      */
     private fun extractConstructorDependencies(type: KClass<*>): List<Dependency> {
-        val constructor = type.primaryConstructor ?: return emptyList()
+        val constructor = selectConstructor(type) ?: return emptyList()
 
         return constructor.parameters
             .filter { it.kind.name == "VALUE" }  // Only VALUE parameters, not receivers
@@ -335,7 +335,7 @@ class DependencyAnalyzer(
     private fun canBeInstantiated(type: KClass<*>): Boolean {
         if (type.isAbstract || type.java.isInterface) return false
 
-        val constructor = type.primaryConstructor ?: type.constructors.firstOrNull()
+        val constructor = selectConstructor(type)
         return constructor != null
     }
 

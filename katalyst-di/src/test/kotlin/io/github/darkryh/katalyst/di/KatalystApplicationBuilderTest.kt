@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 class KatalystApplicationBuilderTest {
 
     @Test
-    fun `initializeDI throws when database configuration is missing`() {
+    fun `initializeDI throws when server configuration is missing`() {
         val builder = KatalystApplicationBuilder()
 
         assertFailsWith<IllegalStateException> {
@@ -212,10 +212,10 @@ class KatalystApplicationBuilderTest {
     }
 
     private fun resolveDatabaseConfig(builder: KatalystApplicationBuilder): DatabaseConfig {
-        val method = KatalystApplicationBuilder::class.java
-            .getDeclaredMethod("resolveDatabaseConfigOrThrow")
+        val field = KatalystApplicationBuilder::class.java
+            .getDeclaredField("databaseConfig")
             .apply { isAccessible = true }
-        return method.invoke(builder) as DatabaseConfig
+        return field.get(builder) as DatabaseConfig
     }
 
     private fun testConfigProvider(

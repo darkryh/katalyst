@@ -54,6 +54,33 @@ class ShutdownHookRunnerTest {
     private fun latch(): CountDownLatch = CountDownLatch(1).also { latches += it }
 
     @Test
+    fun `blocking hook runs on a dedicated daemon thread that exits after shutdown`() = runBlocking {
+        val started = java.util.concurrent.CompletableFuture<Thread>()
+        val release = latch()
+        ShutdownHookRegistry.register(BetaHook(trace, order = 0) {
+            started.complete(Thread.currentThread())
+            check(release.await(5, TimeUnit.SECONDS))
+        })
+        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val runner = ShutdownHookRunner(engine.container)
+            val controller = java.util.concurrent.CompletableFuture.runAsync {
+                try {
+                    val worker = started.get(5, TimeUnit.SECONDS)
+                    assertTrue(worker.name.startsWith("katalyst-shutdown-hook"))
+                    assertTrue(worker.isDaemon)
+                } finally {
+                    release.countDown()
+                }
+            }
+            runner.invokeAll().also { controller.get(5, TimeUnit.SECONDS) }
+        }
+        assertTrue(result.isClean)
+        val worker = started.get(5, TimeUnit.SECONDS)
+        worker.join(5_000)
+        assertFalse(worker.isAlive)
+    }
+
+    @Test
     fun `stops hooks in the reverse of the order they were started in`() = runBlocking {
         // Startup runs ascending order; shutdown has to walk the same numbers backwards so a hook is
         // stopped before the things it was started after.

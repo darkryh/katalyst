@@ -4,6 +4,7 @@ import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.exception.BeanNotFoundException
 import org.koin.core.Koin
 import org.koin.core.annotation.KoinInternalApi
+import org.koin.core.error.ClosedScopeException
 import org.koin.core.error.NoDefinitionFoundException
 import org.koin.core.qualifier.named
 import java.util.IdentityHashMap
@@ -38,7 +39,13 @@ class KoinKatalystContainer(
         }
 
     override fun <T : Any> getOrNull(type: KClass<T>, qualifier: String?): T? =
-        runCatching { get(type, qualifier) }.getOrNull()
+        try {
+            get(type, qualifier)
+        } catch (_: BeanNotFoundException) {
+            null
+        } catch (_: ClosedScopeException) {
+            null
+        }
 
     /**
      * Every bean bound to [type], in registration order, one entry per instance.
