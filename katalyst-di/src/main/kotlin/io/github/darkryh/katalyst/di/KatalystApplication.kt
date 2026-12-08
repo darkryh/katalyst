@@ -19,6 +19,7 @@ import io.github.darkryh.katalyst.di.config.ServerDeploymentConfiguration
 import io.github.darkryh.katalyst.di.config.ServerConfigurationResolver
 import io.github.darkryh.katalyst.di.config.SchemaManagementBuilder
 import io.github.darkryh.katalyst.di.config.SchemaManagementOptions
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.di.config.runRuntimeReadyInitializers
 import io.github.darkryh.katalyst.core.lifecycle.ApplicationShutdown
 import io.github.darkryh.katalyst.di.config.stopKatalystStandalone
@@ -574,6 +575,7 @@ fun katalystApplication(
                 throw error
             }
 
+            StartupPhaseTimer.record(StartupPhaseTimer.BOOTSTRAP, System.nanoTime() - bootStart)
             logger.info(
                 "Application startup complete: ready for traffic (server + runtime-ready lifecycle initialized)"
             )

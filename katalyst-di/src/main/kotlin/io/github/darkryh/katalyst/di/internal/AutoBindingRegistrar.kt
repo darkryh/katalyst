@@ -5,6 +5,7 @@ import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.exception.DependencyInjectionException
 import io.github.darkryh.katalyst.core.persistence.Table
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.conventions.KatalystConventions
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
 import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
@@ -276,19 +277,21 @@ class AutoBindingRegistrar(
      * for installation during Ktor application startup.
      */
     internal fun registerRouteFunctions() {
-        val methods = discoverRouteFunctions()
-            .filter { method ->
-                if (method.usesKatalystDsl()) {
-                    true
-                } else {
-                    logger.debug(
-                        "Skipping route function {}.{} – no katalyst DSL usage detected",
-                        method.declaringClass.name,
-                        method.name
-                    )
-                    false
+        val methods = StartupPhaseTimer.measure(StartupPhaseTimer.ROUTE_DISCOVERY, count = { it.size }) {
+            discoverRouteFunctions()
+                .filter { method ->
+                    if (method.usesKatalystDsl()) {
+                        true
+                    } else {
+                        logger.debug(
+                            "Skipping route function {}.{} – no katalyst DSL usage detected",
+                            method.declaringClass.name,
+                            method.name
+                        )
+                        false
+                    }
                 }
-            }
+        }
         if (methods.isEmpty()) {
             logger.debug("No route extension functions discovered in {}", packages.joinToString())
             return
@@ -320,7 +323,9 @@ class AutoBindingRegistrar(
             return
         }
 
-        val tables = discoverExposedTables()
+        val tables = StartupPhaseTimer.measure(StartupPhaseTimer.TABLE_DISCOVERY, count = { it.size }) {
+            discoverExposedTables()
+        }
 
         if (tables.isEmpty()) {
             logger.debug("No Exposed Table implementations discovered")

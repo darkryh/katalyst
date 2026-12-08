@@ -1,6 +1,7 @@
 package io.github.darkryh.katalyst.di.planning
 
 import io.github.darkryh.katalyst.core.di.KatalystContainer
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.di.analysis.DependencyAnalyzer
 import io.github.darkryh.katalyst.di.discovery.DiscoverySnapshot
 import kotlin.reflect.KClass
@@ -22,7 +23,10 @@ internal class BindingPlanBuilder(
 
         return BindingPlan(
             discovery = discovery,
-            graph = analyzer.buildGraph()
+            graph = StartupPhaseTimer.measure(
+                StartupPhaseTimer.DEPENDENCY_ANALYSIS,
+                count = { it.nodeCount() },
+            ) { analyzer.buildGraph() }
         )
     }
 }

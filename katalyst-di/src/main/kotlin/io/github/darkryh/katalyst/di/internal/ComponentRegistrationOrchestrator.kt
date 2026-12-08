@@ -5,6 +5,8 @@ import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.getOrNull
+import io.github.darkryh.katalyst.core.startup.PhaseAccumulator
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.di.analysis.ComponentOrderComputer
 import io.github.darkryh.katalyst.di.discovery.DiscoverySnapshot
 import io.github.darkryh.katalyst.di.discovery.DiscoverySnapshotBuilder
@@ -75,7 +77,10 @@ class ComponentRegistrationOrchestrator(
         logger.info("Starting enhanced component registration process")
 
         // Phase 1: Discover components (using existing AutoBindingRegistrar)
-        val discovered = discoverAllComponents()
+        val discovered = StartupPhaseTimer.measure(
+            StartupPhaseTimer.COMPONENT_DISCOVERY,
+            count = { it.allTypes.size },
+        ) { discoverAllComponents() }
 
         logger.info("✓ LIFECYCLE_COMPONENT_DISCOVERY complete: found {} components",
             discovered.allTypes.size)
@@ -232,6 +237,7 @@ class ComponentRegistrationOrchestrator(
 
         val registrar = AutoBindingRegistrar(container, beanEngine, scanPackages)
         val allRegisteredComponents = mutableListOf<KClass<*>>()
+        val instantiationTimer = PhaseAccumulator(StartupPhaseTimer.INSTANTIATION)
 
         // Register non-migration components in order
         logger.info("Registering {} non-migration components in topological order", order.size)
@@ -240,7 +246,8 @@ class ComponentRegistrationOrchestrator(
             registrar = registrar,
             discovered = discovered,
             label = "",
-            useDebugLogging = false
+            useDebugLogging = false,
+            instantiationTimer = instantiationTimer
         )
         allRegisteredComponents.addAll(order)
 
@@ -256,10 +263,12 @@ class ComponentRegistrationOrchestrator(
                 registrar = registrar,
                 discovered = discovered,
                 label = "migration",
-                useDebugLogging = true
+                useDebugLogging = true,
+                instantiationTimer = instantiationTimer
             )
             allRegisteredComponents.addAll(migrations)
         }
+        instantiationTimer.flush()
 
         logger.info("LIFECYCLE_DATABASE_TABLE_REGISTRATION starting")
 
@@ -440,7 +449,8 @@ class ComponentRegistrationOrchestrator(
     private fun registerComponentOfType(
         registrar: AutoBindingRegistrar,
         componentType: KClass<*>,
-        discovered: DiscoverySnapshot
+        discovered: DiscoverySnapshot,
+        instantiationTimer: PhaseAccumulator? = null
     ) {
         // Determine which base class this component implements.
         // Hook categories are checked last so a type that is both a Component/Service and a
@@ -456,8 +466,13 @@ class ComponentRegistrationOrchestrator(
 
         // Call the registration methods directly (no reflection needed - methods are internal)
         try {
-            val instance = registrar.instantiate(componentType)
-            registrar.injectWellKnownProperties(instance)
+            val instance = if (instantiationTimer != null) {
+                instantiationTimer.time {
+                    registrar.instantiate(componentType).also { registrar.injectWellKnownProperties(it) }
+                }
+            } else {
+                registrar.instantiate(componentType).also { registrar.injectWellKnownProperties(it) }
+            }
             val secondaryTypes = registrar.computeSecondaryTypes(componentType, baseClass)
             registrar.registerInstance(instance, componentType, secondaryTypes)
 
@@ -487,7 +502,8 @@ class ComponentRegistrationOrchestrator(
         registrar: AutoBindingRegistrar,
         discovered: DiscoverySnapshot,
         label: String = "",
-        useDebugLogging: Boolean = false
+        useDebugLogging: Boolean = false,
+        instantiationTimer: PhaseAccumulator? = null
     ) {
         val logMessage = if (label.isEmpty()) "Registering" else "Registering $label"
         components.forEachIndexed { index, componentType ->
@@ -499,7 +515,7 @@ class ComponentRegistrationOrchestrator(
                     logger.info(progressMessage, componentType.simpleName)
                 }
 
-                registerComponentOfType(registrar, componentType, discovered)
+                registerComponentOfType(registrar, componentType, discovered, instantiationTimer)
 
                 val successMessage = "✓ $logMessage {}"
                 if (useDebugLogging) {
@@ -554,6 +570,7 @@ class ComponentRegistrationOrchestrator(
             return it
         }
 
+        val configDiscoveryStart = System.nanoTime()
         val types = try {
             val binderClass = Class.forName(
                 "io.github.darkryh.katalyst.config.provider.ConfigBinder"
@@ -577,6 +594,12 @@ class ComponentRegistrationOrchestrator(
             logger.warn("Error discovering configuration types", e)
             throw KatalystDIException("Configuration type discovery failed", e)
         }
+
+        StartupPhaseTimer.record(
+            StartupPhaseTimer.CONFIG_DISCOVERY,
+            System.nanoTime() - configDiscoveryStart,
+            types.size,
+        )
 
         // Cache the result
         cachedConfigTypes = types

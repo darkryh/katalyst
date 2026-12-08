@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.scheduler.lifecycle
 
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.di.invocation.CallableInvoker
 import io.github.darkryh.katalyst.di.invocation.ParameterResolver
 import io.github.darkryh.katalyst.di.internal.ServiceRegistry
@@ -79,9 +80,15 @@ internal class SchedulerInitializer : ReadyHook {
             }
 
             delegationTargets.clear()
+            val discoveryStart = System.nanoTime()
             val candidates = discoverCandidateMethods(allServices)
             val validatedMethods = validateCandidatesByBytecode(candidates)
             val rejections = collectRejections(allServices, candidates, validatedMethods)
+            StartupPhaseTimer.record(
+                StartupPhaseTimer.SCHEDULER_DISCOVERY,
+                System.nanoTime() - discoveryStart,
+                candidates.size,
+            )
 
             rejections.forEach { rejection ->
                 // A rejection is never fatal - the application keeps booting - but losing a job
