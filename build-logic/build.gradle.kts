@@ -18,6 +18,10 @@ dependencies {
 
 gradlePlugin {
     plugins {
+        register("katalystRemoteSigning") {
+            id = "io.github.darkryh.katalyst.conventions.remote-signing"
+            implementationClass = "io.github.darkryh.katalyst.buildlogic.RemoteSigningPlugin"
+        }
         register("katalystBase") {
             id = "io.github.darkryh.katalyst.conventions.base"
             implementationClass = "io.github.darkryh.katalyst.buildlogic.BaseConventionPlugin"

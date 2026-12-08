@@ -6,6 +6,7 @@ plugins {
     // Maven Central, signed. The previous plain `maven-publish` setup only ever reached mavenLocal —
     // alpha01 shipped without a BOM on Central, breaking any consumer that used platform(...).
     id("com.vanniktech.maven.publish")
+    id("io.github.darkryh.katalyst.conventions.remote-signing") apply false
 }
 
 group = providers.gradleProperty("katalystGroup").get()
@@ -42,9 +43,8 @@ mavenPublishing {
     configure(JavaPlatform())
 
     publishToMavenCentral(automaticRelease = true)
-    if (gradle.startParameter.taskNames.none { it.contains("publishToMavenLocal") }) {
-        signAllPublications()
-    }
+    signAllPublications()
+    project.pluginManager.apply("io.github.darkryh.katalyst.conventions.remote-signing")
 
     coordinates(
         groupId = group.toString(),
