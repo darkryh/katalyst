@@ -8,8 +8,10 @@ import io.github.darkryh.katalyst.di.discovery.DiscoverySnapshot
 import io.github.darkryh.katalyst.di.extension.ExtensionPoints
 import io.github.darkryh.katalyst.di.feature.KatalystBeanEngine
 import io.github.darkryh.katalyst.di.internal.AutoBindingRegistrar
+import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.di.internal.ComponentRegistrationOrchestrator
 import io.github.darkryh.katalyst.di.internal.constructionPlanOf
+import io.github.darkryh.katalyst.di.internal.mayDeclareWellKnownProperty
 import io.github.darkryh.katalyst.di.internal.routeInstallOrder
 import org.objectweb.asm.Type
 import java.lang.reflect.Method
@@ -88,6 +90,10 @@ object AotParity {
             }.toSet(), row.dependencies.map {
                 listOf(it.type, it.name ?: "param", it.qualifier, it.optional, it.property)
             }.toSet())
+            // The linker's pre-filter must be a superset of the runtime one: a component it rules out must be one
+            // the runtime scan would also have skipped.
+            compare("$name property injection skipped only when the runtime would skip it",
+                true, row.injectProperties || !mayDeclareWellKnownProperty(type.java))
             compare("$name dependency edges", runtime.graph.getDependencies(type).map { it.javaObjectType.name }.toSet(),
                 row.dependencies.filterNot { it.optional }.map { it.type }.toSet())
         }
@@ -97,7 +103,10 @@ object AotParity {
         }
         check(issues.isEmpty()) { issues.joinToString("\n", prefix = "Katalyst AOT parity failed:\n") }
         println("Katalyst AOT parity passed: ${data.components.size} components, ${data.routes.size} routes, " +
-            "${data.tables.size} tables, ${data.configs.size} configs")
+            "${data.tables.size} tables, ${data.configs.size} configs; " +
+            "${data.components.count { it.factory != PlanFormat.NO_CALL_SITE }} direct constructor call sites, " +
+            "${data.components.count { it.fallback != null }} reflective, " +
+            "${data.components.count { it.injectProperties }} with property-injection candidates")
     }
 
     private object EmptyContainer : KatalystContainer {

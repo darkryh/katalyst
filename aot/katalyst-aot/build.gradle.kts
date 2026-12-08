@@ -11,6 +11,7 @@ dependencies {
 
     testImplementation(projects.katalystDi)
     testImplementation(projects.katalystCore)
+    testImplementation(projects.katalystTransactions)
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.junit.platform.launcher)
 }

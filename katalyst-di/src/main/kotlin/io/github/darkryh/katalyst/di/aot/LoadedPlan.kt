@@ -20,27 +20,55 @@ import org.slf4j.LoggerFactory
 import java.io.DataInputStream
 import java.io.File
 import java.net.JarURLConnection
-import java.util.Collections
 import kotlin.reflect.KClass
 
 internal class LoadedPlan(val data: PlanData, private val loader: ClassLoader) {
     val components = data.components.associateBy { it.name }
 
+    /**
+     * Loads (never initializes) every class the plan will touch on a daemon thread, while the main thread is
+     * still opening the database and building features. Loading has no observable effect beyond making the
+     * later `Class.forName` calls cheap; a class that cannot be loaded is left for the main thread to report
+     * exactly as before.
+     */
+    fun prefetchClasses() {
+        val names = LinkedHashSet<String>()
+        for (component in data.components) {
+            names += component.name
+            component.dependencies.mapTo(names) { it.type }
+        }
+        names += data.configs
+        names += data.tables
+        data.routes.mapTo(names) { it.owner }
+        Thread({
+            for (name in names) {
+                try {
+                    Class.forName(name, false, loader)
+                } catch (_: Throwable) {
+                    // Reported by the main thread when (and if) the class is actually needed.
+                }
+            }
+        }, "katalyst-aot-prefetch").apply { isDaemon = true }.start()
+    }
+
     fun type(name: String): KClass<*> = Class.forName(name, false, loader).kotlin
 
-    fun newInstance(component: PlanComponent, container: KatalystContainer): Any? =
-        component.factory?.let { instantiate(it, AotConstructor::class.java).create(container) }
+    /** The generated call-site table, defined once on first use. */
+    private val callSites: AotCallSites by lazy(LazyThreadSafetyMode.NONE) {
+        Class.forName(PlanFormat.CALL_SITES, true, loader).asSubclass(AotCallSites::class.java)
+            .getDeclaredConstructor().newInstance()
+    }
 
-    fun routeInstaller(route: PlanRoute): AotRouteInstaller? =
-        route.installer?.let { instantiate(it, AotRouteInstaller::class.java) }
+    fun newInstance(component: PlanComponent, container: KatalystContainer): Any? =
+        if (component.factory == PlanFormat.NO_CALL_SITE) null else callSites.create(component.factory, container)
+
+    fun routeInstaller(route: PlanRoute): ((Any) -> Unit)? =
+        route.installer.takeIf { it != PlanFormat.NO_CALL_SITE }?.let { index -> { receiver -> callSites.install(index, receiver) } }
 
     fun routeMethod(route: PlanRoute): java.lang.reflect.Method {
         val methods = type(route.owner).java.declaredMethods
         return methods.single { it.name == route.name && Type.getMethodDescriptor(it) == route.descriptor }
     }
-
-    private fun <T> instantiate(name: String, contract: Class<T>): T =
-        Class.forName(name, true, loader).asSubclass(contract).getDeclaredConstructor().newInstance()
 
     /**
      * Analyzer availability is by type, even for qualified parameters. Preserve its probes of
@@ -54,16 +82,26 @@ internal class LoadedPlan(val data: PlanData, private val loader: ClassLoader) {
         val transactionManager = KnownPlatformTypes.persistenceContracts.single {
             it.java.name.endsWith(".DatabaseTransactionManager")
         }
+        // Each distinct dependency type is loaded and probed once, in first-use order. A probe is idempotent
+        // (it either finds the binding or does not) and a throwing probe is the expensive case.
+        val types = HashMap<String, KClass<*>>()
+        val skipped = HashSet<String>()
+        val availability = HashMap<String, Boolean>()
         for (component in data.components) {
             for (dependency in component.dependencies) {
-                if (dependency.type in prebound) continue
-                val type = type(dependency.type)
-                if (type in known) continue
-                val available = try {
-                    container.contains(type)
-                } catch (e: Exception) {
-                    logger.debug("Type {} not directly available in container: {}", type.simpleName, e.message)
-                    false
+                if (dependency.type in prebound || dependency.type in skipped) continue
+                val type = types.getOrPut(dependency.type) { type(dependency.type) }
+                if (type in known) {
+                    skipped += dependency.type
+                    continue
+                }
+                val available = availability.getOrPut(dependency.type) {
+                    try {
+                        container.contains(type)
+                    } catch (e: Exception) {
+                        logger.debug("Type {} not directly available in container: {}", type.simpleName, e.message)
+                        false
+                    }
                 }
                 if ((!available && dependency.open && !dependency.optional && component.graph) ||
                     (type == transactionManager && dependency.open)
@@ -117,6 +155,7 @@ internal class LoadedPlan(val data: PlanData, private val loader: ClassLoader) {
                 logger.info("Katalyst discovery path: runtime ({})", failure.message)
                 return null
             }
+            plan.prefetchClasses()
             logger.info("Katalyst discovery path: AOT")
             return plan
         }
@@ -126,9 +165,9 @@ internal class LoadedPlan(val data: PlanData, private val loader: ClassLoader) {
             check(loader == ClassLoader.getSystemClassLoader() && loader == LoadedPlan::class.java.classLoader) {
                 "unsupported launch classloader"
             }
-            val resources = Collections.list(loader.getResources(PlanFormat.RESOURCE))
-            check(resources.size == 1) { if (resources.isEmpty()) "no plan found" else "multiple plans found" }
-            val resource = resources.single()
+            // The first plan on the search path wins; it must live in the application part of the sealed
+            // classpath (checked below), so a plan packaged inside a dependency can never be selected.
+            val resource = checkNotNull(loader.getResource(PlanFormat.RESOURCE)) { "no plan found" }
             val data = resource.openStream().buffered().use { PlanFormat.read(DataInputStream(it)) }
             check(roots == null || roots == data.roots) {
                 "scan packages $roots differ from plan packages ${data.roots}"
@@ -136,10 +175,13 @@ internal class LoadedPlan(val data: PlanData, private val loader: ClassLoader) {
             check(Runtime.version().feature() == data.javaVersion) {
                 "JVM feature version ${Runtime.version().feature()} differs from plan version ${data.javaVersion}"
             }
-            val origins = ClasspathSeal.launchClasspath()
-            val split = origins.size - data.classpath.dependencies.size
-            check(split > 0) { "runtime classpath is missing plan inputs" }
-            val app = origins.take(split)
+            val dependencyCount = data.classpath.dependencies.size
+            val (app, dependencies) = ClasspathSeal.launchSplit(dependencyCount) ?: run {
+                val origins = ClasspathSeal.launchClasspath()
+                val split = origins.size - dependencyCount
+                check(split > 0) { "runtime classpath is missing plan inputs" }
+                origins.take(split) to origins.drop(split)
+            }
             val planOrigin = when (resource.protocol) {
                 "jar" -> File((resource.openConnection() as JarURLConnection).jarFileURL.toURI())
                 "file" -> generateSequence(File(resource.toURI())) { it.parentFile }
@@ -147,7 +189,7 @@ internal class LoadedPlan(val data: PlanData, private val loader: ClassLoader) {
                 else -> error("unsupported plan URL protocol ${resource.protocol}")
             }
             check(planOrigin.canonicalFile in app) { "plan origin is outside the application classpath" }
-            check(ClasspathSeal.compute(app, origins.drop(split), data.roots) == data.classpath) {
+            check(ClasspathSeal.compute(app, dependencies, data.roots) == data.classpath) {
                 "runtime classpath differs from the linked application"
             }
             return LoadedPlan(data, loader)

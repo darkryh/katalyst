@@ -25,8 +25,11 @@ data class PlanComponent(
     val instantiable: Boolean,
     val dependencies: List<PlanDependency>,
     val constructorDescriptor: String?,
-    val factory: String?,
+    /** Index into the generated call-site table, or [PlanFormat.NO_CALL_SITE] when construction is reflective. */
+    val factory: Int,
     val fallback: String?,
+    /** Whether the class (or an ancestor) may declare a well-known injectable property; superset of the runtime scan. */
+    val injectProperties: Boolean,
 )
 
 data class PlanDependency(
@@ -45,14 +48,20 @@ data class PlanRoute(
     val descriptor: String,
     val order: Int,
     val applicationReceiver: Boolean,
-    val installer: String?,
+    /** Index into the generated call-site table, or [PlanFormat.NO_CALL_SITE] for a reflective route. */
+    val installer: Int,
 )
 
 /** Compact startup descriptor. The human/IDE-readable graph is generated separately. */
 object PlanFormat {
-    const val VERSION = 1
+    const val VERSION = 2
+    const val NO_CALL_SITE = -1
     const val RESOURCE = "META-INF/katalyst/boot-plan.bin"
     const val GENERATED_PACKAGE = "io.github.darkryh.katalyst.aot.generated"
+    /** The single generated class holding every direct constructor and route call site. */
+    const val CALL_SITES = "$GENERATED_PACKAGE.KatalystCallSites"
+    /** Simple-name prefix of generated same-package access helpers (non-public component classes). */
+    const val ACCESS_HELPER_PREFIX = "KatalystAotAccess\$"
 
     fun write(output: DataOutputStream, plan: PlanData): Unit = with(output) {
         writeInt(VERSION)
@@ -81,8 +90,9 @@ object PlanFormat {
                 writeBoolean(dependency.property)
             }
             writeNullable(component.constructorDescriptor)
-            writeNullable(component.factory)
+            writeInt(component.factory)
             writeNullable(component.fallback)
+            writeBoolean(component.injectProperties)
         }
         writeStrings(plan.order)
         writeStrings(plan.tables)
@@ -93,7 +103,7 @@ object PlanFormat {
             writeUTF(route.descriptor)
             writeInt(route.order)
             writeBoolean(route.applicationReceiver)
-            writeNullable(route.installer)
+            writeInt(route.installer)
         }
     }
 
@@ -112,13 +122,13 @@ object PlanFormat {
                         PlanDependency(readUTF(), readNullable(), readNullable(), readBoolean(), readBoolean(),
                             readBoolean(), readBoolean())
                     },
-                    readNullable(), readNullable(), readNullable(),
+                    readNullable(), readInt(), readNullable(), readBoolean(),
                 )
             },
             order = readStrings(),
             tables = readStrings(),
             configs = readStrings(),
-            routes = readList { PlanRoute(readUTF(), readUTF(), readUTF(), readInt(), readBoolean(), readNullable()) },
+            routes = readList { PlanRoute(readUTF(), readUTF(), readUTF(), readInt(), readBoolean(), readInt()) },
         )
     }
 

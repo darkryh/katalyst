@@ -24,7 +24,7 @@ object KatalystAotCompiler {
         val roots = PackageRoots.detect(app)
             ?: return "no single literal scanPackages view; the runtime scanner will be used"
         ClassFiles(app, runtime, javaVersion).use { files ->
-            if (files.facts("$DI_AOT/AotConstructor".binaryName()) == null) {
+            if (files.facts("$DI_AOT/AotCallSites".binaryName()) == null) {
                 return "the resolved application runtime does not provide the AOT SPI"
             }
             val view = PackageView(files, roots)
@@ -39,7 +39,7 @@ object KatalystAotCompiler {
             val tables = view.subtypesOf(Names.EXPOSED_TABLE).filter {
                 view.isConcrete(it) && Names.TABLE in files.ancestors(it)
             }
-            val components = names.mapIndexed { index, name ->
+            val components = names.map { name ->
                 val node = checkNotNull(files.facts(name))
                 val interfaces = node.interfaces.map(String::binaryName)
                 val constructor = callables.constructor(node)
@@ -52,9 +52,10 @@ object KatalystAotCompiler {
                     constructor?.dependencies.orEmpty() + callables.wellKnownProperties(node),
                     constructor?.descriptor,
                     constructor?.takeIf { it.fallback == null }?.let {
-                        emitter.constructor(index, node.name, it.descriptor, it.dependencies)
-                    },
+                        emitter.constructor(node.name, it.descriptor, it.defaultsDescriptor, it.dependencies, it.helper)
+                    } ?: PlanFormat.NO_CALL_SITE,
                     constructor?.fallback,
+                    callables.mayInjectProperties(node),
                 )
             }
 
@@ -77,6 +78,7 @@ object KatalystAotCompiler {
             val order = DiscoveryRules.topologicalPrefix(eager, edges::getValue)
             check(order.size == eager.size) { "Katalyst dependency ordering failed: ${(eager - order.toSet()).joinToString()}" }
             val routes = routes(view, files, roots, callables, emitter)
+            emitter.finish()
             val plan = PlanData(
                 roots, javaVersion, ClasspathSeal.compute(app, runtime, roots), categories,
                 components.map { row ->
@@ -116,7 +118,7 @@ object KatalystAotCompiler {
                 val direct = receiverName in Names.ktorReceiverTypes && callables.isSimpleRoute(node, method)
                 add(PlanRoute(name, method.name, method.desc, Names.installOrderFor(calls, method.name),
                     Names.KTOR_APPLICATION in lineage,
-                    if (direct) emitter.route(size, node.name, method.name, method.desc) else null))
+                    if (direct) emitter.route(node.name, method.name, method.desc) else PlanFormat.NO_CALL_SITE))
             }
         }
     }

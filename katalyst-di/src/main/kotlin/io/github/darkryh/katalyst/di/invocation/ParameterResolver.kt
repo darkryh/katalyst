@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.di.invocation
 
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.exception.DependencyInjectionException
+import io.github.darkryh.katalyst.di.aot.AotSkipped
 import io.github.darkryh.katalyst.di.injection.InjectNamed
 import io.github.darkryh.katalyst.di.injection.internal.parseDependencyRequest
 import org.slf4j.LoggerFactory
@@ -51,17 +52,25 @@ class ParameterResolver(
         val request = parseDependencyRequest(parameter.type)
         return resolveValue(
             request.targetType, parameter.name, parameter.findAnnotation<InjectNamed>()?.value,
-            parameter.isOptional, request.targetNullable, ownerDescription,
+            parameter.isOptional, request.targetNullable, { ownerDescription },
         )
     }
 
-    internal fun resolveRequired(
+    /**
+     * The AOT call-site entry point: identical policy to [resolveParameters], one parameter at a time.
+     * Returns [AotSkipped] when an optional parameter must keep its Kotlin default.
+     */
+    internal fun resolveAot(
         targetType: KClass<*>,
         name: String?,
         qualifier: String?,
+        optional: Boolean,
         nullable: Boolean,
-        ownerDescription: String,
-    ): Any? = resolveValue(targetType, name, qualifier, false, nullable, ownerDescription).value
+        ownerDescription: () -> String,
+    ): Any? {
+        val resolved = resolveValue(targetType, name, qualifier, optional, nullable, ownerDescription)
+        return if (resolved.shouldSupply) resolved.value else AotSkipped
+    }
 
     private fun resolveValue(
         targetType: KClass<*>,
@@ -69,7 +78,7 @@ class ParameterResolver(
         qualifierName: String?,
         optional: Boolean,
         nullable: Boolean,
-        ownerDescription: String,
+        ownerDescription: () -> String,
     ): ResolvedParameter {
         var resolutionFailure: Throwable? = null
         val resolved = try {
@@ -113,7 +122,7 @@ class ParameterResolver(
         val parameterName = name?.let { " parameter '$it'" } ?: " parameter"
         val qualifierHint = qualifierName?.let { " with qualifier '$it'" } ?: ""
         throw DependencyInjectionException(
-            "Cannot resolve${parameterName} of type ${targetType.qualifiedName}$qualifierHint for $ownerDescription",
+            "Cannot resolve${parameterName} of type ${targetType.qualifiedName}$qualifierHint for ${ownerDescription()}",
             cause = resolutionFailure
         )
     }
@@ -132,10 +141,11 @@ class ParameterResolver(
         name: String?,
         targetType: KClass<*>,
         qualifierName: String?,
-        ownerDescription: String,
+        ownerDescription: () -> String,
         fallbackDescription: String,
     ) {
         if (failure == null) return
+        val ownerDescription = ownerDescription()
 
         val parameterName = name ?: "<unnamed>"
         val targetName = targetType.qualifiedName ?: targetType.simpleName

@@ -523,7 +523,9 @@ class ComponentRegistrationOrchestrator(
             val construct = {
                 val instance = plannedComponent?.let { plan.newInstance(it, container) }
                     ?: registrar.instantiate(componentType)
-                instance.also(registrar::injectWellKnownProperties)
+                // The linker already ran the same superset test as the runtime pre-filter over the class
+                // hierarchy, so a component it ruled out skips the scan entirely.
+                instance.also { if (plannedComponent?.injectProperties != false) registrar.injectWellKnownProperties(it) }
             }
             val instance = instantiationTimer?.time(construct) ?: construct()
             val secondaryTypes = plannedComponent?.aliases?.map { plan.type(it) }

@@ -1,6 +1,5 @@
 package io.github.darkryh.katalyst.di.internal
 
-import io.github.darkryh.katalyst.di.aot.AotRouteInstaller
 import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.core.component.Component
@@ -493,6 +492,18 @@ class AutoBindingRegistrar(
      */
     private fun validateTableEntityIsIdentifiable(kClass: KClass<*>, instance: Any) {
         try {
+            // Plain `Table<Id, Entity>` supertypes are answered from the JVM generic signature. kotlin-reflect's
+            // `supertypes` builds a full descriptor per table class and cost ~1 ms each on a cold JVM; anything
+            // the signature cannot answer exactly (wildcards, type variables) keeps the kotlin-reflect path.
+            when (val quick = quickTableEntity(kClass.java)) {
+                is QuickEntity.Absent -> return
+                is QuickEntity.Found -> {
+                    reportTableEntity(kClass.java.simpleName, quick.type)
+                    return
+                }
+                QuickEntity.Unknown -> Unit
+            }
+
             // Find the Table<Id, Entity> supertype
             val tableType = kClass.supertypes.find { supertype ->
                 supertype.jvmErasure.simpleName == "Table"
@@ -500,29 +511,59 @@ class AutoBindingRegistrar(
 
             // Extract the Entity type parameter (second type argument)
             val entityTypeArg = tableType.arguments.getOrNull(1)?.type ?: return
-            val entityType = entityTypeArg.jvmErasure
-
-            // Check if Entity implements Identifiable
-            val identifiableClass = Class.forName("io.github.darkryh.katalyst.repositories.Identifiable")
-            if (!identifiableClass.isAssignableFrom(entityType.java)) {
-                logger.warn(
-                    "⚠️  Table {} declares entity type {} which does NOT implement Identifiable<Id>. " +
-                    "Repositories will fail at runtime. " +
-                    "Update table declaration to: Table<Id, {}>",
-                    kClass.simpleName,
-                    entityType.simpleName,
-                    entityType.simpleName
-                )
-            } else {
-                logger.debug(
-                    "✓ Table {} entity type {} correctly implements Identifiable<Id>",
-                    kClass.simpleName,
-                    entityType.simpleName
-                )
-            }
+            reportTableEntity(kClass.simpleName, entityTypeArg.jvmErasure.java)
         } catch (e: Exception) {
             // Silently ignore if we can't validate (e.g., class loading issues)
             logger.debug("Could not validate Identifiable constraint for {}: {}", kClass.simpleName, e.message)
+        }
+    }
+
+    private sealed interface QuickEntity {
+        data object Absent : QuickEntity
+        data object Unknown : QuickEntity
+        class Found(val type: Class<*>) : QuickEntity
+    }
+
+    /** First direct supertype named `Table` (superclass, then interfaces, as kotlin-reflect orders them). */
+    private fun quickTableEntity(type: Class<*>): QuickEntity {
+        val supertypes = listOfNotNull(type.genericSuperclass) + type.genericInterfaces
+        for (supertype in supertypes) {
+            val raw = when (supertype) {
+                is Class<*> -> supertype
+                is java.lang.reflect.ParameterizedType -> supertype.rawType as? Class<*> ?: return QuickEntity.Unknown
+                else -> return QuickEntity.Unknown
+            }
+            if (raw.simpleName != "Table") continue
+            if (supertype is Class<*>) return QuickEntity.Absent
+            val entity = (supertype as java.lang.reflect.ParameterizedType).actualTypeArguments.getOrNull(1)
+                ?: return QuickEntity.Absent
+            return when (entity) {
+                is Class<*> -> QuickEntity.Found(entity)
+                is java.lang.reflect.ParameterizedType -> (entity.rawType as? Class<*>)?.let(QuickEntity::Found)
+                    ?: QuickEntity.Unknown
+                else -> QuickEntity.Unknown
+            }
+        }
+        return QuickEntity.Absent
+    }
+
+    private fun reportTableEntity(tableName: String?, entity: Class<*>) {
+        val identifiable = Class.forName("io.github.darkryh.katalyst.repositories.Identifiable")
+        if (!identifiable.isAssignableFrom(entity)) {
+            logger.warn(
+                "⚠️  Table {} declares entity type {} which does NOT implement Identifiable<Id>. " +
+                "Repositories will fail at runtime. " +
+                "Update table declaration to: Table<Id, {}>",
+                tableName,
+                entity.simpleName,
+                entity.simpleName
+            )
+        } else if (logger.isDebugEnabled) {
+            logger.debug(
+                "✓ Table {} entity type {} correctly implements Identifiable<Id>",
+                tableName,
+                entity.simpleName,
+            )
         }
     }
 
@@ -674,11 +715,13 @@ class AutoBindingRegistrar(
         primaryType: KClass<*>,
         secondaryTypes: List<KClass<*>>
     ) {
-        logger.debug(
-            "Registering {} with secondary bindings: {}",
-            primaryType.qualifiedName,
-            secondaryTypes.joinToString { it.qualifiedName ?: it.simpleName.orEmpty() }
-        )
+        if (logger.isDebugEnabled) {
+            logger.debug(
+                "Registering {} with secondary bindings: {}",
+                primaryType.qualifiedName,
+                secondaryTypes.joinToString { it.qualifiedName ?: it.simpleName.orEmpty() }
+            )
+        }
 
         // Multibinding markers are derived from the instance rather than taken from
         // `secondaryTypes`: the caller computed those by walking DIRECT supertypes, which
@@ -845,13 +888,13 @@ private class RouteFunctionModule(
 private class DirectRouteFunctionModule(
     override val order: Int,
     private val applicationReceiver: Boolean,
-    private val installer: AotRouteInstaller,
+    private val installer: (Any) -> Unit,
     private val method: () -> Method,
 ) : KtorModule, RouteModuleMarker {
     override fun install(application: Application) {
         try {
-            if (applicationReceiver) installer.install(application)
-            else application.routing { installer.install(this) }
+            if (applicationReceiver) installer(application)
+            else application.routing { installer(this) }
         } catch (e: Exception) {
             val target = method()
             throw DependencyInjectionException("Failed to invoke route function $target: ${e.message}", e)

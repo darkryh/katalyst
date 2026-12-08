@@ -19,6 +19,8 @@ import org.objectweb.asm.Type
 import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.MethodNode
 
+private const val DEFAULT_MARKER = "Lkotlin/jvm/internal/DefaultConstructorMarker;"
+
 internal const val TRANSACTIONS = "io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager"
 internal const val SCHEDULER = "io.github.darkryh.katalyst.scheduler.service.SchedulerService"
 
@@ -26,6 +28,10 @@ internal data class ConstructorFacts(
     val descriptor: String,
     val dependencies: List<PlanDependency>,
     val fallback: String?,
+    /** Descriptor of Kotlin's synthetic defaults constructor when any parameter has a default; null otherwise. */
+    val defaultsDescriptor: String? = null,
+    /** The call site must live in the owner's package (non-public class, or a package-private constructor). */
+    val helper: Boolean = false,
 )
 
 internal class Callables(private val files: ClassFiles) {
@@ -62,17 +68,52 @@ internal class Callables(private val files: ClassFiles) {
             PlanDependency(target, parameter.name, method?.qualifier(index + receiverOffset), parameter.declaresDefaultValue,
                 parameter.type.isNullable, open = true)
         }
+        val optional = dependencies.any { it.optional }
+        val defaultsDescriptor = if (optional) {
+            descriptor.removeSuffix(")V") + "I".repeat((dependencies.size + 31) / 32) + DEFAULT_MARKER + ")V"
+        } else null
+        val target = if (optional) methods.singleOrNull { it.desc == defaultsDescriptor } else method
+        val ownerPackage = owner.name.substringBeforeLast('/', "")
+        val helper = !owner.isPublic() || target != null && target.access and Opcodes.ACC_PUBLIC == 0
         val fallback = when {
-            !owner.isPublic() || method == null || method.access and Opcodes.ACC_PUBLIC == 0 -> "JVM access"
+            method == null || target == null && !optional || target != null && target.access and Opcodes.ACC_PRIVATE != 0 ->
+                "JVM access"
+            dependencies.any { !accessible(it.type, if (helper) ownerPackage else null) } -> "JVM access"
             method.access and Opcodes.ACC_SYNTHETIC != 0 -> "synthetic JVM constructor"
             kotlin.isInner -> "inner class receiver"
-            dependencies.any { it.optional } -> "Kotlin defaults"
             arguments.size != dependencies.size ||
                 arguments.zip(dependencies).any { (argument, dependency) -> argument.boxedName() != dependency.type } ->
                 "Kotlin/JVM parameter adaptation"
+            target == null -> "Kotlin defaults"
             else -> null
         }
-        return ConstructorFacts(descriptor, dependencies, fallback)
+        return ConstructorFacts(descriptor, dependencies, fallback, defaultsDescriptor, helper)
+    }
+
+    /** Whether [type] can be named from generated code in [packageName] (null: from the generated package). */
+    private fun accessible(type: String, packageName: String?): Boolean {
+        val element = if (type.startsWith("[")) {
+            val component = Type.getType(type.internalName()).elementType
+            if (component.sort != Type.OBJECT) return true
+            component.className
+        } else type
+        val node = files.facts(element) ?: return true
+        return node.access and Opcodes.ACC_PUBLIC != 0 || packageName != null && node.name.substringBeforeLast('/', "") == packageName
+    }
+
+    /**
+     * Superset of the runtime pre-filter (`mayDeclareWellKnownProperty`): true when the class or any ancestor has
+     * a non-static field, or a one-argument method, typed as a well-known injectable service. Unknown ancestors
+     * keep the runtime path.
+     */
+    fun mayInjectProperties(owner: ClassNode): Boolean {
+        val names = setOf(TRANSACTIONS, SCHEDULER)
+        for (node in listOf(owner) + files.ancestors(owner.name.binaryName()).map { files.facts(it) ?: return true }) {
+            if (node.fields.any { it.access and Opcodes.ACC_STATIC == 0 && Type.getType(it.desc).className in names }) return true
+            if (node.methods.any { !it.name.startsWith("<") &&
+                    Type.getArgumentTypes(it.desc).singleOrNull()?.className in names }) return true
+        }
+        return false
     }
 
     fun wellKnownProperties(owner: ClassNode): List<PlanDependency> {
