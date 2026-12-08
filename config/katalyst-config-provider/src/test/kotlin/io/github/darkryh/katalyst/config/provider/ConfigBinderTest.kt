@@ -4,6 +4,8 @@ import io.github.darkryh.katalyst.config.provider.binderfixtures.AlphaConfig
 import io.github.darkryh.katalyst.config.provider.binderfixtures.BetaBinding
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -54,6 +56,28 @@ class ConfigBinderTest {
 
     class DecodedBinding(provider: ConfigProvider) : ConfigBinding {
         val token: String = provider.requiredString("secret.token")
+    }
+
+    enum class Mode { FAST, SLOW }
+    @ConfigPrefix("extended")
+    data class ExtendedConfig(
+        val jwtURL: String, val maxHTTPConnections: Int, val userId: String,
+        val ratio: Double, val fraction: Float, val mode: Mode, val timeout: Duration,
+        val labels: List<String>, val optional: String?, val fallback: Int = 7,
+    )
+
+    @Test
+    fun `binds extended types and acronym keys`() {
+        val values = mapOf(
+            "extended.jwt-url" to "url", "extended.max-http-connections" to 4,
+            "extended.user-id" to "id", "extended.ratio" to "1.5", "extended.fraction" to "0.5",
+            "extended.mode" to "fast", "extended.timeout" to "30s", "extended.labels" to "a, b",
+            "extended.optional" to "", "extended.fallback" to "",
+        )
+        val config = ConfigBinder.bind(ExtendedConfig::class, FakeConfigProvider(values)) as ExtendedConfig
+        assertEquals(ExtendedConfig("url", 4, "id", 1.5, 0.5f, Mode.FAST, 30.seconds, listOf("a", "b"), null), config)
+        val alternative = values + mapOf("extended.timeout" to "PT30S", "extended.labels" to listOf("a", "b"))
+        assertEquals(config, ConfigBinder.bind(ExtendedConfig::class, FakeConfigProvider(alternative)))
     }
 
     @Test

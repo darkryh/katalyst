@@ -15,6 +15,7 @@ import kotlin.reflect.KParameter
 import kotlin.reflect.full.findAnnotation
 import kotlin.reflect.full.isSubclassOf
 import kotlin.reflect.full.primaryConstructor
+import kotlin.time.Duration
 
 /**
  * Reflective binder for configuration classes.
@@ -70,19 +71,35 @@ object ConfigBinder {
                 continue
             }
 
+            val raw = requireRaw(provider, key)
+            if (raw is String && raw.isBlank() && (param.isOptional || param.type.isMarkedNullable)) {
+                if (!param.isOptional) args[param] = null
+                continue
+            }
             val classifier = param.type.classifier
             val value: Any? = when (classifier) {
-                // requireRaw (not a plain get()?.toString()) so a key that hasKey() reports as
-                // present but resolves to a null value fails fast with the same "required
-                // configuration key is missing" ConfigException as Int/Long/Boolean below,
-                // instead of silently binding null into a non-nullable String parameter and
-                // blowing up later with an opaque Kotlin-reflection error. Empty/blank strings
-                // are untouched by this - only an actual null raw value is rejected.
-                String::class -> requireRaw(provider, key).toString()
-                Int::class -> parseInt(key, requireRaw(provider, key))
-                Long::class -> parseLong(key, requireRaw(provider, key))
-                Boolean::class -> parseBooleanValue(key, requireRaw(provider, key))
-                else -> throw ConfigException(
+                String::class -> raw.toString()
+                Int::class -> parseInt(key, raw)
+                Long::class -> parseLong(key, raw)
+                Boolean::class -> parseBooleanValue(key, raw)
+                Double::class -> raw.toString().toDoubleOrNull() ?: throw ConfigException("Invalid value for '$key': '$raw'")
+                Float::class -> raw.toString().toFloatOrNull() ?: throw ConfigException("Invalid value for '$key': '$raw'")
+                Duration::class -> try { Duration.parse(raw.toString()) } catch (e: IllegalArgumentException) {
+                    throw ConfigException("Invalid duration for '$key': '$raw'", e)
+                }
+                List::class -> {
+                    if (param.type.arguments.singleOrNull()?.type?.classifier != String::class)
+                        throw ConfigException("Only List<String> is supported for '$key'")
+                    when (raw) {
+                        is List<*> -> raw.map { it?.toString() ?: "" }
+                        is String -> raw.split(',').map { it.trim() }
+                        else -> throw ConfigException("Invalid list for '$key': '$raw'")
+                    }
+                }
+                else -> if (classifier is KClass<*> && classifier.java.isEnum) {
+                    classifier.java.enumConstants.firstOrNull { (it as Enum<*>).name.equals(raw.toString(), ignoreCase = true) }
+                        ?: throw ConfigException("Invalid enum value for '$key': '$raw'")
+                } else throw ConfigException(
                     "Unsupported configuration type '${(classifier as? KClass<*>)?.simpleName ?: classifier}' " +
                         "for ${type.simpleName}.$name"
                 )
@@ -258,15 +275,8 @@ object ConfigBinder {
         key.lowercase().filter { it != '-' && it != '_' }
 
     private fun kebab(name: String): String {
-        val sb = StringBuilder()
-        for ((index, ch) in name.withIndex()) {
-            if (ch.isUpperCase()) {
-                if (index > 0) sb.append('-')
-                sb.append(ch.lowercaseChar())
-            } else {
-                sb.append(ch)
-            }
-        }
-        return sb.toString()
+        return name.replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1-$2")
+            .replace(Regex("([a-z0-9])([A-Z])"), "$1-$2")
+            .lowercase()
     }
 }

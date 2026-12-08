@@ -7,6 +7,23 @@ import kotlin.test.assertTrue
 class YamlProfileLoaderTest {
 
     @Test
+    fun `context class loader takes precedence`() {
+        val original = Thread.currentThread().contextClassLoader
+        val dir = java.nio.file.Files.createTempDirectory("katalyst-profile")
+        java.nio.file.Files.writeString(dir.resolve("context.yaml"), "context: loaded")
+        val loader = java.net.URLClassLoader(arrayOf(dir.toUri().toURL()), original)
+        try {
+            Thread.currentThread().contextClassLoader = loader
+            assertEquals("loaded", YamlProfileLoader(baseConfigFile = "context.yaml", environmentReader = { null }, propertyReader = { null }).loadConfiguration()["context"])
+        } finally {
+            Thread.currentThread().contextClassLoader = original
+            loader.close()
+            java.nio.file.Files.delete(dir.resolve("context.yaml"))
+            java.nio.file.Files.delete(dir)
+        }
+    }
+
+    @Test
     fun `loadConfiguration returns base config when profile unset`() {
         val loader = YamlProfileLoader(
             profileEnvVar = "KTL_PROFILE_TEST",

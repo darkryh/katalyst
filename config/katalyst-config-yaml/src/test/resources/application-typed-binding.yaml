@@ -1,0 +1,8 @@
+sample:
+  yaml-labels: [first, second]
+  comma-labels: first, second
+  short-timeout: 30s
+  iso-timeout: PT30S
+  mode: fAsT
+  optional: ${KATALYST_OPTIONAL:}
+  fallback: ${KATALYST_FALLBACK:}

@@ -86,11 +86,22 @@ class YamlConfigurationSource(
             // the first pass that contains a literal `${...}` (e.g. a password `abc${d}ef`)
             // would be re-expanded on the second pass into `abcef` — silent corruption.
             data = substitutor.substitute(profileLoader.loadRawConfiguration())
-            validateRequiredKeys()
             log.info("✓ Configuration loaded successfully (${data.size} keys)")
         } catch (e: Exception) {
             throw ConfigException("Failed to load YAML configuration: ${e.message}", e)
         }
+    }
+
+    /** Reads a value using the caller's runtime type. */
+    inline fun <reified T> get(key: String): T? = get<T>(key, null)
+
+    /** Reads a value using the caller's runtime type with an explicit null fallback. */
+    inline fun <reified T> get(key: String, defaultValue: Nothing?): T? {
+        val value = (this as ConfigProvider).get<Any>(key) ?: return defaultValue
+        return value as? T ?: throw ConfigException(
+            "Configuration key '$key' has type ${value::class.simpleName}, expected ${T::class.simpleName}. " +
+                "Environment-substituted values are strings."
+        )
     }
 
     override fun <T> get(key: String, defaultValue: T?): T? {
@@ -119,9 +130,8 @@ class YamlConfigurationSource(
         val value = navigatePath(key) ?: return default
         return when (value) {
             is Int -> value
-            is Number -> value.toInt()
-            is String -> value.toIntOrNull() ?: default
-            else -> default
+            is Long, is Short, is Byte, is String -> value.toString().toIntOrNull() ?: invalid(key, value)
+            else -> invalid(key, value)
         }
     }
 
@@ -129,9 +139,8 @@ class YamlConfigurationSource(
         val value = navigatePath(key) ?: return default
         return when (value) {
             is Long -> value
-            is Number -> value.toLong()
-            is String -> value.toLongOrNull() ?: default
-            else -> default
+            is Int, is Short, is Byte, is String -> value.toString().toLongOrNull() ?: invalid(key, value)
+            else -> invalid(key, value)
         }
     }
 
@@ -142,10 +151,10 @@ class YamlConfigurationSource(
             is String -> when (value.lowercase()) {
                 "true", "yes", "on", "1" -> true
                 "false", "no", "off", "0" -> false
-                else -> default
+                else -> invalid(key, value)
             }
             is Number -> value.toInt() != 0
-            else -> default
+            else -> invalid(key, value)
         }
     }
 
@@ -154,9 +163,12 @@ class YamlConfigurationSource(
         return when (value) {
             is List<*> -> value.map { it?.toString() ?: "" }
             is String -> value.split(",").map { it.trim() }
-            else -> default
+            else -> invalid(key, value)
         }
     }
+
+    private fun invalid(key: String, value: Any): Nothing =
+        throw ConfigException("Invalid value for configuration key '$key': '$value'")
 
     override fun hasKey(key: String): Boolean {
         return navigatePath(key) != null
@@ -195,28 +207,4 @@ class YamlConfigurationSource(
         return current
     }
 
-    /**
-     * Validate presence of critical keys after merging base/profile configs.
-     * Crashes fast when required settings are missing to avoid silent fallbacks.
-     */
-    private fun validateRequiredKeys() {
-        val requiredKeys = listOf(
-            // Ktor deployment essentials
-            "ktor.deployment.host",
-            "ktor.deployment.port",
-            "ktor.deployment.shutdownGracePeriod",
-            "ktor.deployment.shutdownTimeout",
-            // Database essentials
-            "database.url",
-            "database.username",
-            "database.driver"
-        )
-
-        val missing = requiredKeys.filter { navigatePath(it) == null }
-        if (missing.isNotEmpty()) {
-            throw ConfigException(
-                "Missing required configuration keys: ${missing.joinToString(", ")}"
-            )
-        }
-    }
 }
