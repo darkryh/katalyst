@@ -231,24 +231,32 @@ public final class io/github/darkryh/katalyst/di/config/DatabaseConfigurationBui
 	public final fun getConnectionTimeout ()J
 	public final fun getDriver ()Ljava/lang/String;
 	public final fun getIdleTimeout ()J
+	public final fun getKeepaliveTime ()J
+	public final fun getLeakDetectionThreshold ()J
 	public final fun getMaxLifetime ()J
 	public final fun getMaxPoolSize ()I
 	public final fun getMinIdleConnections ()I
 	public final fun getPassword ()Ljava/lang/String;
+	public final fun getPoolName ()Ljava/lang/String;
 	public final fun getTransactionIsolation ()Ljava/lang/String;
 	public final fun getUrl ()Ljava/lang/String;
 	public final fun getUsername ()Ljava/lang/String;
+	public final fun getValidationTimeout ()J
 	public final fun setAutoCommit (Z)V
 	public final fun setConnectionTimeout (J)V
 	public final fun setDriver (Ljava/lang/String;)V
 	public final fun setIdleTimeout (J)V
+	public final fun setKeepaliveTime (J)V
+	public final fun setLeakDetectionThreshold (J)V
 	public final fun setMaxLifetime (J)V
 	public final fun setMaxPoolSize (I)V
 	public final fun setMinIdleConnections (I)V
 	public final fun setPassword (Ljava/lang/String;)V
+	public final fun setPoolName (Ljava/lang/String;)V
 	public final fun setTransactionIsolation (Ljava/lang/String;)V
 	public final fun setUrl (Ljava/lang/String;)V
 	public final fun setUsername (Ljava/lang/String;)V
+	public final fun setValidationTimeout (J)V
 }
 
 public final class io/github/darkryh/katalyst/di/config/DatabaseConfigurationBuilder$Companion {

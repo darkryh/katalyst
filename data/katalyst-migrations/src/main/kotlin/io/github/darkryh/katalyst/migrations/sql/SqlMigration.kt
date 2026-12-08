@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.migrations.sql
 
 import io.github.darkryh.katalyst.migrations.KatalystMigration
 import io.github.darkryh.katalyst.migrations.util.hashStatements
+import io.github.darkryh.katalyst.migrations.util.legacyHashStatements
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 
 /**
@@ -18,6 +19,8 @@ abstract class SqlMigration : KatalystMigration {
     protected abstract fun statements(): List<String>
 
     internal fun statementsForTesting(): List<String> = statements()
+
+    internal val legacyChecksum: String get() = legacyHashStatements(statements())
 
     override val checksum: String
         get() = hashStatements(statements())

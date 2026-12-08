@@ -13,7 +13,7 @@ interface KatalystMigration {
     /** Human-readable description shown in logs. */
     val description: String get() = id
 
-    /** Hash used to detect drift between applied migrations and source. */
+    /** Hash used to detect drift. Override the ID fallback to detect changes to the migration body. */
     val checksum: String get() = id
 
     /** Version key used for ordering; defaults to parsing a numeric prefix from [id]. */

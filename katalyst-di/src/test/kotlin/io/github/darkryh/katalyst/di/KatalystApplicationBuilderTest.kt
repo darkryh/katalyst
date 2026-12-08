@@ -194,6 +194,10 @@ class KatalystApplicationBuilderTest {
                     "database.username" to "configured-user",
                     "database.password" to "configured-password",
                     "database.pool.maxSize" to 12,
+                    "database.pool.poolName" to "test-pool",
+                    "database.pool.leakDetectionThreshold" to 10_000L,
+                    "database.pool.keepaliveTime" to 60_000L,
+                    "database.pool.validationTimeout" to 2_000L,
                 )
             )
             .database {
@@ -206,6 +210,10 @@ class KatalystApplicationBuilderTest {
         val config = resolveDatabaseConfig(builder)
 
         assertEquals("jdbc:h2:mem:configured", config.url)
+        assertEquals("test-pool", config.poolName)
+        assertEquals(10_000L, config.leakDetectionThreshold)
+        assertEquals(60_000L, config.keepaliveTime)
+        assertEquals(2_000L, config.validationTimeout)
         assertEquals(20, config.maxPoolSize)
         assertEquals(4, config.minIdleConnections)
         assertEquals(true, config.autoCommit)

@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.migrations.options
 
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.time.Duration
 
 /**
  * Configuration options that control how Katalyst executes database migrations.
@@ -56,7 +57,8 @@ data class MigrationOptions(
 
     /**
      * Optional target version. When specified the runner includes migrations
-     * whose id is less than or equal to this value.
+     * up to this parsed version (inclusive). Nonnumeric targets use natural ID ordering
+     * for migrations without a numeric version.
      */
     val targetVersion: String? = null,
 
@@ -64,5 +66,12 @@ data class MigrationOptions(
      * Directory where generated migration scripts are stored when leveraging
      * [io.github.darkryh.katalyst.migrations.service.SchemaDiffService.generateMigrationScript]. Defaults to `db/migrations`.
      */
-    val scriptDirectory: Path = Paths.get("db/migrations")
-)
+    val scriptDirectory: Path = Paths.get("db/migrations"),
+
+    /** Age after which a non-PostgreSQL lock can be reclaimed. Allow for the longest migration run. */
+    val staleLockTimeout: Duration = Duration.ofMinutes(10),
+) {
+    init {
+        require(staleLockTimeout >= Duration.ofMillis(1)) { "staleLockTimeout must be at least 1 ms" }
+    }
+}

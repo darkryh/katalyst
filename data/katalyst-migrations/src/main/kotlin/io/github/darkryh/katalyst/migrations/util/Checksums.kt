@@ -12,6 +12,15 @@ import java.security.MessageDigest
  */
 internal fun hashStatements(statements: List<String>): String {
     val digest = MessageDigest.getInstance("SHA-256")
+    statements.forEachIndexed { index, statement ->
+        if (index > 0) digest.update(0)
+        digest.update(statement.toByteArray())
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+internal fun legacyHashStatements(statements: List<String>): String {
+    val digest = MessageDigest.getInstance("SHA-256")
     statements.forEach { digest.update(it.toByteArray()) }
     return digest.digest().joinToString("") { "%02x".format(it) }
 }

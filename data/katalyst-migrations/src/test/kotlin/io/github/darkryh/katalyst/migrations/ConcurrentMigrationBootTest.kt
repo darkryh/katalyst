@@ -15,24 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * Two instances booting against one database at the same time.
- *
- * This is the ordinary shape of a rolling deploy, and the runner has no lock: it reads the history,
- * decides what is pending, applies it, and records it, with nothing serialising the three steps
- * across processes. Nothing in the suite covered it, so what actually happens was unknown.
- *
- * These tests establish it. The invariant that matters to a user is **not** "only one instance runs
- * the body" — without a lock that cannot be guaranteed — but the weaker and still essential
- * "the database ends up correct exactly once": one history row, one set of effects, and any loser
- * failing cleanly rather than leaving a mess behind.
- *
- * The history table's primary key on `migration_id` is what enforces this, and it only works
- * because the body and the record now commit together: the loser's duplicate-key rejection rolls
- * its body back with it. Under the previous split-transaction runner the loser's body had already
- * committed by the time its record was rejected, so its effects survived — duplicated data with a
- * single history row to explain it.
- */
+/** Independent factories can boot concurrently against the same database. */
 class ConcurrentMigrationBootTest {
 
     private lateinit var url: String
@@ -70,8 +53,10 @@ class ConcurrentMigrationBootTest {
         ids
     }
 
-    private class InsertsPayload(private val started: AtomicInteger) : KatalystMigration {
-        override val id = "V1__inserts_payload"
+    private class InsertsPayload(
+        private val started: AtomicInteger,
+        override val id: String = "V1__inserts_payload",
+    ) : KatalystMigration {
         override fun up() {
             started.incrementAndGet()
             transaction { exec("INSERT INTO payload (note) VALUES ('applied')") }
@@ -86,7 +71,7 @@ class ConcurrentMigrationBootTest {
     }
 
     @Test
-    fun `two instances booting together leave exactly one history row and one set of effects`() {
+    fun `two concurrent runners each succeed and apply every migration exactly once`() {
         val started = AtomicInteger(0)
         val ready = CountDownLatch(2)
         val go = CountDownLatch(1)
@@ -99,10 +84,9 @@ class ConcurrentMigrationBootTest {
                     ready.countDown()
                     go.await(10, TimeUnit.SECONDS)
                     MigrationRunner(f, MigrationOptions()).runMigrations(
-                        listOf(InsertsPayload(started))
+                        listOf(InsertsPayload(started), InsertsPayload(started, "V2__inserts_payload"))
                     )
                 } catch (e: Exception) {
-                    // A loser is allowed to fail — it must not corrupt anything.
                     failures += (e.message ?: e::class.simpleName ?: "unknown")
                 } finally {
                     runCatching { f.close() }
@@ -115,18 +99,20 @@ class ConcurrentMigrationBootTest {
         threads.forEach { it.join(30_000) }
 
         assertEquals(
-            listOf("V1__inserts_payload"),
-            historyIds(),
+            listOf("V1__inserts_payload", "V2__inserts_payload"),
+            historyIds().sorted(),
             "the migration must be recorded exactly once, got ${historyIds()}",
         )
         assertEquals(
-            1,
+            2,
             payloadCount(),
             "the migration's effects must appear exactly once — a duplicate means the loser's " +
                 "body committed despite losing the record. Bodies started: ${started.get()}, " +
                 "failures: $failures",
         )
-        assertTrue(failures.size <= 1, "at most one instance may fail, got $failures")
+        assertTrue(threads.none { it.isAlive }, "both runners must finish")
+        assertTrue(failures.isEmpty(), "both runners must succeed, got $failures")
+        assertEquals(2, started.get(), "each migration body must run exactly once")
     }
 
     @Test
