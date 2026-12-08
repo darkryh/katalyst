@@ -1,5 +1,7 @@
 plugins {
     id("io.github.darkryh.katalyst.conventions.ktor-server")
+    // Needed by the request-body tests ([@Serializable] DTOs); main declares none, so the public API is unchanged.
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 dependencies {
