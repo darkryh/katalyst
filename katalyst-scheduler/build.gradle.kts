@@ -31,9 +31,14 @@ dependencies {
     // Core modules
     implementation(projects.katalystCore)
     implementation(projects.katalystDi)
+    implementation(projects.katalystDiscoveryModel)
+    implementation(libs.asm)
 
     // Testing
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(projects.katalystSchedulerAot)
+    testImplementation(projects.katalystAotSpi)
+    testImplementation(projects.katalystDiscoveryModel)
     // An SLF4J binding on the test classpath: the discovery tests assert that a rejected
     // scheduler method is reported at WARN, which needs a real appender to capture.
     testImplementation(libs.logback)
@@ -47,5 +52,14 @@ kover {
                 minBound(80) // baseline ~87% line coverage
             }
         }
+    }
+}
+
+// The AOT contributor descriptor names the companion artifact of this very version.
+tasks.processResources {
+    val version = project.version.toString()
+    inputs.property("katalystVersion", version)
+    filesMatching("META-INF/katalyst/aot-contributor.properties") {
+        expand(mapOf("katalystVersion" to version))
     }
 }

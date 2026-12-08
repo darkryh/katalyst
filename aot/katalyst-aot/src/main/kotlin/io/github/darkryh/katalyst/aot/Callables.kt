@@ -1,5 +1,7 @@
 package io.github.darkryh.katalyst.aot
 
+import io.github.darkryh.katalyst.aot.spi.KotlinFacts
+import io.github.darkryh.katalyst.aot.spi.boxedName
 import io.github.darkryh.katalyst.discovery.model.PlanDependency
 import kotlin.metadata.KmClass
 import kotlin.metadata.KmClassifier
@@ -38,7 +40,7 @@ internal class Callables(private val files: ClassFiles) {
     private val metadata = mutableMapOf<String, KotlinClassMetadata?>()
 
     private fun metadata(owner: ClassNode): KotlinClassMetadata? =
-        metadata.getOrPut(owner.name) { owner.readMetadata() }
+        metadata.getOrPut(owner.name) { KotlinFacts.readMetadata(owner) }
 
     fun constructor(owner: ClassNode): ConstructorFacts? {
         val kotlin = (metadata(owner) as? KotlinClassMetadata.Class)?.kmClass
@@ -150,82 +152,9 @@ internal class Callables(private val files: ClassFiles) {
     }
 
     private fun erasedType(type: KmType, parameters: List<KmTypeParameter>, argument: Type?): String =
-        when (val classifier = type.classifier) {
-            is KmClassifier.Class -> {
-                val name = classifier.name
-                kotlinMappings[name] ?: when {
-                    name == "kotlin/Array" -> argument?.boxedName() ?: "[Ljava.lang.Object;"
-                    name.startsWith("kotlin/Function") -> name.replace("kotlin/", "kotlin/jvm/functions/").binaryName()
-                    else -> name.replace('.', '$').binaryName()
-                }
-            }
-            is KmClassifier.TypeParameter -> {
-                val bounds = parameters.find { it.id == classifier.id }?.upperBounds.orEmpty()
-                val selected = bounds.firstOrNull { bound ->
-                    val name = (bound.classifier as? KmClassifier.Class)?.name?.replace('.', '$')?.binaryName()
-                    val access = name?.let(files::facts)?.access
-                    access != null && access and (Opcodes.ACC_INTERFACE or Opcodes.ACC_ANNOTATION) == 0
-                } ?: bounds.firstOrNull()
-                if (selected != null && selected.classifier !is KmClassifier.TypeParameter) {
-                    erasedType(selected, parameters, argument)
-                } else argument?.boxedName() ?: "java.lang.Object"
-            }
-            is KmClassifier.TypeAlias -> argument?.boxedName() ?: "java.lang.Object"
-        }
+        KotlinFacts.erasedType(type, parameters, argument, files::facts)
 
-    private fun MethodNode.qualifier(index: Int): String? =
-        visibleParameterAnnotations?.getOrNull(index)?.firstOrNull {
-            it.desc == "Lio/github/darkryh/katalyst/di/injection/InjectNamed;"
-        }?.values?.getOrNull(1) as? String
+    private fun MethodNode.qualifier(index: Int): String? = KotlinFacts.qualifier(this, index)
 }
 
 internal fun ClassNode.isPublic(): Boolean = access and Opcodes.ACC_PUBLIC != 0
-
-private fun ClassNode.readMetadata(): KotlinClassMetadata? {
-    val annotation = visibleAnnotations.orEmpty().firstOrNull { it.desc == "Lkotlin/Metadata;" } ?: return null
-    val fields = annotation.values.orEmpty().chunked(2).associate { it[0] as String to it[1] }
-    return KotlinClassMetadata.readLenient(Metadata(
-        kind = fields["k"] as? Int ?: 1,
-        metadataVersion = (fields["mv"] as? List<*>)?.map { it as Int }?.toIntArray() ?: intArrayOf(),
-        data1 = (fields["d1"] as? List<*>)?.map { it as String }?.toTypedArray() ?: emptyArray(),
-        data2 = (fields["d2"] as? List<*>)?.map { it as String }?.toTypedArray() ?: emptyArray(),
-        extraString = fields["xs"] as? String ?: "",
-        packageName = fields["pn"] as? String ?: "",
-        extraInt = fields["xi"] as? Int ?: 0,
-    ))
-}
-
-internal fun Type.boxedName(): String = when (sort) {
-    Type.BOOLEAN -> "java.lang.Boolean"
-    Type.CHAR -> "java.lang.Character"
-    Type.BYTE -> "java.lang.Byte"
-    Type.SHORT -> "java.lang.Short"
-    Type.INT -> "java.lang.Integer"
-    Type.FLOAT -> "java.lang.Float"
-    Type.LONG -> "java.lang.Long"
-    Type.DOUBLE -> "java.lang.Double"
-    Type.ARRAY -> descriptor.binaryName()
-    else -> className
-}
-
-private val kotlinMappings = buildMap {
-    putAll(mapOf(
-        "Any" to "java.lang.Object", "Nothing" to "java.lang.Void", "String" to "java.lang.String",
-        "CharSequence" to "java.lang.CharSequence", "Throwable" to "java.lang.Throwable", "Enum" to "java.lang.Enum",
-        "Number" to "java.lang.Number", "Comparable" to "java.lang.Comparable",
-        "Annotation" to "java.lang.annotation.Annotation",
-        "Boolean" to "java.lang.Boolean", "Char" to "java.lang.Character", "Byte" to "java.lang.Byte",
-        "Short" to "java.lang.Short", "Int" to "java.lang.Integer", "Float" to "java.lang.Float",
-        "Long" to "java.lang.Long", "Double" to "java.lang.Double",
-        "BooleanArray" to "[Z", "CharArray" to "[C", "ByteArray" to "[B", "ShortArray" to "[S",
-        "IntArray" to "[I", "FloatArray" to "[F", "LongArray" to "[J", "DoubleArray" to "[D",
-    ).mapKeys { "kotlin/${it.key}" })
-    for (name in listOf("Iterator", "Collection", "List", "Set", "ListIterator", "Map", "Map.Entry")) {
-        val target = "java.util." + name.replace('.', '$')
-        put("kotlin/collections/$name", target)
-        put("kotlin/collections/Mutable$name", target)
-    }
-    put("kotlin/collections/MutableMap.MutableEntry", "java.util.Map\$Entry")
-    put("kotlin/collections/Iterable", "java.lang.Iterable")
-    put("kotlin/collections/MutableIterable", "java.lang.Iterable")
-}

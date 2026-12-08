@@ -142,7 +142,7 @@ includeIn(
     "tools",
     "katalyst-analysis",
 )
-includeIn("aot", "katalyst-aot")
+includeIn("aot", "katalyst-aot", "katalyst-aot-spi", "katalyst-scheduler-aot")
 
 // ── Harnesses: not part of the `check` gate. They stand up a REAL running application and
 // verify Katalyst from the outside. `memory-profile` drives a full backend under load and

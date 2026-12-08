@@ -193,3 +193,58 @@ used to pay earlier; it runs in the ready hook, so total wall still fell by abou
 Library `./gradlew test apiCheck`: BUILD SUCCESSFUL, 2695 tests, 0 failures (6 new in `PlanPackagingTest`: determinism, deleted classes,
 same-name-and-length rebuilt jar, central-directory reader with 70,000 entries and comment, fat archive seal and tamper
 detection, blocked/relocated archive). Sample 27/27 and boots on the AOT path; `harness/aot-parity.py` accepts a fat jar.
+
+## P2b: build-time config binding and the optional-module contributor SPI
+
+### Config binding
+- `katalystAot` generates `KatalystConfigBinders` (`AotConfigBinders`) for `@ConfigPrefix`/`@ConfigKey`/`ConfigBinding` types: one static
+  binder per type plus a `tableswitch` entry. Plan format v4 stores `configBinders` (aligned with `configs`; -1 = bind through the
+  unchanged reflective `ConfigBinder`) and opaque `sections`.
+- Same semantics by construction: typed reads call `ConfigAot` helpers which share `ConfigValues` with `ConfigBinder` (type coercion,
+  kebab keys including near-miss warnings, enum/Duration/list parsing, required-missing errors). The constructor call is wrapped to
+  reproduce `Invalid configuration X: ...` (`@ConfigPrefix`) or the `ConfigBinding` invocation wrapper; Kotlin defaults use the
+  `$default` constructor with mask words (more than 32 optional parameters tested); `Duration` value-class parameters are unboxed.
+- Types the linker cannot bind faithfully (unsupported parameter types, `List<Int>`, no prefix/key, non-public class or constructor,
+  `ConfigBinding` without a single `ConfigProvider` constructor) keep `-1` with a recorded reason and use `ConfigBinder` at runtime.
+
+### Contributor SPI and the scheduler contributor
+- New `katalyst-aot-spi` (`AotContributor`, `AotContext`, `AotContribution`, `KotlinFacts`) and `katalyst-scheduler-aot`. An optional
+  module ships `META-INF/katalyst/aot-contributor.properties` in its runtime jar; the Gradle plugin resolves the companion artifact
+  into the isolated `katalystAotContributors` configuration and the linker runs it in a separate class loader (shared parent only for
+  spi, discovery-model, conventions, asm, kotlin, kotlinx). Output (a section plus generated classes) is written beside the plan so the
+  shadow seal covers it. Core never references the scheduler; build tools are not on the application runtime classpath.
+- Scheduler section: per service, candidate methods with Kotlin name, JVM ref, private flag, bytecode-proof verdict plus visited refs
+  (for delegation-target suppression, computed at runtime), direct call-site index, suspend flag, parameters (type/qualifier/nullable).
+  The proof algorithm is shared (`SchedulerBytecode`, discovery-model) between build side and the dynamic runtime path.
+- Runtime: services in the plan use no kotlin-reflect and no ASM; a service whose class is outside the plan, or an unreadable section
+  (WARN), uses the unchanged dynamic path. Candidates sort by (class, method name); overloads tie in the dynamic path (reflection order)
+  and by descriptor in the plan (deterministic). Methods with Kotlin defaults, protected or private stay reflective.
+
+### Telleny smoke boot (3 runs, 372 components / 35 routes / 85 tables / 39 jobs)
+| phase | before (P2a) | after (P2b) |
+| --- | ---: | ---: |
+| config-binding (20 types) | 29.4-34.5 ms (median 32.4) | 10.1-10.3 ms |
+| scheduler-discovery (39 jobs) | 99.5-105.1 ms (median 104.4) | 1.7-1.9 ms |
+| aot-register | 338-346 ms | 336-339 ms |
+| katalyst-bootstrap | ~1424-1446 ms | 1313-1346 ms |
+| wall to HTTP 200 (median) | 1577 | 1567 |
+Scheduler: 39 registrations, 0 rejections, 0 failures both ways; WARN/ERROR lines identical (modulo worker thread name).
+
+### Parity
+- Sample: plan matches runtime discovery; scheduler 3 services planned, 2 candidates, 2 direct sites.
+- Telleny: `Katalyst AOT parity passed: 372 components, 35 routes, 85 tables, 20 configs (20 generated binders, 40 compared)`;
+  scheduler: 254 services planned (0 left to runtime), 39 candidates, 0 private, 39 accepted, 39 direct call sites.
+  Config comparison binds each type through both paths with a recording provider and compares outcome and provider call sequence.
+
+### Tests
+Library `./gradlew test apiCheck`: BUILD SUCCESSFUL, 2716 tests, 0 failures (21 new): `ConfigBinderParityTest` (4: every accepted
+fixture x 5 scenarios compared on outcome and provider calls, 34-parameter defaults, fallback reasons, ConfigBinder error text),
+`PlanRoundTripTest` (2), `SchedulerAotPlanTest` (5: planned vs dynamic boot identical in logs/order/requests, mixed plan, corrupt
+section, call-site shapes, parity tool) and `SchedulerInitializerPlannedContractTest` (10: the whole existing discovery contract run
+again over the plan). Sample 27/27, boots on the AOT path. No public API dump changes (apiCheck passes).
+
+### Limitations / open issues
+- The 30-interleaved-run gate was not run; smoke boots are 3 runs.
+- Migrations and websockets have no discovery to move, so they have no contributor.
+- `AotPlanAccess.installForTesting` is a test hook on a public object in `katalyst-di`.
+- Overloaded scheduler methods run in descriptor order on the plan path versus unspecified reflection order dynamically.

@@ -33,7 +33,7 @@ import kotlin.test.assertTrue
  * All cron fixtures use far-future expressions (03:00-07:00 on 1 January) so no job body ever
  * runs during the suite.
  */
-class SchedulerInitializerDiscoveryContractTest {
+open class SchedulerInitializerDiscoveryContractTest {
 
     private val initializerLogger = LoggerFactory.getLogger("SchedulerInitializer") as Logger
     private val appender = ListAppender<ILoggingEvent>()

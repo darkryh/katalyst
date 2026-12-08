@@ -14,6 +14,10 @@ data class PlanData(
     val tables: List<String>,
     val configs: List<String>,
     val routes: List<PlanRoute>,
+    /** Per entry of [configs]: index into the generated config-binder table, or [PlanFormat.NO_CALL_SITE] (bind via `ConfigBinder`). */
+    val configBinders: List<Int> = configs.map { PlanFormat.NO_CALL_SITE },
+    /** Opaque sections written by build-side contributors, keyed by section id and read by the optional module that owns them. */
+    val sections: Map<String, ByteArray> = emptyMap(),
 )
 
 data class PlanComponent(
@@ -54,12 +58,14 @@ data class PlanRoute(
 
 /** Compact startup descriptor. The human/IDE-readable graph is generated separately. */
 object PlanFormat {
-    const val VERSION = 3
+    const val VERSION = 4
     const val NO_CALL_SITE = -1
     const val RESOURCE = "META-INF/katalyst/boot-plan.bin"
     const val GENERATED_PACKAGE = "io.github.darkryh.katalyst.aot.generated"
     /** The single generated class holding every direct constructor and route call site. */
     const val CALL_SITES = "$GENERATED_PACKAGE.KatalystCallSites"
+    /** The generated class binding configuration types directly (only written when at least one type qualifies). */
+    const val CONFIG_BINDERS = "$GENERATED_PACKAGE.KatalystConfigBinders"
     /** Simple-name prefix of generated same-package access helpers (non-public component classes). */
     const val ACCESS_HELPER_PREFIX = "KatalystAotAccess\$"
 
@@ -107,6 +113,12 @@ object PlanFormat {
             writeBoolean(route.applicationReceiver)
             writeInt(route.installer)
         }
+        writeList(plan.configBinders) { writeInt(it) }
+        writeList(plan.sections.entries.toList()) { (key, value) ->
+            writeUTF(key)
+            writeInt(value.size)
+            write(value)
+        }
     }
 
     fun read(input: DataInputStream): PlanData = with(input) {
@@ -131,6 +143,13 @@ object PlanFormat {
             tables = readStrings(),
             configs = readStrings(),
             routes = readList { PlanRoute(readUTF(), readUTF(), readUTF(), readInt(), readBoolean(), readInt()) },
+            configBinders = readList { readInt() },
+            sections = readList {
+                val id = readUTF()
+                val size = readInt()
+                require(size in 0..64_000_000) { "Invalid plan section size: $size" }
+                id to ByteArray(size).also(::readFully)
+            }.toMap(),
         )
     }
 

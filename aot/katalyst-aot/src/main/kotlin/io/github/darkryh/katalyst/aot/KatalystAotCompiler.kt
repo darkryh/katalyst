@@ -15,7 +15,10 @@ import java.io.File
 
 /** Post-compile discovery and linking. Application classes are read as bytes and never loaded. */
 object KatalystAotCompiler {
-    fun generate(application: List<File>, dependencies: List<File>, javaVersion: Int, output: File, graph: File): String {
+    fun generate(
+        application: List<File>, dependencies: List<File>, javaVersion: Int, output: File, graph: File,
+        contributorClasspath: List<File> = emptyList(),
+    ): String {
         output.deleteRecursively()
         output.mkdirs()
         graph.delete()
@@ -39,6 +42,12 @@ object KatalystAotCompiler {
             val tables = view.subtypesOf(Names.EXPOSED_TABLE).filter {
                 view.isConcrete(it) && Names.TABLE in files.ancestors(it)
             }
+            val binders = ConfigBinders(files)
+            val binderEmitter = ConfigBinderEmitter(output)
+            val configBinders = configs.map { name ->
+                binders.plan(checkNotNull(files.facts(name))).first?.let(binderEmitter::add) ?: PlanFormat.NO_CALL_SITE
+            }
+            binderEmitter.finish()
             val components = names.map { name ->
                 val node = checkNotNull(files.facts(name))
                 val interfaces = node.interfaces.map(String::binaryName)
@@ -79,20 +88,55 @@ object KatalystAotCompiler {
             check(order.size == eager.size) { "Katalyst dependency ordering failed: ${(eager - order.toSet()).joinToString()}" }
             val routes = routes(view, files, roots, callables, emitter)
             emitter.finish()
+            val openComponents = components.map { row ->
+                row.copy(dependencies = row.dependencies.map { it.copy(open = it.type !in resolved) })
+            }
+            val (sections, contributed) = contribute(files, roots, categories, contributorClasspath, output)
             val plan = PlanData(
-                roots, javaVersion, seal(app, runtime, roots), categories,
-                components.map { row ->
-                    row.copy(dependencies = row.dependencies.map { it.copy(open = it.type !in resolved) })
-                },
-                order, tables, configs, routes,
+                roots, javaVersion, seal(app, runtime, roots), categories, openComponents,
+                order, tables, configs, routes, configBinders, sections,
             )
             output.resolve(PlanFormat.RESOURCE).apply {
                 parentFile.mkdirs()
                 DataOutputStream(outputStream().buffered()).use { PlanFormat.write(it, plan) }
             }
             GraphExport.write(graph, plan)
-            return "${components.size} components, ${routes.size} routes, ${tables.size} tables, ${configs.size} configs"
+            return "${components.size} components, ${routes.size} routes, ${tables.size} tables, ${configs.size} configs " +
+                "(${configBinders.count { it != PlanFormat.NO_CALL_SITE }} generated binders)" +
+                if (contributed.isEmpty()) "" else "; contributors: ${contributed.joinToString()}"
         }
+    }
+
+    /** Runs the optional-module contributors found in [classpath]; a failing contributor only loses its own section. */
+    private fun contribute(
+        files: ClassFiles, roots: List<String>, categories: Map<String, List<String>>, classpath: List<File>, output: File,
+    ): Pair<Map<String, ByteArray>, List<String>> {
+        if (classpath.isEmpty()) return emptyMap<String, ByteArray>() to emptyList()
+        val sections = linkedMapOf<String, ByteArray>()
+        val notes = mutableListOf<String>()
+        ContributorLoader(classpath).use { loader ->
+            val context = LinkedContext(files, roots, categories)
+            for (contributor in loader.contributors) {
+                try {
+                    val contribution = contributor.contribute(context)
+                    if (contribution == null) {
+                        notes += "${contributor.id}: nothing to plan"
+                        continue
+                    }
+                    sections[contributor.id] = contribution.section
+                    for ((name, bytes) in contribution.classes.toSortedMap()) {
+                        output.resolve("$name.class").apply {
+                            parentFile.mkdirs()
+                            writeBytes(bytes)
+                        }
+                    }
+                    notes += "${contributor.id}: ${contribution.section.size} bytes, ${contribution.classes.size} class(es)"
+                } catch (failure: Exception) {
+                    notes += "${contributor.id} FAILED (${failure.javaClass.simpleName}: ${failure.message}); the runtime will use its dynamic path"
+                }
+            }
+        }
+        return sections to notes
     }
 
     private fun seal(app: List<File>, runtime: List<File>, roots: List<String>): ClasspathSeal {

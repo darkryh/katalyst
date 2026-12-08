@@ -55,6 +55,19 @@ internal class ClassFiles(
         return reader?.read().also { facts[name] = it }
     }
 
+    /** Raw class file bytes, resolved in classpath order like [facts]. */
+    fun bytes(name: String): ByteArray? {
+        val path = name.replace('.', '/') + ".class"
+        return entries.firstNotNullOfOrNull { file ->
+            if (file.isDirectory) {
+                file.resolve(path).takeIf(File::isFile)?.readBytes()
+            } else if (file.isFile) {
+                val jar = jar(file)
+                jar.getJarEntry(path)?.let { jar.getInputStream(it).use { input -> input.readBytes() } }
+            } else null
+        } ?: ClassLoader.getPlatformClassLoader().getResourceAsStream(path)?.use { it.readBytes() }
+    }
+
     fun ancestors(name: String): Set<String> = closures.getOrPut(name) {
         val pending = ArrayDeque(facts(name)?.parents().orEmpty())
         buildSet {

@@ -1,6 +1,7 @@
 package io.github.darkryh.katalyst.di.aot
 
 import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
+import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.di.analysis.DependencyGraph
 import io.github.darkryh.katalyst.di.analysis.DependencySource
@@ -27,6 +28,17 @@ internal data class RuntimeDiscovery(
     val routes: List<Method>,
     val graph: DependencyGraph,
 )
+
+/**
+ * Implemented by an optional module that consumes a plan section, so the parity tool can compare the section with what
+ * that module's own runtime discovery decides for the same classes. Named by the `parity` key of the module's
+ * `META-INF/katalyst/aot-contributor.properties`.
+ */
+@KatalystInternalApi
+interface AotSectionParity {
+    /** Returns the mismatches (empty when identical); [report] receives informational lines. */
+    fun compare(section: ByteArray, categories: Map<String, List<Class<*>>>, report: (String) -> Unit): List<String>
+}
 
 /** Compares discovery, binding and ordering against the runtime scanner without starting the app. */
 @KatalystInternalApi
@@ -97,16 +109,97 @@ object AotParity {
             compare("$name dependency edges", runtime.graph.getDependencies(type).map { it.javaObjectType.name }.toSet(),
                 row.dependencies.filterNot { it.optional }.map { it.type }.toSet())
         }
+        // Configuration binding: the generated binder and ConfigBinder, fed the same provider, must read the same keys in
+        // the same order and end the same way (same instance, or the same failure) for every configuration type.
+        var comparedBinders = 0
+        for ((mode, label) in listOf(RecordingConfigProvider.ABSENT to "no keys", RecordingConfigProvider.EVERYTHING to "every key")) {
+            val generated = plan.configBinders
+            data.configs.forEachIndexed { index, name ->
+                val site = data.configBinders[index]
+                if (site == PlanFormat.NO_CALL_SITE) return@forEachIndexed
+                val type = plan.type(name)
+                val expected = RecordingConfigProvider(mode)
+                val actual = RecordingConfigProvider(mode)
+                val reflective = bindReflectively(type, expected)
+                val direct = outcome { checkNotNull(generated).bind(site, actual) }
+                compare("config $name ($label) provider calls", expected.calls, actual.calls)
+                compare("config $name ($label) outcome", reflective, direct)
+                comparedBinders++
+            }
+        }
+
+        // Optional modules compare their own plan section with their own runtime discovery.
+        val categories = data.categories.mapValues { (_, names) -> names.map { Class.forName(it, false, javaClass.classLoader) } }
+        val descriptors = javaClass.classLoader.getResources("META-INF/katalyst/aot-contributor.properties").toList()
+        for (url in descriptors.sortedBy { it.toString() }) {
+            val properties = url.openStream().use { java.util.Properties().apply { load(it) } }
+            val id = properties.getProperty("section") ?: continue
+            val section = data.sections[id]
+            val hook = properties.getProperty("parity")
+            if (section == null) {
+                println("Katalyst AOT parity note: no '$id' section in the plan (the module uses its dynamic path)")
+                continue
+            }
+            if (hook == null) continue
+            val parity = Class.forName(hook, true, javaClass.classLoader).getDeclaredConstructor().newInstance() as AotSectionParity
+            issues += parity.compare(section, categories) { println("Katalyst AOT parity [$id]: $it") }.map { "[$id] $it" }
+        }
         if (racing.isNotEmpty()) {
             println("Katalyst AOT parity note: ${racing.size} names occupy hash-colliding positions whose relative " +
                 "order is scheduling-dependent in runtime discovery: ${racing.joinToString()}")
         }
         check(issues.isEmpty()) { issues.joinToString("\n", prefix = "Katalyst AOT parity failed:\n") }
         println("Katalyst AOT parity passed: ${data.components.size} components, ${data.routes.size} routes, " +
-            "${data.tables.size} tables, ${data.configs.size} configs; " +
+            "${data.tables.size} tables, ${data.configs.size} configs " +
+            "(${data.configBinders.count { it != PlanFormat.NO_CALL_SITE }} generated binders, $comparedBinders compared); " +
             "${data.components.count { it.factory != PlanFormat.NO_CALL_SITE }} direct constructor call sites, " +
             "${data.components.count { it.fallback != null }} reflective, " +
             "${data.components.count { it.injectProperties }} with property-injection candidates")
+    }
+
+    private fun bindReflectively(type: KClass<*>, provider: ConfigProvider): String = outcome {
+        val binderClass = Class.forName("io.github.darkryh.katalyst.config.provider.ConfigBinder")
+        val binder = binderClass.getDeclaredField("INSTANCE").get(null)
+        val isBinding = Class.forName("io.github.darkryh.katalyst.config.provider.ConfigBinding").isAssignableFrom(type.java)
+        val method = binderClass.getDeclaredMethod(if (isBinding) "bindBinding" else "bind", KClass::class.java, ConfigProvider::class.java)
+        try {
+            method.invoke(binder, type, provider)
+        } catch (error: java.lang.reflect.InvocationTargetException) {
+            throw error.targetException
+        }
+    }
+
+    /** A comparable description of a binding: the instance's type and value, or the failure with its causes. */
+    private fun outcome(bind: () -> Any): String = try {
+        val instance = bind()
+        val describes = instance.javaClass.getMethod("toString").declaringClass != Any::class.java
+        "bound ${instance.javaClass.name}" + if (describes) " $instance" else ""
+    } catch (failure: Throwable) {
+        generateSequence(failure) { it.cause }.take(4).joinToString(" <- ") { "${it.javaClass.name}: ${it.message}" }
+    }
+
+    /** Answers every read the way a configuration with [mode] would, and records the calls in order. */
+    private class RecordingConfigProvider(private val mode: Int) : ConfigProvider {
+        val calls = mutableListOf<String>()
+
+        @Suppress("UNCHECKED_CAST")
+        override fun <T> get(key: String, defaultValue: T?): T? {
+            calls += "get $key"
+            return if (mode == EVERYTHING) "1" as T else defaultValue
+        }
+
+        override fun getString(key: String, default: String): String = default.also { calls += "getString $key" }
+        override fun getInt(key: String, default: Int): Int = default.also { calls += "getInt $key" }
+        override fun getLong(key: String, default: Long): Long = default.also { calls += "getLong $key" }
+        override fun getBoolean(key: String, default: Boolean): Boolean = default.also { calls += "getBoolean $key" }
+        override fun getList(key: String, default: List<String>): List<String> = default.also { calls += "getList $key" }
+        override fun hasKey(key: String): Boolean = (mode == EVERYTHING).also { calls += "hasKey $key" }
+        override fun getAllKeys(): Set<String> = emptySet<String>().also { calls += "getAllKeys" }
+
+        companion object {
+            const val ABSENT = 0
+            const val EVERYTHING = 1
+        }
     }
 
     private object EmptyContainer : KatalystContainer {

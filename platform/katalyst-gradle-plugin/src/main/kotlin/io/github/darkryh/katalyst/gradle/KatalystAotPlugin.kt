@@ -10,9 +10,13 @@ import org.gradle.api.Task
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.attributes.Usage
+import java.util.Properties
+import java.util.zip.ZipFile
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
@@ -36,12 +40,28 @@ class KatalystAotPlugin : Plugin<Project> {
             val main = target.extensions.getByType(SourceSetContainer::class.java).getByName(SourceSet.MAIN_SOURCE_SET_NAME)
             val runtime = target.configurations.named(main.runtimeClasspathConfigurationName)
             val java = target.extensions.getByType(JavaPluginExtension::class.java)
+            // Optional modules ship a descriptor in their runtime jar naming their build-side companion. The companions
+            // are resolved into this isolated configuration (never the application's classpath) and run in a worker
+            // class loader by the linker. A missing companion only means that module uses its dynamic path.
+            val companions: Provider<List<String>> = target.provider { ContributorDescriptors.companions(runtime.get().files) }
+            val contributors = target.configurations.create("katalystAotContributors") { configuration ->
+                configuration.isCanBeConsumed = false
+                configuration.isCanBeResolved = true
+                configuration.isVisible = false
+                configuration.description = "Build-side AOT companions of the optional modules on the runtime classpath."
+                configuration.attributes.attribute(Usage.USAGE_ATTRIBUTE, target.objects.named(Usage::class.java, Usage.JAVA_RUNTIME))
+                configuration.dependencies.addAllLater(companions.map { coordinates ->
+                    coordinates.map { target.dependencies.create(it) }
+                })
+            }
             val task = target.tasks.register("katalystAot", KatalystAotTask::class.java) { generator ->
                 generator.group = "build"
                 generator.description = "Links the Katalyst boot plan and emits JVM call sites."
                 generator.applicationClasses.from(main.output.classesDirs)
                 generator.runtimeArtifacts.from(runtime)
                 generator.runtimeOrder.set(runtime.map { configuration -> configuration.files.map(File::getName) })
+                generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
+                generator.contributorCoordinates.set(companions)
                 generator.javaVersion.set(java.toolchain.languageVersion.map { it.asInt() }.orElse(21))
                 generator.planDirectory.set(target.layout.buildDirectory.dir("generated/katalyst/aot/main"))
                 generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-graph.json"))
@@ -92,6 +112,9 @@ abstract class KatalystAotTask : DefaultTask() {
     @get:Classpath abstract val applicationClasses: ConfigurableFileCollection
     @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val runtimeArtifacts: ConfigurableFileCollection
     @get:Input abstract val runtimeOrder: ListProperty<String>
+    /** The companions of the optional modules on the runtime classpath; their bytes are part of the cache key. */
+    @get:Classpath abstract val contributorClasspath: ConfigurableFileCollection
+    @get:Input abstract val contributorCoordinates: ListProperty<String>
     @get:Input abstract val javaVersion: Property<Int>
     @get:OutputDirectory abstract val planDirectory: DirectoryProperty
     @get:OutputFile abstract val graphFile: RegularFileProperty
@@ -101,8 +124,32 @@ abstract class KatalystAotTask : DefaultTask() {
         val started = System.nanoTime()
         val result = KatalystAotCompiler.generate(
             applicationClasses.files.toList(), runtimeArtifacts.files.toList(), javaVersion.get(),
-            planDirectory.get().asFile, graphFile.get().asFile,
+            planDirectory.get().asFile, graphFile.get().asFile, contributorClasspath.files.toList(),
         )
         logger.lifecycle("Katalyst AOT: {} ({} ms)", result, (System.nanoTime() - started) / 1_000_000)
     }
+}
+
+/** Reads the `META-INF/katalyst/aot-contributor.properties` descriptors of the resolved runtime artifacts. */
+internal object ContributorDescriptors {
+    private const val DESCRIPTOR = "META-INF/katalyst/aot-contributor.properties"
+    private const val SUPPORTED_SPI = "1"
+
+    /** Companion coordinates (`group:artifact:version`) of every optional module whose descriptor this plugin understands. */
+    fun companions(runtime: Collection<File>): List<String> = runtime.asSequence()
+        .filter { it.isFile && it.name.endsWith(".jar") }
+        .mapNotNull { jar ->
+            runCatching {
+                ZipFile(jar).use { zip ->
+                    zip.getEntry(DESCRIPTOR)?.let { entry ->
+                        Properties().apply { zip.getInputStream(entry).use(::load) }
+                    }
+                }
+            }.getOrNull()
+        }
+        .filter { it.getProperty("spi") == SUPPORTED_SPI }
+        .mapNotNull { it.getProperty("companion")?.trim()?.takeIf(String::isNotEmpty) }
+        .distinct()
+        .sorted()
+        .toList()
 }

@@ -3,8 +3,10 @@ package io.github.darkryh.katalyst.di.internal
 import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.di.aot.RuntimeDiscovery
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
+import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.component.Service
+import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.getOrNull
@@ -417,7 +419,10 @@ class ComponentRegistrationOrchestrator(
 
             // Bind every configuration (fail-fast inside ConfigBinder.bindAll). Reuse the types
             // discovered above instead of re-scanning the classpath inside ConfigBinder.
-            val configs = bindAllReflectively(configProvider, configTypes)
+            val plan = aotPlan
+            val configs = StartupPhaseTimer.measure("config-binding", count = { it.size }) {
+                if (plan == null) bindAllReflectively(configProvider, configTypes) else bindPlannedConfigurations(plan, configProvider)
+            }
 
             // Register each bound instance by its type.
             val registrar = newRegistrar()
@@ -676,6 +681,48 @@ class ComponentRegistrationOrchestrator(
         // Cache the result
         cachedConfigTypes = types
         return types
+    }
+
+    /**
+     * The AOT counterpart of `ConfigBinder.bindAll`: same order, same log lines and the same failure wrapping, but a
+     * type with a generated binder is bound by direct calls. A type the linker left to `ConfigBinder` (a constructor
+     * shape it could not call, an unsupported parameter) is bound reflectively here, one type at a time.
+     */
+    private fun bindPlannedConfigurations(plan: LoadedPlan, provider: ConfigProvider): Map<KClass<*>, Any> {
+        if (plan.data.configs.isEmpty()) return emptyMap()
+        val binderLog = LoggerFactory.getLogger("io.github.darkryh.katalyst.config.provider.ConfigBinder")
+        binderLog.info("Discovered {} configuration type(s)", plan.data.configs.size)
+        val generated = plan.configBinders
+        val result = LinkedHashMap<KClass<*>, Any>()
+        plan.data.configs.forEachIndexed { index, name ->
+            val type = plan.type(name)
+            try {
+                val site = plan.data.configBinders[index]
+                result[type] = if (site != PlanFormat.NO_CALL_SITE) {
+                    checkNotNull(generated).bind(site, provider)
+                } else {
+                    bindOneReflectively(type, provider)
+                }
+                binderLog.debug("Bound configuration {}", type.simpleName)
+            } catch (e: Exception) {
+                throw ConfigException("Failed to bind configuration ${type.simpleName}: ${e.message}", e)
+            }
+        }
+        return result
+    }
+
+    private fun bindOneReflectively(type: KClass<*>, provider: ConfigProvider): Any {
+        val binderClass = Class.forName("io.github.darkryh.katalyst.config.provider.ConfigBinder")
+        val binder = binderClass.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)
+        val isBinding = Class.forName("io.github.darkryh.katalyst.config.provider.ConfigBinding").isAssignableFrom(type.java)
+        val method = binderClass.getDeclaredMethod(
+            if (isBinding) "bindBinding" else "bind", KClass::class.java, ConfigProvider::class.java,
+        ).apply { isAccessible = true }
+        return try {
+            method.invoke(binder, type, provider)
+        } catch (error: InvocationTargetException) {
+            throw error.targetException ?: error
+        }
     }
 
     /**

@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    api(projects.katalystAotSpi)
     implementation(projects.katalystDiscoveryModel)
     implementation(libs.asm)
     implementation("org.ow2.asm:asm-tree:${libs.versions.asm.get()}")
@@ -12,6 +13,8 @@ dependencies {
     testImplementation(projects.katalystDi)
     testImplementation(projects.katalystCore)
     testImplementation(projects.katalystTransactions)
+    testImplementation(projects.katalystConfigProvider)
+    testImplementation(libs.logback)
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.junit.platform.launcher)
 }

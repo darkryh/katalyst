@@ -66,9 +66,7 @@ object ConfigBinder {
                         continue // let the Kotlin default apply
                     }
                     param.type.isMarkedNullable -> args[param] = null
-                    else -> throw ConfigException(
-                        "Required configuration key '$key' is missing for ${type.simpleName}.$name"
-                    )
+                    else -> throw ConfigValues.missingKey(key, type.simpleName, name)
                 }
                 continue
             }
@@ -80,23 +78,16 @@ object ConfigBinder {
                 Int::class -> parseInt(key, raw)
                 Long::class -> parseLong(key, raw)
                 Boolean::class -> parseBooleanValue(key, raw)
-                Double::class -> raw.toString().toDoubleOrNull() ?: throw ConfigException("Invalid value for '$key': '$raw'")
-                Float::class -> raw.toString().toFloatOrNull() ?: throw ConfigException("Invalid value for '$key': '$raw'")
-                Duration::class -> try { Duration.parse(raw.toString()) } catch (e: IllegalArgumentException) {
-                    throw ConfigException("Invalid duration for '$key': '$raw'", e)
-                }
+                Double::class -> ConfigValues.double(key, raw)
+                Float::class -> ConfigValues.float(key, raw)
+                Duration::class -> ConfigValues.duration(key, raw)
                 List::class -> {
                     if (param.type.arguments.singleOrNull()?.type?.classifier != String::class)
                         throw ConfigException("Only List<String> is supported for '$key'")
-                    when (raw) {
-                        is List<*> -> raw.map { it?.toString() ?: "" }
-                        is String -> raw.split(',').map { it.trim() }
-                        else -> throw ConfigException("Invalid list for '$key': '$raw'")
-                    }
+                    ConfigValues.stringList(key, raw)
                 }
                 else -> if (classifier is KClass<*> && classifier.java.isEnum) {
-                    classifier.java.enumConstants.firstOrNull { (it as Enum<*>).name.equals(raw.toString(), ignoreCase = true) }
-                        ?: throw ConfigException("Invalid enum value for '$key': '$raw'")
+                    ConfigValues.enum(key, raw, classifier.java)
                 } else throw ConfigException(
                     "Unsupported configuration type '${(classifier as? KClass<*>)?.simpleName ?: classifier}' " +
                         "for ${type.simpleName}.$name"
@@ -249,7 +240,7 @@ object ConfigBinder {
         return result
     }
 
-    private fun requireRaw(provider: ConfigProvider, key: String): Any =
+    internal fun requireRaw(provider: ConfigProvider, key: String): Any =
         provider.get<Any>(key)
             ?: throw ConfigException("Required configuration key '$key' is missing")
 
@@ -272,7 +263,7 @@ object ConfigBinder {
      * So the signal is reserved for a near miss: some key in the configuration normalises to the
      * one that was looked for. Anything else stays at DEBUG.
      */
-    private fun warnOnNearMiss(
+    internal fun warnOnNearMiss(
         provider: ConfigProvider,
         key: String,
         typeName: String?,
@@ -300,9 +291,37 @@ object ConfigBinder {
     private fun normalizeKey(key: String): String =
         key.lowercase().filter { it != '-' && it != '_' }
 
-    private fun kebab(name: String): String {
+    internal fun kebab(name: String): String {
         return name.replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1-$2")
             .replace(Regex("([a-z0-9])([A-Z])"), "$1-$2")
             .lowercase()
     }
+}
+
+/** Value conversions shared by [ConfigBinder]'s reflective path and the generated binders, so they cannot drift. */
+internal object ConfigValues {
+    fun missingKey(key: String, typeName: String?, parameter: String): ConfigException =
+        ConfigException("Required configuration key '$key' is missing for $typeName.$parameter")
+
+    fun double(key: String, raw: Any): Double =
+        raw.toString().toDoubleOrNull() ?: throw ConfigException("Invalid value for '$key': '$raw'")
+
+    fun float(key: String, raw: Any): Float =
+        raw.toString().toFloatOrNull() ?: throw ConfigException("Invalid value for '$key': '$raw'")
+
+    fun duration(key: String, raw: Any): Duration = try {
+        Duration.parse(raw.toString())
+    } catch (e: IllegalArgumentException) {
+        throw ConfigException("Invalid duration for '$key': '$raw'", e)
+    }
+
+    fun stringList(key: String, raw: Any): List<String> = when (raw) {
+        is List<*> -> raw.map { it?.toString() ?: "" }
+        is String -> raw.split(',').map { it.trim() }
+        else -> throw ConfigException("Invalid list for '$key': '$raw'")
+    }
+
+    fun enum(key: String, raw: Any, type: Class<*>): Any =
+        type.enumConstants.firstOrNull { (it as Enum<*>).name.equals(raw.toString(), ignoreCase = true) }
+            ?: throw ConfigException("Invalid enum value for '$key': '$raw'")
 }

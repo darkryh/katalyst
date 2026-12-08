@@ -23,7 +23,7 @@ import java.io.File
 import java.net.JarURLConnection
 import kotlin.reflect.KClass
 
-internal class LoadedPlan(val data: PlanData, private val loader: ClassLoader) {
+internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
     val components = data.components.associateBy { it.name }
 
     /**
@@ -57,6 +57,13 @@ internal class LoadedPlan(val data: PlanData, private val loader: ClassLoader) {
     /** The generated call-site table, defined once on first use. */
     private val callSites: AotCallSites by lazy(LazyThreadSafetyMode.NONE) {
         Class.forName(PlanFormat.CALL_SITES, true, loader).asSubclass(AotCallSites::class.java)
+            .getDeclaredConstructor().newInstance()
+    }
+
+    /** The generated config binders, or null when no configuration type qualified for a generated binder. */
+    val configBinders: AotConfigBinders? by lazy(LazyThreadSafetyMode.NONE) {
+        if (data.configBinders.all { it == PlanFormat.NO_CALL_SITE }) null
+        else Class.forName(PlanFormat.CONFIG_BINDERS, true, loader).asSubclass(AotConfigBinders::class.java)
             .getDeclaredConstructor().newInstance()
     }
 
@@ -133,7 +140,10 @@ internal class LoadedPlan(val data: PlanData, private val loader: ClassLoader) {
     companion object {
         private val logger = LoggerFactory.getLogger("KatalystAot")
 
-        fun select(packages: Array<String>, testing: Boolean): LoadedPlan? {
+        fun select(packages: Array<String>, testing: Boolean): LoadedPlan? =
+            selectPlan(packages, testing).also(AotPlanAccess::use)
+
+        private fun selectPlan(packages: Array<String>, testing: Boolean): LoadedPlan? {
             if (testing) {
                 logger.info("Katalyst discovery path: runtime (test bootstrap)")
                 return null

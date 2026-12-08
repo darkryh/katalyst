@@ -42,6 +42,8 @@ apiValidation {
         "katalyst-starter-engine-cio",
         "katalyst-gradle-plugin",
         "katalyst-aot",
+        "katalyst-aot-spi",
+        "katalyst-scheduler-aot",
         "katalyst-discovery-model",
     )
 }
