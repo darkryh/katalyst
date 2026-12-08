@@ -15,6 +15,7 @@ import io.github.darkryh.katalyst.ktor.KtorModule
 import io.ktor.events.Events
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationEnvironment
+import io.ktor.server.application.ApplicationStopPreparing
 import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.ServerReady
 import io.ktor.server.application.serverConfig
@@ -211,7 +212,12 @@ private class ParkedEngine(
         return this
     }
 
-    override fun stop(gracePeriodMillis: Long, timeoutMillis: Long) = Unit
+    // Every real engine (Netty, Jetty, CIO, Ktor's test engine) raises ApplicationStopPreparing from
+    // stop(); EmbeddedServer.reload() never calls it. Katalyst relies on that to tell a reload apart
+    // from a shutdown, so the fake has to honour the same contract.
+    override fun stop(gracePeriodMillis: Long, timeoutMillis: Long) {
+        monitor.raise(ApplicationStopPreparing, environment)
+    }
 
     override suspend fun resolvedConnectors(): List<EngineConnectorConfig> = emptyList()
 }

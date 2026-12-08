@@ -38,7 +38,7 @@ dependencies {
 // than hand-maintained. The constant it replaces carried a "kept in sync with gradle.properties"
 // comment while sitting nine releases stale, which meant every telemetry snapshot reported a version
 // the running framework was not. Generation removes the drift instead of correcting it once.
-val generateTelemetryBuildInfo by tasks.registering {
+val generateTelemetryBuildInfo = tasks.register("generateTelemetryBuildInfo") {
     val outputDir = layout.buildDirectory.dir("generated/telemetry/kotlin")
     val katalystVersion = project.version.toString()
     inputs.property("katalystVersion", katalystVersion)

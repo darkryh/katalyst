@@ -33,12 +33,14 @@ import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
 import io.github.darkryh.katalyst.di.lifecycle.BootstrapProgress
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStarting
+import io.ktor.server.application.ApplicationStopPreparing
 import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.ServerReady
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.EmbeddedServer
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -519,11 +521,20 @@ fun katalystApplication(
         val embeddedServer = serverConfig.engine ?: throw IllegalStateException("There is not specified embeddedServer")
 
         // Ktor's application lifecycle events are raised per Application instance, not per process,
-        // while Katalyst's bootstrap and teardown are process-wide. A dev-mode hot reload builds
-        // the replacement Application first and only then raises ApplicationStopping/Stopped for
-        // the superseded one, so counting live instances is what tells a reload apart from a
-        // shutdown: a reload never drains the count, a real shutdown does.
+        // while Katalyst's bootstrap and teardown are process-wide, so a dev-mode hot reload must
+        // not be mistaken for a shutdown. Ktor has shipped both reload orders: up to 3.5 it built
+        // the replacement first and then stopped the superseded instance (Starting(new) before
+        // Stopped(old)); from 3.6 it stops the current instance first and only then creates the
+        // replacement, so the live count briefly drains to zero on every reload. What does tell
+        // the two apart in every version is ApplicationStopPreparing: each engine (Netty, Jetty,
+        // CIO, the test engine) raises it from engine.stop(), which EmbeddedServer.stop() calls
+        // before destroying the application, while reload() never stops the engine.
         val liveApplications = AtomicInteger()
+        val serverStopping = AtomicBoolean(false)
+
+        embeddedServer.monitor.subscribe(ApplicationStopPreparing) {
+            serverStopping.set(true)
+        }
 
         embeddedServer.monitor.subscribe(ApplicationStarting) { application ->
             liveApplications.incrementAndGet()
@@ -579,10 +590,12 @@ fun katalystApplication(
         embeddedServer.monitor.subscribe(ApplicationStopped) {
             // A superseded Application leaving is a hot reload, not a shutdown: initializeDI() ran
             // once, before start(), so tearing Katalyst down here would close the pool, cancel the
-            // scheduler and reset the container with nothing left to bootstrap them again. A reload
-            // raises Starting(new) before Stopped(old), so the count never drains and this still
-            // tells the two apart.
-            if (liveApplications.decrementAndGet() > 0) {
+            // scheduler and reset the container with nothing left to bootstrap them again. Another
+            // live instance (Ktor <= 3.5 order) or no engine stop in progress (Ktor >= 3.6 order)
+            // both mean a reload. If an engine ever failed to raise ApplicationStopPreparing, the
+            // finally below still tears Katalyst down once start(wait = true) returns.
+            val remaining = liveApplications.decrementAndGet()
+            if (remaining > 0 || !serverStopping.get()) {
                 logger.info("Ktor application instance replaced (reload) - Katalyst DI stays up")
                 return@subscribe
             }

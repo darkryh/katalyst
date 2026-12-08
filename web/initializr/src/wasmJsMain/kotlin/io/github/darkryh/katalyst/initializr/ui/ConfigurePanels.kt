@@ -289,11 +289,11 @@ fun ToolchainPanel(katalystVersion: String) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Chip("Katalyst", katalystVersion)
             Chip("JDK", "21")
-            Chip("Kotlin", "2.4.10")
+            Chip("Kotlin", "2.5.0")
         }
         VGap(9)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Chip("Ktor", "3.5.2")
+            Chip("Ktor", "3.6.2")
             Chip("Gradle", "9.5.1")
         }
     }

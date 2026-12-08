@@ -1,9 +1,9 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
 plugins {
-    kotlin("multiplatform") version "2.4.10"
-    id("org.jetbrains.compose") version "1.11.1"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.10"
+    kotlin("multiplatform") version "2.5.0"
+    id("org.jetbrains.compose") version "1.13.0"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
 group = "io.github.darkryh.katalyst"
@@ -17,7 +17,7 @@ val katalystVersion: String =
     (findProperty("katalystVersion") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0-beta05"
 
 // Emits BuildInfo.KATALYST_VERSION into commonMain so StarterTemplate reads the injected value.
-val generateInitializrBuildInfo by tasks.registering {
+val generateInitializrBuildInfo = tasks.register("generateInitializrBuildInfo") {
     val outputDir = layout.buildDirectory.dir("generated/initializr/kotlin")
     val version = katalystVersion
     inputs.property("katalystVersion", version)

@@ -23,7 +23,7 @@ dependencies {
 // (root -> harness/) and a relative "../samples" silently breaks on the next move.
 val samplesDir = rootProject.layout.projectDirectory.dir("samples")
 val sampleInstallDir = samplesDir.dir("katalyst-example/build/install/katalyst-example")
-val prepareSample by tasks.registering(Exec::class) {
+val prepareSample = tasks.register<Exec>("prepareSample") {
     workingDir(samplesDir)
     commandLine("./gradlew", "--no-daemon", "--console=plain", ":katalyst-example:installDist")
 }

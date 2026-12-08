@@ -105,6 +105,7 @@ public final class io/github/darkryh/katalyst/transactions/config/RetryPolicy {
 }
 
 public final class io/github/darkryh/katalyst/transactions/config/TransactionConfig {
+	public fun <init> ()V
 	public synthetic fun <init> (JLio/github/darkryh/katalyst/transactions/config/RetryPolicy;Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;Ljava/util/Set;ZLio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (JLio/github/darkryh/katalyst/transactions/config/RetryPolicy;Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;Ljava/util/Set;ZLio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-UwyO8pc ()J
@@ -290,6 +291,7 @@ public final class io/github/darkryh/katalyst/transactions/exception/Transaction
 }
 
 public final class io/github/darkryh/katalyst/transactions/exception/TransactionTimeoutException : java/lang/Exception {
+	public fun <init> ()V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/time/Duration;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/time/Duration;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAttemptNumber ()I
