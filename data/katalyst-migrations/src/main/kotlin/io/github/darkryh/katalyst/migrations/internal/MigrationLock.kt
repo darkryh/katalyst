@@ -18,7 +18,10 @@ import java.sql.SQLException
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 private const val LOCK_KEY = 0x4B4154414C595354L
 private const val LOCK_WAIT_SECONDS = 30
@@ -35,7 +38,7 @@ internal fun withMigrationLock(
     factory: DatabaseFactory,
     staleLockTimeout: Duration,
     waitTimeout: Duration = Duration.ofSeconds(LOCK_WAIT_SECONDS.toLong()),
-    run: () -> Unit,
+    run: (checkOwnership: () -> Unit) -> Unit,
 ) {
     val database = factory.database
     check(TransactionManager.currentOrNull() == null) {
@@ -47,7 +50,7 @@ internal fun withMigrationLock(
         factory.openDedicatedConnection().use { connection ->
             connection.createStatement().use { statement ->
                 statement.execute("SELECT pg_advisory_lock($LOCK_KEY)")
-                runWithRelease(run) {
+                runWithRelease({ run {} }) {
                     statement.execute("SELECT pg_advisory_unlock($LOCK_KEY)")
                 }
             }
@@ -120,9 +123,66 @@ internal fun withMigrationLock(
             }
         }
     }
-    runWithRelease(run) {
+    runWithRelease({ withLockHeartbeat(factory, ownerToken, staleLockTimeout, run) }) {
         inTopLevelTransaction(database) {
             MigrationLockTable.deleteWhere { (lockId eq 1) and (owner eq ownerToken) }
+        }
+    }
+}
+
+private fun withLockHeartbeat(
+    factory: DatabaseFactory,
+    ownerToken: String,
+    staleLockTimeout: Duration,
+    run: (checkOwnership: () -> Unit) -> Unit,
+) {
+    // The migration can hold the only pooled connection for the duration of its body.
+    factory.openDedicatedConnection().use { connection ->
+        connection.autoCommit = true
+        connection.prepareStatement(
+            "UPDATE katalyst_migration_lock SET locked_at = CASE WHEN locked_at >= ? THEN locked_at + 1 ELSE ? END " +
+                "WHERE lock_id = 1 AND owner = ?",
+        ).use { update ->
+            update.queryTimeout = LOCK_WAIT_SECONDS
+            update.setString(3, ownerToken)
+            fun refresh() {
+                val now = System.currentTimeMillis()
+                update.setLong(1, now)
+                update.setLong(2, now)
+                check(update.executeUpdate() == 1) { "Lost ownership of the Katalyst migration lock" }
+            }
+
+            refresh()
+            val stop = CountDownLatch(1)
+            val failure = AtomicReference<Exception>()
+            val interval = staleLockTimeout.dividedBy(3).toMillis().coerceAtLeast(1)
+            val heartbeat = thread(isDaemon = true, name = "katalyst-migration-heartbeat") {
+                try {
+                    while (!stop.await(interval, TimeUnit.MILLISECONDS)) refresh()
+                } catch (error: Exception) {
+                    failure.set(error)
+                }
+            }
+
+            fun checkOwnership() {
+                failure.get()?.let { throw IllegalStateException("Katalyst migration lock heartbeat failed", it) }
+            }
+
+            try {
+                run(::checkOwnership)
+            } finally {
+                stop.countDown()
+                var interrupted = false
+                while (heartbeat.isAlive) {
+                    try {
+                        heartbeat.join()
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+            checkOwnership()
         }
     }
 }

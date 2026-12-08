@@ -1,6 +1,8 @@
 package io.github.darkryh.katalyst.migrations.options
 
+import java.nio.file.Path
 import java.nio.file.Paths
+import java.time.Duration
 import kotlin.test.*
 
 /**
@@ -19,6 +21,36 @@ import kotlin.test.*
  * - Practical usage scenarios
  */
 class MigrationOptionsTest {
+
+    @Test
+    fun `beta05 JVM constructor and copy descriptors still work`() {
+        val type = MigrationOptions::class.java
+        val signature = arrayOf(
+            String::class.java, Boolean::class.javaPrimitiveType!!,
+            Set::class.java, Set::class.java,
+            Boolean::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!,
+            String::class.java, String::class.java, Path::class.java,
+        )
+        val supplied = arrayOf(
+            "legacy_history", true, emptySet<String>(), emptySet<String>(), false, true,
+            null, null, Paths.get("legacy_scripts"),
+        )
+        val defaultMask = Int::class.javaPrimitiveType!!
+        val defaultMarker = Class.forName("kotlin.jvm.internal.DefaultConstructorMarker")
+        val plain = type.getConstructor(*signature).newInstance(*supplied)
+        val defaults = type.getConstructor(*signature, defaultMask, defaultMarker)
+            .newInstance(*supplied, 0x1ff, null)
+        val custom = plain.copy(staleLockTimeout = Duration.ofSeconds(9))
+        val copy = type.getMethod("copy", *signature).invoke(custom, *supplied) as MigrationOptions
+        val defaultCopy = type.getMethod(
+            "copy\$default", type, *signature, defaultMask, Any::class.java,
+        ).invoke(null, custom, *supplied, 0x1ff, null)
+
+        assertEquals("legacy_history", plain.schemaTable)
+        assertEquals(MigrationOptions(), defaults)
+        assertEquals(Duration.ofSeconds(9), copy.staleLockTimeout)
+        assertEquals(custom, defaultCopy)
+    }
 
     // ========== DEFAULT VALUES TESTS ==========
 

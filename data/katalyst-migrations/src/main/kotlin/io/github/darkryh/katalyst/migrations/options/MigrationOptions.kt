@@ -71,6 +71,38 @@ data class MigrationOptions(
     /** Age after which a non-PostgreSQL lock can be reclaimed. Allow for the longest migration run. */
     val staleLockTimeout: Duration = Duration.ofMinutes(10),
 ) {
+    /** Creates migration options with the default stale lock timeout. */
+    constructor(
+        schemaTable: String = "katalyst_schema_migrations",
+        runAtStartup: Boolean = true,
+        includeTags: Set<String> = emptySet(),
+        excludeTags: Set<String> = emptySet(),
+        dryRun: Boolean = false,
+        stopOnFailure: Boolean = true,
+        baselineVersion: String? = null,
+        targetVersion: String? = null,
+        scriptDirectory: Path = Paths.get("db/migrations"),
+    ) : this(
+        schemaTable, runAtStartup, includeTags, excludeTags, dryRun, stopOnFailure,
+        baselineVersion, targetVersion, scriptDirectory, staleLockTimeout = Duration.ofMinutes(10),
+    )
+
+    /** Copies the legacy options while retaining the current stale lock timeout. */
+    fun copy(
+        schemaTable: String = this.schemaTable,
+        runAtStartup: Boolean = this.runAtStartup,
+        includeTags: Set<String> = this.includeTags,
+        excludeTags: Set<String> = this.excludeTags,
+        dryRun: Boolean = this.dryRun,
+        stopOnFailure: Boolean = this.stopOnFailure,
+        baselineVersion: String? = this.baselineVersion,
+        targetVersion: String? = this.targetVersion,
+        scriptDirectory: Path = this.scriptDirectory,
+    ): MigrationOptions = copy(
+        schemaTable, runAtStartup, includeTags, excludeTags, dryRun, stopOnFailure,
+        baselineVersion, targetVersion, scriptDirectory, staleLockTimeout = staleLockTimeout,
+    )
+
     init {
         require(staleLockTimeout >= Duration.ofMillis(1)) { "staleLockTimeout must be at least 1 ms" }
     }
