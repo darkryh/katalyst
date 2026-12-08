@@ -15,7 +15,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
-import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -136,20 +136,25 @@ class TelemetryClient : Closeable, BackendControl {
      * socket closes or the backend is unreachable; malformed frames are skipped. Guarded end to end.
      */
     fun streamSnapshots(descriptor: RunDescriptor): Flow<TelemetrySnapshot> = channelFlow {
-        runCatching {
+        try {
             val url = "ws://${descriptor.host}:${descriptor.telemetryPort}/stream?token=${descriptor.wsToken}"
             client.webSocket(urlString = url) {
                 for (frame in incoming) {
                     if (frame is Frame.Text) {
-                        val snapshot = runCatching {
+                        val snapshot = try {
                             json.decodeFromString(TelemetrySnapshot.serializer(), frame.readText())
-                        }.getOrNull()
+                        } catch (_: IllegalArgumentException) {
+                            null
+                        }
                         if (snapshot != null) trySend(snapshot)
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A closed or unreachable backend completes the stream.
         }
-        awaitClose { }
     }
 
     override fun close() {

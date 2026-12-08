@@ -54,6 +54,8 @@ class TelemetryServer(
     var boundPort: Int = 0
         private set
 
+    internal val effectiveHost: String by lazy { loopbackOrDefault(host) }
+
     private fun encode(): String =
         json.encodeToString(TelemetrySnapshot.serializer(), store.snapshot())
 
@@ -80,7 +82,6 @@ class TelemetryServer(
      * A transport failure is logged and swallowed so it can never break application boot.
      */
     fun start(): Int? = runCatching {
-        val effectiveHost = loopbackOrDefault(host)
         val server = embeddedServer(CIO, host = effectiveHost, port = requestedPort) {
             install(WebSockets)
             routing {
@@ -140,15 +141,18 @@ class TelemetryServer(
                 }
             }
         }
-        server.start(wait = false)
         engine = server
+        server.start(wait = false)
         // Resolve the OS-assigned port (0 -> ephemeral). resolvedConnectors is suspend.
-        val port = runBlocking { server.engine.resolvedConnectors() }.firstOrNull()?.port ?: requestedPort
+        val port = runBlocking { server.engine.resolvedConnectors() }.single().port
+        check(port > 0) { "Telemetry did not resolve a bound port" }
+        store.updateBinding(effectiveHost, port)
         boundPort = port
         logger.info("Telemetry transport listening on {}:{}", effectiveHost, port)
         port
     }.onFailure { error ->
-        logger.warn("Telemetry transport failed to start; telemetry disabled: {}", error.message)
+        logger.warn("Telemetry transport failed to start; telemetry disabled", error)
+        stop()
     }.getOrNull()
 
     /** Stop the transport. Never throws. */

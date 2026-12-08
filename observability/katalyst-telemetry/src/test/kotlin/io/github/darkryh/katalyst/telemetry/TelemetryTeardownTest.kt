@@ -44,6 +44,40 @@ class TelemetryTeardownTest {
     }
 
     @Test
+    fun `ephemeral bind publishes the effective loopback host and bound port`() {
+        System.setProperty("katalyst.telemetry.enabled", "true")
+        System.setProperty("katalyst.telemetry.host", "0.0.0.0")
+        try {
+            attach()
+            val descriptor = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                .decodeFromString<io.github.darkryh.katalyst.telemetry.model.RunDescriptor>(Files.readString(descriptorPath()))
+            kotlin.test.assertEquals("127.0.0.1", descriptor.host)
+            kotlin.test.assertEquals(boundPort(), descriptor.telemetryPort)
+            TelemetryFeature.onReady(KatalystBeanContext(UnusedContainer))
+            assertTrue(Files.readString(descriptorPath()).contains("READY"))
+        } finally {
+            System.clearProperty("katalyst.telemetry.host")
+        }
+    }
+
+    @Test
+    fun `failed bind never publishes a booting or ready descriptor`() {
+        System.setProperty("katalyst.telemetry.enabled", "true")
+        ServerSocket(0, 1, loopback).use { occupied ->
+            System.setProperty("katalyst.telemetry.port", occupied.localPort.toString())
+            try {
+                assertTrue(TelemetryFeature.provideBeanModules().isEmpty())
+                assertFalse(Files.exists(descriptorPath()))
+                TelemetryFeature.onReady(KatalystBeanContext(UnusedContainer))
+                assertFalse(Files.exists(descriptorPath()))
+                assertNull(TelemetryStore.active)
+            } finally {
+                System.clearProperty("katalyst.telemetry.port")
+            }
+        }
+    }
+
+    @Test
     fun `attaching twice releases the first transport's port`() {
         System.setProperty("katalyst.telemetry.enabled", "true")
 

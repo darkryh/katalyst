@@ -13,6 +13,7 @@ plugins {
     // Published so `katalyst-starter-core` can carry the embedded inspector as a default
     // runtimeOnly dependency — external (Central-only) consumers need the artifact to resolve.
     id("com.vanniktech.maven.publish")
+    id("io.github.darkryh.katalyst.conventions.remote-signing") apply false
 }
 
 // Explicit coordinates (the convention plugin is not applied here) so composite builds can
@@ -30,9 +31,8 @@ val moduleName = project.name
 mavenPublishing {
     configure(KotlinJvm(javadocJar = JavadocJar.Empty(), sourcesJar = true))
     publishToMavenCentral(automaticRelease = true)
-    if (gradle.startParameter.taskNames.none { it.contains("publishToMavenLocal") }) {
-        signAllPublications()
-    }
+    signAllPublications()
+    project.pluginManager.apply("io.github.darkryh.katalyst.conventions.remote-signing")
 
     coordinates(groupId = group.toString(), artifactId = moduleName, version = version.toString())
 
@@ -106,6 +106,8 @@ dependencies {
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.junit.platform.launcher)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.ktor.server.cio)
+    testImplementation(libs.ktor.server.web.sockets)
     // An SLF4J binding on the test classpath so tests can assert on log output via ListAppender.
     testImplementation(libs.logback)
 }

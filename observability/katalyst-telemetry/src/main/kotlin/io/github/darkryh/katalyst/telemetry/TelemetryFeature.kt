@@ -107,7 +107,7 @@ object TelemetryFeature : KatalystFeature {
         )
     }
 
-    private fun attach(config: TelemetryConfig): TelemetryStore {
+    private fun attach(config: TelemetryConfig): TelemetryStore? {
         // Release whatever a previous attach in this JVM still owns before taking new resources. A
         // second boot (embedded restart, a test suite booting repeatedly) used to overwrite `server`
         // in place, stranding the first CIO server on its bound loopback port for the whole process.
@@ -117,37 +117,31 @@ object TelemetryFeature : KatalystFeature {
         val appName = resolveAppName()
         val wsToken = java.util.UUID.randomUUID().toString()
 
-        // Pre-resolve a concrete loopback port so identity/meta and the descriptor advertise the same
-        // value the server actually binds. When a fixed port is configured we use it directly.
-        val chosenPort = if (config.port > 0) config.port else pickFreePort() ?: 0
-
         val identity = TelemetryIdentity(
             appName = appName,
             pid = pid,
             katalystVersion = KATALYST_VERSION,
             startedAtEpochMs = System.currentTimeMillis(),
             host = config.host,
-            port = chosenPort,
+            port = config.port,
             snapshotPath = null,
             memoryBudgetBytes = config.memoryBudgetBytes,
         )
 
         val store = TelemetryStore(identity)
+        val transport = TelemetryServer(
+            store = store,
+            host = config.host,
+            requestedPort = config.port,
+            wsToken = wsToken,
+            shutdownControlEnabled = config.shutdownControlEnabled,
+        )
+        val boundPort = transport.start() ?: return null
         TelemetryStore.activate(store)
-
         capturers.forEach { capturer ->
             runCatching { capturer.install(store) }
                 .onFailure { logger.debug("Capturer '{}' install failed: {}", capturer.id, it.message) }
         }
-
-        val transport = TelemetryServer(
-            store = store,
-            host = config.host,
-            requestedPort = chosenPort,
-            wsToken = wsToken,
-            shutdownControlEnabled = config.shutdownControlEnabled,
-        )
-        val boundPort = runCatching { transport.start() }.getOrNull() ?: chosenPort
         server = transport
         installShutdownHook()
 
@@ -155,7 +149,7 @@ object TelemetryFeature : KatalystFeature {
             appName = appName,
             pid = pid,
             katalystVersion = KATALYST_VERSION,
-            host = config.host,
+            host = transport.effectiveHost,
             telemetryPort = boundPort,
             wsToken = wsToken,
             snapshotPath = null,
@@ -249,12 +243,8 @@ object TelemetryFeature : KatalystFeature {
         }.onFailure { logger.debug("Quiet mode unavailable (non-logback SLF4J binding?): {}", it.message) }
     }
 
-    /** Grab an OS-assigned free loopback port, then release it for the transport to rebind. */
-    private fun pickFreePort(): Int? = runCatching {
-        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName(TelemetryConfig.DEFAULT_HOST)).use { it.localPort }
-    }.getOrNull()
-
     override fun onReady(context: KatalystBeanContext) {
+        if (server == null) return
         val store = TelemetryStore.active ?: return
         runCatching {
             store.healthProvider = {
