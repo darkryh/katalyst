@@ -26,6 +26,7 @@ javaPlatform {
 val nonLibraryModules = setOf(
     project.name,
     "katalyst-gradle-plugin",
+    "katalyst-aot",
 )
 
 dependencies {

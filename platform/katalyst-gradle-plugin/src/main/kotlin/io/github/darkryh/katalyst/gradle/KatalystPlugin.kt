@@ -24,6 +24,7 @@ class KatalystPlugin : Plugin<Project> {
             apply("org.jetbrains.kotlin.jvm")
             apply("org.jetbrains.kotlin.plugin.serialization")
             apply("application")
+            apply("io.github.darkryh.katalyst.aot")
         }
 
         // Katalyst is built and runs on Java 21; pin the consumer's Kotlin toolchain to match the

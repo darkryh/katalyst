@@ -359,7 +359,10 @@ private object KatalystTestBootstrap {
         schemaManagement: SchemaManagementOptions,
         beanEngine: Any?,
     ): Any {
-        val method = configurationClass.methods.single {
+        val methods = configurationClass.methods
+        val method = methods.singleOrNull {
+            it.name == "bootstrapKatalystTestContainer" && it.parameterTypes.size == 8
+        } ?: methods.single {
             it.name == "bootstrapKatalystContainer" && it.parameterTypes.size == 8
         }
         return method.invokeUnwrapped(

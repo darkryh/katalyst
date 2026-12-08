@@ -16,11 +16,18 @@ dependencies {
     // Bundled so KatalystPlugin can apply these plugins by id in the consumer build. They live on
     // the plugin's runtime classpath; the consumer never declares them.
     implementation(libs.kotlin.gradle.plugin)
+    implementation(projects.katalystAot)
     implementation(libs.kotlin.serialization.gradle.plugin)
 }
 
 gradlePlugin {
     plugins {
+        create("katalystAot") {
+            id = "io.github.darkryh.katalyst.aot"
+            implementationClass = "io.github.darkryh.katalyst.gradle.KatalystAotPlugin"
+            displayName = "Katalyst AOT"
+            description = "Links the Katalyst boot plan for an existing JVM application."
+        }
         create("katalyst") {
             id = "io.github.darkryh.katalyst"
             implementationClass = "io.github.darkryh.katalyst.gradle.KatalystPlugin"

@@ -3,7 +3,6 @@ package io.github.darkryh.katalyst.di.invocation
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.exception.DependencyInjectionException
 import io.github.darkryh.katalyst.di.injection.InjectNamed
-import io.github.darkryh.katalyst.di.injection.internal.DependencyRequest
 import io.github.darkryh.katalyst.di.injection.internal.parseDependencyRequest
 import org.slf4j.LoggerFactory
 import kotlin.reflect.KClass
@@ -50,12 +49,32 @@ class ParameterResolver(
         ownerDescription: String
     ): ResolvedParameter {
         val request = parseDependencyRequest(parameter.type)
-        val qualifierName = parameter.findAnnotation<InjectNamed>()?.value
+        return resolveValue(
+            request.targetType, parameter.name, parameter.findAnnotation<InjectNamed>()?.value,
+            parameter.isOptional, request.targetNullable, ownerDescription,
+        )
+    }
 
+    internal fun resolveRequired(
+        targetType: KClass<*>,
+        name: String?,
+        qualifier: String?,
+        nullable: Boolean,
+        ownerDescription: String,
+    ): Any? = resolveValue(targetType, name, qualifier, false, nullable, ownerDescription).value
+
+    private fun resolveValue(
+        targetType: KClass<*>,
+        name: String?,
+        qualifierName: String?,
+        optional: Boolean,
+        nullable: Boolean,
+        ownerDescription: String,
+    ): ResolvedParameter {
         var resolutionFailure: Throwable? = null
         val resolved = try {
             @Suppress("UNCHECKED_CAST")
-            container.get(request.targetType as KClass<Any>, qualifier = qualifierName)
+            container.get(targetType as KClass<Any>, qualifier = qualifierName)
         } catch (e: Exception) {
             // The binding may genuinely be absent (fall back to default/null below), or the
             // container may have failed while actually constructing/resolving the binding
@@ -67,11 +86,11 @@ class ParameterResolver(
         }
         if (resolved != null) return ResolvedParameter.supply(resolved)
 
-        if (parameter.isOptional) {
+        if (optional) {
             reportDroppedFailure(
                 failure = resolutionFailure,
-                parameter = parameter,
-                request = request,
+                name = name,
+                targetType = targetType,
                 qualifierName = qualifierName,
                 ownerDescription = ownerDescription,
                 fallbackDescription = "its declared Kotlin default",
@@ -79,11 +98,11 @@ class ParameterResolver(
             return ResolvedParameter.skipDefault()
         }
 
-        if (request.targetNullable) {
+        if (nullable) {
             reportDroppedFailure(
                 failure = resolutionFailure,
-                parameter = parameter,
-                request = request,
+                name = name,
+                targetType = targetType,
                 qualifierName = qualifierName,
                 ownerDescription = ownerDescription,
                 fallbackDescription = "null",
@@ -91,10 +110,10 @@ class ParameterResolver(
             return ResolvedParameter.supply(null)
         }
 
-        val parameterName = parameter.name?.let { " parameter '$it'" } ?: " parameter"
+        val parameterName = name?.let { " parameter '$it'" } ?: " parameter"
         val qualifierHint = qualifierName?.let { " with qualifier '$it'" } ?: ""
         throw DependencyInjectionException(
-            "Cannot resolve${parameterName} of type ${request.targetType.qualifiedName}$qualifierHint for $ownerDescription",
+            "Cannot resolve${parameterName} of type ${targetType.qualifiedName}$qualifierHint for $ownerDescription",
             cause = resolutionFailure
         )
     }
@@ -110,23 +129,23 @@ class ParameterResolver(
      */
     private fun reportDroppedFailure(
         failure: Throwable?,
-        parameter: KParameter,
-        request: DependencyRequest,
+        name: String?,
+        targetType: KClass<*>,
         qualifierName: String?,
         ownerDescription: String,
         fallbackDescription: String,
     ) {
         if (failure == null) return
 
-        val parameterName = parameter.name ?: "<unnamed>"
-        val targetType = request.targetType.qualifiedName ?: request.targetType.simpleName
+        val parameterName = name ?: "<unnamed>"
+        val targetName = targetType.qualifiedName ?: targetType.simpleName
         val qualifierHint = qualifierName?.let { " with qualifier '$it'" } ?: ""
 
         if (failure.isMissingBindingFailure()) {
             logger.debug(
                 "No binding for parameter '{}' of type {}{} for {}; using {}",
                 parameterName,
-                targetType,
+                targetName,
                 qualifierHint,
                 ownerDescription,
                 fallbackDescription,
@@ -138,7 +157,7 @@ class ParameterResolver(
             "Parameter '{}' of type {}{} for {} failed to resolve and was replaced by {}: {}: {}. " +
                 "{} was built without it.",
             parameterName,
-            targetType,
+            targetName,
             qualifierHint,
             ownerDescription,
             fallbackDescription,

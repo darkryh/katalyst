@@ -1,6 +1,6 @@
 package io.github.darkryh.katalyst.di.internal
 
-import io.github.darkryh.katalyst.conventions.KatalystConventions
+import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.MethodVisitor
@@ -30,9 +30,6 @@ internal class RouteClassScan(
  * never contain a route function.
  */
 internal object RouteClassScanner {
-
-    private val dslOwners = KatalystConventions.dslOwnerInternalNames
-    private val dslMethods = KatalystConventions.dslMethodNames
 
     /**
      * Scans the class file named [typeName] through [loader]'s resources. Returns null when the
@@ -68,7 +65,7 @@ internal object RouteClassScanner {
                         descriptor: String,
                         isInterface: Boolean,
                     ) {
-                        if (owner in dslOwners && name in dslMethods) found += name
+                        if (DiscoveryRules.routeDslCall(owner, name)) found += name
                     }
                 }
             }
@@ -77,12 +74,12 @@ internal object RouteClassScanner {
     }
 
     private fun isRouteShaped(access: Int, descriptor: String): Boolean {
-        if (access and Opcodes.ACC_STATIC == 0) return false
-        val args = Type.getArgumentTypes(descriptor)
-        if (args.isEmpty()) return false
-        // A primitive or array first parameter can never be assignable to Route/Application.
-        if (args[0].sort != Type.OBJECT) return false
-        val returnType = Type.getReturnType(descriptor)
-        return returnType.sort == Type.VOID || (returnType.sort == Type.OBJECT && returnType.internalName == "kotlin/Unit")
+        val receiver = Type.getArgumentTypes(descriptor).firstOrNull()
+        val returns = Type.getReturnType(descriptor)
+        return DiscoveryRules.routeShape(
+            access and Opcodes.ACC_STATIC != 0,
+            receiver?.sort == Type.OBJECT,
+            returns == Type.VOID_TYPE || returns.descriptor == "Lkotlin/Unit;",
+        )
     }
 }

@@ -1,12 +1,9 @@
 package io.github.darkryh.katalyst.di.analysis
 
-import io.github.darkryh.katalyst.core.component.Component
-import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
 import io.github.darkryh.katalyst.di.injection.internal.parseDependencyRequest
-import io.github.darkryh.katalyst.repositories.CrudRepository
-import kotlinx.serialization.Serializable
+import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import org.slf4j.LoggerFactory
 import kotlin.reflect.KClass
 import kotlin.reflect.KMutableProperty1
@@ -303,28 +300,7 @@ class DependencyAnalyzer(
      * @return List of secondary interface types
      */
     private fun computeSecondaryTypes(type: KClass<*>): List<KClass<*>> {
-        val reserved = setOf(
-            Any::class,
-            Component::class,
-            Service::class,
-            CrudRepository::class,
-            Comparable::class,
-            Serializable::class
-        )
-
-        // Only interfaces survive the filter, and a class's directly declared interfaces are
-        // exactly its interface supertypes, in declaration order, so the JVM's own list answers
-        // this without kotlin-reflect loading the class's Kotlin metadata. The compiler also adds
-        // synthetic marker interfaces (kotlin.jvm.internal.markers.KMappedMarker, KMutableList...)
-        // to collection implementations; kotlin-reflect never reports them, so skip them.
-        return type.java.interfaces
-            .filter { !it.name.startsWith("kotlin.jvm.internal.markers.") }
-            .map { it.kotlin }
-            .filter { candidate ->
-                candidate != type &&
-                    candidate != Any::class &&
-                    candidate !in reserved
-            }
+        return type.java.interfaces.filter { DiscoveryRules.isAnalyzerAlias(it.name) }.map { it.kotlin }
     }
 
     /**

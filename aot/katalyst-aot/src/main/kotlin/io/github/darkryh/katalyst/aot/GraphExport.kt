@@ -1,0 +1,79 @@
+package io.github.darkryh.katalyst.aot
+
+import io.github.darkryh.katalyst.conventions.KatalystConventions as Names
+import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
+import io.github.darkryh.katalyst.discovery.model.PlanData
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.objectweb.asm.Type
+import java.io.File
+
+internal object GraphExport {
+    private val json = Json { prettyPrint = true }
+
+    fun write(file: File, plan: PlanData) {
+        val byName = plan.components.associateBy { it.name }
+        val kinds = listOf("REPOSITORY", "COMPONENT", "SERVICE", "EVENT_HANDLER", "COMPONENT", "MIGRATION",
+            "INITIALIZER", "INITIALIZER", "INITIALIZER")
+        val graph = buildJsonObject {
+            put("schemaVersion", 1)
+            put("scanPackages", buildJsonArray { plan.roots.forEach { add(it) } })
+            put("nodes", buildJsonArray {
+                for ((category, kind) in DiscoveryRules.categories.zip(kinds)) {
+                    for (name in plan.categories[category.id].orEmpty()) {
+                        val row = byName.getValue(name)
+                        add(node(name, kind, "IMPLEMENTS_MARKER", category.marker, buildMap {
+                            put("primaryKey", row.name)
+                            put("secondaryKeys", (row.aliases + row.multiBindings).joinToString(","))
+                            row.constructorDescriptor?.let { put("descriptor", it) }
+                            row.fallback?.let { put("reflectiveFallback", it) }
+                        }))
+                    }
+                }
+                for (type in plan.configs) add(node(type, "CONFIG_LOADER", "ANNOTATED_MARKER", "Automatic config binding"))
+                for (type in plan.tables) add(node(type, "TABLE", "DUAL_BOUND_TABLE", Names.EXPOSED_TABLE))
+                for (route in plan.routes) add(node(
+                    route.owner + "#" + route.name, "ROUTE", "CALLS_ROUTING_DSL", "Calls Katalyst routing DSL",
+                    mapOf("owner" to route.owner, "descriptor" to route.descriptor, "installOrder" to route.order.toString(),
+                        "receiverType" to Type.getArgumentTypes(route.descriptor).first().className,
+                        "invocation" to if (route.installer == null) "reflective" else "direct"),
+                ))
+            })
+            put("dependencies", buildJsonArray {
+                for (row in plan.components) for (dependency in row.dependencies) {
+                    add(buildJsonObject {
+                        put("from", row.name)
+                        put("to", dependency.type)
+                        put("parameterName", dependency.name ?: "param")
+                        put("optional", dependency.optional)
+                        put("resolvable", !dependency.open)
+                        put("source", if (dependency.property) "WELL_KNOWN_PROPERTY" else "CONSTRUCTOR")
+                        put("nullable", dependency.nullable)
+                        dependency.qualifier?.let { put("qualifier", it) }
+                    })
+                }
+            })
+            put("diagnostics", buildJsonArray {})
+            put("registrationOrder", buildJsonArray { plan.order.forEach { add(it) } })
+        }
+        file.parentFile.mkdirs()
+        file.writeText(json.encodeToString(JsonObject.serializer(), graph) + "\n")
+    }
+
+    private fun node(
+        name: String, kind: String, rule: String, detail: String, attributes: Map<String, String> = emptyMap(),
+    ): JsonObject = buildJsonObject {
+        put("fqName", name)
+        put("simpleName", name.substringAfterLast('.').substringAfterLast('#'))
+        put("packageName", name.substringBefore('#').substringBeforeLast('.', ""))
+        put("kind", kind)
+        put("discoveryRule", rule)
+        put("discoveryExplanation", detail)
+        put("attributes", JsonObject(attributes.mapValues { JsonPrimitive(it.value) }))
+    }
+}

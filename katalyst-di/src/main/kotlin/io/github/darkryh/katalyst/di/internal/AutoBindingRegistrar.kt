@@ -1,5 +1,8 @@
 package io.github.darkryh.katalyst.di.internal
 
+import io.github.darkryh.katalyst.di.aot.AotRouteInstaller
+import io.github.darkryh.katalyst.di.aot.LoadedPlan
+import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainer
@@ -271,15 +274,13 @@ class AutoBindingRegistrar(
         clazz: KClass<*>,
         baseType: KClass<*>
     ): List<KClass<*>> {
-        val reserved = ExtensionPoints.reservedTypes + setOf(Any::class, Table::class)
-
         return clazz.supertypes
             .map { it.jvmErasure }
             .filter { candidate ->
                 candidate != clazz &&
                     candidate != baseType &&
                     candidate.java.isInterface &&
-                    candidate !in reserved
+                    DiscoveryRules.isRegistrationAlias(candidate.java.name)
             }
     }
 
@@ -294,34 +295,46 @@ class AutoBindingRegistrar(
      */
     internal fun registerRouteFunctions() {
         val methods = StartupPhaseTimer.measure(StartupPhaseTimer.ROUTE_DISCOVERY, count = { it.size }) {
-            discoverRouteFunctions()
-                .filter { method ->
-                    if (method.usesKatalystDsl()) {
-                        true
-                    } else {
-                        logger.debug(
-                            "Skipping route function {}.{} – no katalyst DSL usage detected",
-                            method.declaringClass.name,
-                            method.name
-                        )
-                        false
-                    }
-                }
+            discoveredRouteMethods()
         }
         if (methods.isEmpty()) {
             logger.debug("No route extension functions discovered in {}", packages.joinToString())
             return
         }
-
         methods.forEach { method ->
-            val module = RouteFunctionModule(method, container)
-            KtorModuleRegistry.register(module)
-            logger.info(
-                "Registered route function {}.{} as Ktor module",
-                method.declaringClass.name,
-                method.name
-            )
+            registerRouteModule(method.declaringClass.name, method.name, RouteFunctionModule(method, container))
         }
+    }
+
+    internal fun discoveredRouteMethods(): List<Method> =
+        discoverRouteFunctions().filter { method ->
+            if (method.usesKatalystDsl()) {
+                true
+            } else {
+                logger.debug(
+                    "Skipping route function {}.{} – no katalyst DSL usage detected",
+                    method.declaringClass.name,
+                    method.name,
+                )
+                false
+            }
+        }
+
+    internal fun registerPlannedRoutes(plan: LoadedPlan) {
+        plan.data.routes.forEach { route ->
+            val installer = plan.routeInstaller(route)
+            val module = if (installer == null) {
+                RouteFunctionModule(plan.routeMethod(route), container, route.order)
+            } else {
+                DirectRouteFunctionModule(route.order, route.applicationReceiver, installer) { plan.routeMethod(route) }
+            }
+            registerRouteModule(route.owner, route.name, module)
+        }
+    }
+
+    private fun registerRouteModule(owner: String, name: String, module: KtorModule) {
+        KtorModuleRegistry.register(module)
+        logger.info("Registered route function {}.{} as Ktor module", owner, name)
     }
 
     /**
@@ -348,6 +361,14 @@ class AutoBindingRegistrar(
             return
         }
 
+        registerDiscoveredTables(tables)
+    }
+
+    internal fun registerPlannedTables(plan: LoadedPlan) {
+        registerDiscoveredTables(instantiateTables(plan.data.tables.map { plan.type(it).java }))
+    }
+
+    private fun registerDiscoveredTables(tables: Map<KClass<*>, Any>) {
         tables.forEach { (tableClass, instance) ->
             try {
                 // Tables are registered only under their primary type (concrete class)
@@ -392,19 +413,19 @@ class AutoBindingRegistrar(
      * @return Map of table class to instantiated table object
      */
     private fun discoverExposedTables(): Map<KClass<*>, Any> {
-        val results = mutableMapOf<KClass<*>, Any>()
+        return instantiateTables(discoveredTableClasses())
+    }
 
+    internal fun discoveredTableClasses(): List<Class<*>> {
+        if (packages.isEmpty()) return emptyList()
         return try {
-            val markerJava = Table::class.java
-            val classLoader = Thread.currentThread().contextClassLoader
-
             val index = usableIndex()
             val candidates: Set<Class<out org.jetbrains.exposed.v1.core.Table>> = if (index != null) {
                 index.subTypesOfInPackages(org.jetbrains.exposed.v1.core.Table::class.java)
             } else {
                 val urls = packages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }
                 if (urls.isEmpty()) {
-                    return results
+                    return emptyList()
                 }
 
                 val filter = packages.fold(FilterBuilder()) { builder, pkg ->
@@ -418,22 +439,29 @@ class AutoBindingRegistrar(
 
                 Reflections(config).getSubTypesOf(org.jetbrains.exposed.v1.core.Table::class.java)
             }
+            candidates.filter { candidate ->
+                if (!Table::class.java.isAssignableFrom(candidate)) return@filter false
+                if (Modifier.isAbstract(candidate.modifiers) || candidate.isInterface) {
+                    logger.debug(
+                        "Skipping abstract table type {}: only concrete tables are registered",
+                        candidate.name,
+                    )
+                    return@filter false
+                }
+                true
+            }
+        } catch (e: Exception) {
+            throw IllegalStateException("Exposed table discovery failed", e)
+        }
+    }
+
+    private fun instantiateTables(candidates: List<Class<*>>): Map<KClass<*>, Any> {
+        val results = mutableMapOf<KClass<*>, Any>()
+        return try {
             candidates.forEach { candidate ->
                 runCatching {
-                    val loadedClass = Class.forName(candidate.name, false, classLoader)
-                    if (!markerJava.isAssignableFrom(loadedClass)) return@forEach
-
+                    val loadedClass = Class.forName(candidate.name, false, Thread.currentThread().contextClassLoader)
                     val kClass = loadedClass.kotlin
-                    if (Modifier.isAbstract(loadedClass.modifiers) || loadedClass.isInterface) {
-                        // A shared abstract base for several tables is a normal way to declare
-                        // them; only concrete tables are ever registered. Routine -> DEBUG.
-                        logger.debug(
-                            "Skipping abstract table type {}: only concrete tables are registered",
-                            candidate.name
-                        )
-                        return@forEach
-                    }
-
                     val instance = loadedClass.instantiateTable()
 
                     // Validate that the table's generic Entity type implements Identifiable
@@ -748,21 +776,9 @@ private fun Throwable.isUninitialisedLateinit(): Boolean =
  */
 private class RouteFunctionModule(
     private val method: Method,
-    private val container: KatalystContainer
+    private val container: KatalystContainer,
+    override val order: Int = routeInstallOrder(method),
 ) : KtorModule, RouteModuleMarker {
-
-    // Exception handlers and middleware should be installed FIRST (negative order)
-    // Regular routes should be installed AFTER (positive order)
-    private val dslCalls = method.katalystDslCalls()
-
-    override val order: Int = when {
-        "katalystExceptionHandler" in dslCalls -> -100  // Install exception handlers first
-        method.name.contains("exception", ignoreCase = true) -> -100
-        "katalystMiddleware" in dslCalls -> -50   // Then middleware/plugins
-        method.name.contains("middleware", ignoreCase = true) -> -50
-        method.name.contains("plugin", ignoreCase = true) -> -50
-        else -> 0  // Regular routes last
-    }
 
     /**
      * Installs the route function into the Ktor application.
@@ -825,6 +841,26 @@ private class RouteFunctionModule(
         private val logger = LoggerFactory.getLogger("RouteFunctionModule")
     }
 }
+
+private class DirectRouteFunctionModule(
+    override val order: Int,
+    private val applicationReceiver: Boolean,
+    private val installer: AotRouteInstaller,
+    private val method: () -> Method,
+) : KtorModule, RouteModuleMarker {
+    override fun install(application: Application) {
+        try {
+            if (applicationReceiver) installer.install(application)
+            else application.routing { installer.install(this) }
+        } catch (e: Exception) {
+            val target = method()
+            throw DependencyInjectionException("Failed to invoke route function $target: ${e.message}", e)
+        }
+    }
+}
+
+internal fun routeInstallOrder(method: Method): Int =
+    KatalystConventions.installOrderFor(method.katalystDslCalls(), method.name)
 
 /**
  * Internal class names that define Katalyst routing DSL functions.

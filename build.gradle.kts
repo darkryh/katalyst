@@ -41,6 +41,8 @@ apiValidation {
         "katalyst-starter-engine-jetty",
         "katalyst-starter-engine-cio",
         "katalyst-gradle-plugin",
+        "katalyst-aot",
+        "katalyst-discovery-model",
     )
 }
 

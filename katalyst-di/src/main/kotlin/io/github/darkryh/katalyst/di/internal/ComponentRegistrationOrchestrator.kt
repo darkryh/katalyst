@@ -1,5 +1,8 @@
 package io.github.darkryh.katalyst.di.internal
 
+import io.github.darkryh.katalyst.di.aot.LoadedPlan
+import io.github.darkryh.katalyst.di.aot.RuntimeDiscovery
+import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.config.ConfigProvider
@@ -63,6 +66,7 @@ class ComponentRegistrationOrchestrator(
      * Cache for discovered config types to avoid redundant classpath scanning.
      * Discovery is expensive (reflection + bytecode scanning), so we cache results.
      */
+    private var aotPlan: LoadedPlan? = null
     private var cachedConfigTypes: Set<KClass<*>>? = null
 
     /**
@@ -93,6 +97,39 @@ class ComponentRegistrationOrchestrator(
         } finally {
             // Release the scan: no discovery step runs after this point, and nothing keeps it reachable.
             classpathIndex?.close()
+            classpathIndex = null
+        }
+    }
+
+    internal fun registerPlan(plan: LoadedPlan, availableTypes: Set<KClass<*>>) {
+        StartupPhaseTimer.measure("aot-preflight") { plan.preflight(container, availableTypes) }
+        aotPlan = plan
+        try {
+            StartupPhaseTimer.measure("aot-register", count = { plan.data.components.size }) {
+                ExtensionPoints.all.forEach {
+                    warnIfFeatureDisabled(it, plan.data.categories[it.id].orEmpty().size)
+                }
+                cachedConfigTypes = plan.data.configs.mapTo(linkedSetOf(), plan::type)
+                registerComponentsInOrder(plan.data.order.map(plan::type), DiscoverySnapshot(emptyMap()))
+            }
+        } finally {
+            aotPlan = null
+        }
+    }
+
+    internal fun inspectRuntimeDiscovery(): RuntimeDiscovery = BootClasspathIndex.build(
+        scanPackages.filter { it.isNotBlank() },
+    ).use { index ->
+        classpathIndex = index
+        try {
+            val snapshot = discoverAllComponents()
+            val configs = discoverAutomaticConfigTypes()
+            val registrar = newRegistrar()
+            RuntimeDiscovery(
+                snapshot, configs, registrar.discoveredTableClasses(), registrar.discoveredRouteMethods(),
+                BindingPlanBuilder(container, scanPackages).build(snapshot, configs).graph,
+            )
+        } finally {
             classpathIndex = null
         }
     }
@@ -279,7 +316,9 @@ class ComponentRegistrationOrchestrator(
         // (they have their own lifecycle) but still need registering.
         val deferred = ExtensionPoints.all
             .filter { it.registrationPhase == RegistrationPhase.AFTER_COMPONENTS }
-        val migrations = deferred.flatMap { discovered.types(it.id) }.distinct()
+        val plan = aotPlan
+        val migrations = if (plan == null) deferred.flatMap { discovered.types(it.id) }.distinct()
+        else deferred.flatMap { plan.data.categories[it.id].orEmpty() }.distinct().map(plan::type)
         if (migrations.isNotEmpty()) {
             logger.info("Registering {} migrations after service components", migrations.size)
             registerComponentsInLoop(
@@ -314,7 +353,7 @@ class ComponentRegistrationOrchestrator(
 
         // Register route functions discovered from packages
         try {
-            registrar.registerRouteFunctions()
+            if (plan == null) registrar.registerRouteFunctions() else registrar.registerPlannedRoutes(plan)
             logger.info("✓ Route functions discovered and registered")
         } catch (e: Exception) {
             logger.warn("Could not register route functions: {}", e.message)
@@ -412,7 +451,8 @@ class ComponentRegistrationOrchestrator(
         logger.info("Discovering Exposed table implementations...")
 
         try {
-            registrar.registerTables()
+            val plan = aotPlan
+            if (plan == null) registrar.registerTables() else registrar.registerPlannedTables(plan)
             logger.info("✓ Database table discovery and registration completed")
         } catch (e: Exception) {
             logger.error("Error during table discovery and registration: {}", e.message)
@@ -451,17 +491,7 @@ class ComponentRegistrationOrchestrator(
      * regardless, by [AutoBindingRegistrar.registerInstance].
      */
     private val baseClassResolutionOrder: List<ExtensionPoint> =
-        ExtensionPoints.all.sortedBy { extensionPoint ->
-            when (extensionPoint.id) {
-                "services" -> 0
-                "components" -> 1
-                "repositories" -> 2
-                "event handlers" -> 3
-                "ktor modules" -> 4
-                "migrations" -> 5
-                else -> 6 // lifecycle hooks last
-            }
-        }
+        DiscoveryRules.baseClassOrder.map { checkNotNull(ExtensionPoints.forId(it)) }
 
     /**
      * Registers a single component using the existing registrar logic.
@@ -480,24 +510,24 @@ class ComponentRegistrationOrchestrator(
         // Hook categories are checked last so a type that is both a Component/Service and a
         // lifecycle hook keeps its richer base class; registerInstance registers the hook
         // side regardless, via its `is StartupHook` / `is ReadyHook` / `is ShutdownHook` checks.
-        val baseClass = baseClassResolutionOrder
-            .firstOrNull { componentType in discovered.types(it.id) }
-            ?.type
-            ?: run {
+        val plan = aotPlan
+        val plannedComponent = plan?.components?.getValue(componentType.java.name)
+        val baseClass = if (plannedComponent == null) {
+            baseClassResolutionOrder.firstOrNull { componentType in discovered.types(it.id) }?.type ?: run {
                 logger.warn("Unknown component type: {}", componentType.simpleName)
                 return
             }
+        } else null
 
-        // Call the registration methods directly (no reflection needed - methods are internal)
         try {
-            val instance = if (instantiationTimer != null) {
-                instantiationTimer.time {
-                    registrar.instantiate(componentType).also { registrar.injectWellKnownProperties(it) }
-                }
-            } else {
-                registrar.instantiate(componentType).also { registrar.injectWellKnownProperties(it) }
+            val construct = {
+                val instance = plannedComponent?.let { plan.newInstance(it, container) }
+                    ?: registrar.instantiate(componentType)
+                instance.also(registrar::injectWellKnownProperties)
             }
-            val secondaryTypes = registrar.computeSecondaryTypes(componentType, baseClass)
+            val instance = instantiationTimer?.time(construct) ?: construct()
+            val secondaryTypes = plannedComponent?.aliases?.map { plan.type(it) }
+                ?: registrar.computeSecondaryTypes(componentType, checkNotNull(baseClass))
             registrar.registerInstance(instance, componentType, secondaryTypes)
 
             // Register in feature-specific registries

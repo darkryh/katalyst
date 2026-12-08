@@ -64,6 +64,7 @@ include(":katalyst-di")
 include(":katalyst-scanner")
 include(":katalyst-koin-bean")
 include(":katalyst-conventions")
+include(":katalyst-discovery-model")
 include(":katalyst-events")
 include(":katalyst-events-bus")
 include(":katalyst-scheduler")
@@ -141,6 +142,7 @@ includeIn(
     "tools",
     "katalyst-analysis",
 )
+includeIn("aot", "katalyst-aot")
 
 // ── Harnesses: not part of the `check` gate. They stand up a REAL running application and
 // verify Katalyst from the outside. `memory-profile` drives a full backend under load and
