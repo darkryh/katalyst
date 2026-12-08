@@ -94,7 +94,12 @@ class WorkflowRecoveryJob(
                 found += page.size
                 failedWorkflowsFound.addAndGet(page.size.toLong())
                 for (workflow in page) {
+                    if (workflow.status != WorkflowStatus.FAILED ||
+                        !workflowStateManager.claimFailedWorkflow(workflow.workflowId)
+                    ) continue
+
                     val result = attemptRecovery(workflow)
+                    if (!result.isSuccessful) workflowStateManager.markRecoveryFailed(workflow.workflowId)
                     if (result.isSuccessful) {
                         recovered++
                         successfulRecoveries.incrementAndGet()

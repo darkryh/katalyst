@@ -9,8 +9,8 @@ import java.sql.SQLException
 class DatabaseTransactionManagerRetryClassificationTest {
 
     @Test
-    fun `wrapped sqlstate 08003 is retryable`() {
-        val wrapped = RuntimeException("wrapped", SQLException("Connection is closed", "08003"))
+    fun `wrapped sqlstate 40001 is retryable`() {
+        val wrapped = RuntimeException("wrapped", SQLException("serialization failure", "40001"))
 
         val shouldRetry = shouldRetryException(
             exception = wrapped as Exception,
@@ -67,5 +67,13 @@ class DatabaseTransactionManagerRetryClassificationTest {
 
         assertFalse(shouldRetry)
     }
+    @Test
+    fun `integrity and cancellation causes veto explicit retries`() {
+        val policy = RetryPolicy(retryableExceptions = setOf(Exception::class), nonRetryableExceptions = emptySet())
+        assertFalse(shouldRetryException(RuntimeException(SQLException("constraint", "23505")), policy, 0, 2))
+        assertFalse(shouldRetryException(RuntimeException(kotlinx.coroutines.CancellationException("cancelled")), policy, 0, 2))
+        assertFalse(shouldRetryException(SQLException("connection lost", "08003"), RetryPolicy(), 0, 2))
+    }
+
 }
 

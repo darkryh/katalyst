@@ -1,26 +1,115 @@
 package io.github.darkryh.katalyst.transactions.manager
 
+import io.github.darkryh.katalyst.transactions.config.BackoffStrategy
+import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
+import io.github.darkryh.katalyst.transactions.adapter.TransactionAdapter
+import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.yield
 import io.github.darkryh.katalyst.transactions.config.RetryPolicy
 import io.github.darkryh.katalyst.transactions.config.TransactionConfig
 import io.github.darkryh.katalyst.transactions.exception.TransactionTimeoutException
 import io.github.darkryh.katalyst.transactions.workflow.CurrentWorkflowContext
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
-import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
 import java.sql.SQLException
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertNotEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
 
 class DatabaseTransactionManagerJoinBehaviorTest {
+
+    @Test
+    fun `workflow context is restored on original worker after dispatcher hop`() = runBlocking {
+        val worker = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        val other = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        try {
+            val hopped = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val manager = DatabaseTransactionManager(testDatabase("workflow_hop"), jdbcDispatcher = worker)
+            val root = async(worker) {
+                manager.transaction(workflowId = "hopped") {
+                    withContext(other) {
+                        assertEquals("hopped", CurrentWorkflowContext.get())
+                        manager.transaction { assertEquals("hopped", CurrentWorkflowContext.get()) }
+                        hopped.complete(Unit)
+                        release.await()
+                    }
+                }
+            }
+            hopped.await()
+            try {
+                withContext(worker) { assertNull(CurrentWorkflowContext.get()) }
+            } finally {
+                release.complete(Unit)
+            }
+            root.await()
+            withContext(worker) { assertNull(CurrentWorkflowContext.get()) }
+        } finally {
+            worker.close()
+            other.close()
+        }
+    }
+
+    @Test
+    fun `inner timeout is not converted to transaction timeout`() = runBlocking {
+        val manager = DatabaseTransactionManager(testDatabase("inner_timeout"))
+        assertFailsWith<TimeoutCancellationException> {
+            manager.transaction {
+                withTimeout(1) { awaitCancellation() }
+            }
+        }
+    }
+
+    @Test
+    fun `rollback hooks can suspend after transaction cancellation`() = runBlocking {
+        val manager = DatabaseTransactionManager(testDatabase("cancel_rollback_hooks"))
+        val phases = mutableListOf<TransactionPhase>()
+        manager.addAdapter(object : TransactionAdapter {
+            override fun name() = "rollback observer"
+            override suspend fun onPhase(
+                phase: TransactionPhase,
+                context: TransactionEventContext,
+            ) {
+                if (phase == TransactionPhase.ON_ROLLBACK ||
+                    phase == TransactionPhase.AFTER_ROLLBACK) {
+                    yield()
+                    phases.add(phase)
+                }
+            }
+        })
+        val started = CompletableDeferred<Unit>()
+        val job = launch {
+            manager.transaction {
+                started.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        started.await()
+        job.cancel()
+        job.join()
+        assertEquals(listOf(
+            TransactionPhase.ON_ROLLBACK,
+            TransactionPhase.AFTER_ROLLBACK,
+        ), phases)
+    }
 
     @Test
     fun `nested transaction joins same active transaction scope`() = runBlocking {
@@ -98,7 +187,7 @@ class DatabaseTransactionManagerJoinBehaviorTest {
         ) {
             attempts++
             if (attempts == 1) {
-                throw RuntimeException("wrapped", SQLException("Connection is closed", "08003"))
+                throw RuntimeException("wrapped", SQLException("serialization failure", "40001"))
             }
             "ok"
         }
@@ -109,18 +198,19 @@ class DatabaseTransactionManagerJoinBehaviorTest {
     }
 
     @Test
-    fun `transaction joinability is false after transaction closes`() = runBlocking {
-        val database = testDatabase("joinability_closed_tx")
-        val manager = DatabaseTransactionManager(database)
-
-        var transactionRef: JdbcTransaction? = null
-        suspendTransaction(database) {
-            transactionRef = this
-            assertTrue(manager.isTransactionJoinable(this))
+    fun `closed connection fails the enclosing attempt without opening a nested root`() = runBlocking {
+        val manager = DatabaseTransactionManager(testDatabase("closed_join"))
+        assertFailsWith<SQLException> {
+            manager.transaction {
+                val root = this as JdbcTransaction
+                root.connection.close()
+                manager.transaction {
+                    assertSame(root, this)
+                    (this as JdbcTransaction).exec("SELECT 1")
+                }
+            }
         }
-
-        val closedTransaction = requireNotNull(transactionRef)
-        assertFalse(manager.isTransactionJoinable(closedTransaction))
+        Unit
     }
 
     @Test
@@ -144,9 +234,9 @@ class DatabaseTransactionManagerJoinBehaviorTest {
     }
 
     @Test
-    fun `real timeout still maps to TransactionTimeoutException and retries`() = runBlocking {
+    fun `real timeout still maps to TransactionTimeoutException and retries`() = runTest {
         val database = testDatabase("real_timeout_retry")
-        val manager = DatabaseTransactionManager(database)
+        val manager = DatabaseTransactionManager(database, jdbcDispatcher = StandardTestDispatcher(testScheduler))
         var attempts = 0
 
         val exception = assertFailsWith<TransactionTimeoutException> {
@@ -155,13 +245,13 @@ class DatabaseTransactionManagerJoinBehaviorTest {
                     timeout = 10.toDuration(DurationUnit.MILLISECONDS),
                     retryPolicy = RetryPolicy(
                         maxRetries = 1,
-                        backoffStrategy = io.github.darkryh.katalyst.transactions.config.BackoffStrategy.IMMEDIATE
+                        retryableExceptions = setOf(TransactionTimeoutException::class),
+                        backoffStrategy = BackoffStrategy.IMMEDIATE
                     )
                 )
             ) {
                 attempts++
-                delay(30)
-                "never"
+                awaitCancellation()
             }
         }
 
@@ -171,9 +261,9 @@ class DatabaseTransactionManagerJoinBehaviorTest {
     }
 
     @Test
-    fun `timeout on first attempt then nullable success returns null`() = runBlocking {
+    fun `timeout on first attempt then nullable success returns null`() = runTest {
         val database = testDatabase("timeout_then_nullable_success")
-        val manager = DatabaseTransactionManager(database)
+        val manager = DatabaseTransactionManager(database, jdbcDispatcher = StandardTestDispatcher(testScheduler))
         var attempts = 0
 
         val result: String? = manager.transaction(
@@ -181,14 +271,14 @@ class DatabaseTransactionManagerJoinBehaviorTest {
                 timeout = 150.toDuration(DurationUnit.MILLISECONDS),
                 retryPolicy = RetryPolicy(
                     maxRetries = 1,
-                    backoffStrategy = io.github.darkryh.katalyst.transactions.config.BackoffStrategy.IMMEDIATE
+                    retryableExceptions = setOf(TransactionTimeoutException::class),
+                    backoffStrategy = BackoffStrategy.IMMEDIATE
                 )
             )
         ) {
             attempts++
             if (attempts == 1) {
-                delay(300)
-                "never"
+                awaitCancellation()
             } else {
                 null
             }

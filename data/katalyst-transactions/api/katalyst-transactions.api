@@ -325,6 +325,8 @@ public final class io/github/darkryh/katalyst/transactions/manager/DatabaseTrans
 	public static final field Companion Lio/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$Companion;
 	public fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;)V
 	public synthetic fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;Lkotlinx/coroutines/CoroutineDispatcher;)V
+	public synthetic fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;Lkotlinx/coroutines/CoroutineDispatcher;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun addAdapter (Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapter;)V
 	public final fun getAdapterCount ()I
 	public fun removeAdapter (Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapter;)V
@@ -1081,6 +1083,7 @@ public final class io/github/darkryh/katalyst/transactions/workflow/WorkflowStat
 }
 
 public abstract interface class io/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager {
+	public fun claimFailedWorkflow (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun commitWorkflow (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun deleteOldWorkflows (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun failWorkflow (Ljava/lang/String;ILjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -1089,12 +1092,15 @@ public abstract interface class io/github/darkryh/katalyst/transactions/workflow
 	public static synthetic fun getFailedWorkflowsPage$default (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;ILio/github/darkryh/katalyst/transactions/workflow/WorkflowPageCursor;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun getWorkflowState (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun markAsUndone (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun markRecoveryFailed (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun startWorkflow (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager$DefaultImpls {
+	public static fun claimFailedWorkflow (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun getFailedWorkflowsPage (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;ILio/github/darkryh/katalyst/transactions/workflow/WorkflowPageCursor;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun getFailedWorkflowsPage$default (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;ILio/github/darkryh/katalyst/transactions/workflow/WorkflowPageCursor;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun markRecoveryFailed (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/github/darkryh/katalyst/transactions/workflow/WorkflowStateTransition : java/lang/Enum {
@@ -1117,6 +1123,7 @@ public final class io/github/darkryh/katalyst/transactions/workflow/WorkflowStat
 	public static final field COMMITTED Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStatus;
 	public static final field FAILED Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStatus;
 	public static final field FAILED_UNDO Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStatus;
+	public static final field RECOVERING Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStatus;
 	public static final field STARTED Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStatus;
 	public static final field UNDONE Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStatus;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;

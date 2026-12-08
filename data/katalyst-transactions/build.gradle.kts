@@ -16,6 +16,7 @@ dependencies {
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.junit.platform.launcher)
     testImplementation(libs.h2)
+    testImplementation(libs.hikari)
     testImplementation(libs.logback)
     // Real-DB failure-injection / resilience tests (Phase 2). Docker-gated; skipped when absent.
     testImplementation(libs.testcontainers.postgresql)

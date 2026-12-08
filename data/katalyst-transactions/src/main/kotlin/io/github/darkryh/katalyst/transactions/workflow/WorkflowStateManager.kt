@@ -54,6 +54,12 @@ interface WorkflowStateManager {
      */
     suspend fun markAsUndone(workflowId: String)
 
+    /** Atomically claims a failed workflow for recovery; unsupported stores decline the claim. */
+    suspend fun claimFailedWorkflow(workflowId: String): Boolean = false
+
+    /** Records that a claimed workflow requires manual intervention. */
+    suspend fun markRecoveryFailed(workflowId: String) {}
+
     /**
      * Get current state of a workflow.
      *
@@ -125,5 +131,7 @@ enum class WorkflowStatus {
     COMMITTED,    // All operations completed successfully
     FAILED,       // An operation failed, rollback needed
     UNDONE,       // All operations successfully undone
-    FAILED_UNDO   // Undo failed, manual intervention needed
+    FAILED_UNDO,  // Undo failed, manual intervention needed
+    /** A recovery worker has claimed the workflow. */
+    RECOVERING
 }

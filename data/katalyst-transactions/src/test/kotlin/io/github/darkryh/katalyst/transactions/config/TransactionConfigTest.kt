@@ -96,7 +96,7 @@ class TransactionConfigTest {
         assertEquals(1000L, policy.initialDelayMs)
         assertEquals(30000L, policy.maxDelayMs)
         assertEquals(0.1, policy.jitterFactor)
-        assertTrue(policy.retryableExceptions.isNotEmpty())
+        assertTrue(policy.retryableExceptions.isEmpty())
         assertTrue(policy.nonRetryableExceptions.isNotEmpty())
     }
 

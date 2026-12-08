@@ -173,10 +173,9 @@ class TransactionTimeoutRetryTests {
 
     @Test
     @Timeout(5)
-    fun `retryable exceptions set is populated by default`() {
+    fun `retryable exceptions set is empty by default`() {
         val policy = RetryPolicy()
-        assertTrue(policy.retryableExceptions.isNotEmpty())
-        assertTrue(policy.retryableExceptions.any { it.simpleName?.contains("SQLException") == true })
+        assertTrue(policy.retryableExceptions.isEmpty())
     }
 
     @Test
