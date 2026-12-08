@@ -9,8 +9,12 @@ import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isAutoInc
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
-import org.jetbrains.exposed.v1.jdbc.insertAndGetId
+import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
+import org.jetbrains.exposed.v1.jdbc.batchInsert
+import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.lang.ref.ReferenceQueue
@@ -104,26 +108,56 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
      *   a non-null id says nothing about whether the row exists yet, so a zero-row update
      *   falls back to an insert and `save` behaves as create-or-update.
      *
-     * The entity is reloaded from the database and the mapped version is returned
-     * to ensure fresh values (including generated columns).
+     * Returns the database's persisted values, including generated columns.
      *
      * @throws StaleEntityException when a generated-id entity refers to a row that no
      *   longer exists.
      */
     fun save(entity: IdentifiableEntityId): IdentifiableEntityId {
         val id = entity.id
-        val persistedId = if (id != null) updateOrInsert(id, entity) else insertEntity(entity)
-
-        return findById(persistedId)
-            ?: error("Entity with id=$persistedId could not be loaded after persistence")
+        val mapping = writableMapping()
+        if (id == null) return insertEntity(entity, mapping)
+        if (updateEntity(id, entity, mapping) > 0) return reload(id)
+        if (mapping.idIsCallerAssigned) return insertEntity(entity, mapping)
+        throw StaleEntityException(table.tableName, id)
     }
 
     /**
      * Persists every entity in [entities] with [save] semantics (create-or-update
      * by primary key), returning the reloaded entities in the same order.
      */
-    fun saveAll(entities: List<IdentifiableEntityId>): List<IdentifiableEntityId> =
-        entities.map { save(it) }
+    fun saveAll(entities: List<IdentifiableEntityId>): List<IdentifiableEntityId> {
+        val dialect = TransactionManager.currentOrNull()?.db?.dialect
+        if (dialect == null || !dialect.supportsGeneratedKeysRetrieval || !dialect.supportsMultipleGeneratedKeys ||
+            entities.size < 2 || !table.id.columnType.isAutoInc
+        ) {
+            return entities.map { save(it) }
+        }
+
+        return buildList {
+            var index = 0
+            while (index < entities.size) {
+                val entity = entities[index]
+                if (entity.id != null) {
+                    add(save(entity))
+                    index++
+                    continue
+                }
+                val start = index++
+                while (index < entities.size && entities[index].id == null) index++
+                if (index - start == 1) {
+                    add(save(entity))
+                    continue
+                }
+                val mapping = writableMapping()
+                val rows = table.batchInsert(entities.subList(start, index), shouldReturnGeneratedValues = true) {
+                    mapping.writeInsert(this, it)
+                }
+                check(rows.size == index - start) { "Batch insert of ${table.tableName} did not return one result per entity" }
+                rows.forEach { add(readInserted(it)) }
+            }
+        }
+    }
 
     /**
      * Finds an entity by ID.
@@ -148,23 +182,22 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
      * Finds entities with query filter and pagination.
      */
     fun findAll(filter: QueryFilter): Pair<List<IdentifiableEntityId>, PageInfo> {
-        val sortColumn = resolveSortColumn(filter.sortBy) ?: table.id
-        val sortOrder = filter.sortOrder.toExposed()
-
-        val results = table
-            .selectAll()
-            .orderBy(sortColumn, sortOrder)
-            .limit(filter.limit)
-            .offset(filter.offset.toLong())
-            .map { map(it) }
-
-        val total = table.selectAll().count().toInt()
+        val results = findPage(filter)
+        val total = table.selectAll().count()
 
         return results to PageInfo(
             limit = filter.limit,
             offset = filter.offset,
             total = total
         )
+    }
+
+    /** Finds a page without executing a count query. */
+    fun findPage(filter: QueryFilter): List<IdentifiableEntityId> {
+        val sortColumn = resolveSortColumn(filter.sortBy) ?: table.id
+        val query = table.selectAll().orderBy(sortColumn, filter.sortOrder.toExposed())
+        if (sortColumn != table.id) query.orderBy(table.id, ExposedSortOder.ASC)
+        return query.limit(filter.limit).offset(filter.offset.toLong()).map { map(it) }
     }
 
     /**
@@ -211,36 +244,36 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
     }
 
     private fun resolveSortColumn(name: String?): Column<*>? {
-        if (name.isNullOrBlank()) return null
+        if (name == null) return null
         return table.columns.firstOrNull {
             it.name.equals(name, ignoreCase = true)
-        }
-    }
-
-    /**
-     * Applies [entity] to the row identified by [id], returning the persisted identifier.
-     *
-     * Falls back to an insert only for mappings that own their primary keys; otherwise a
-     * zero-row update is reported as a [StaleEntityException] rather than silently
-     * re-creating a deleted row.
-     */
-    private fun updateOrInsert(id: Id, entity: IdentifiableEntityId): Id {
-        val mapping = writableMapping()
-        val updatedRows = updateEntity(id, entity, mapping)
-        return when {
-            updatedRows > 0 -> id
-            mapping.idIsCallerAssigned -> insertEntity(entity, mapping)
-            else -> throw StaleEntityException(table.tableName, id)
-        }
+        } ?: throw IllegalArgumentException("Unknown sortBy column '$name' for table ${table.tableName}")
     }
 
     private fun insertEntity(
         entity: IdentifiableEntityId,
-        mapping: WritableEntityMapping<Id, IdentifiableEntityId> = writableMapping()
-    ): Id =
-        table.insertAndGetId { insertStatement ->
-            mapping.writeInsert(insertStatement, entity)
-        }.value
+        mapping: WritableEntityMapping<Id, IdentifiableEntityId>,
+    ): IdentifiableEntityId {
+        val statement = table.insert { mapping.writeInsert(it, entity) }
+        val row = checkNotNull(statement.resultedValues?.singleOrNull()) {
+            "Insert into ${table.tableName} did not return a row"
+        }
+        return readInserted(row)
+    }
+
+    private fun readInserted(row: ResultRow): IdentifiableEntityId {
+        val dialect = TransactionManager.current().db.dialect
+        // Exposed fills columns absent from JDBC generated keys from the insert arguments.
+        // PostgreSQL requests the full database row for an auto-increment insert.
+        val returnsAllColumns = dialect is PostgreSQLDialect || table.columns.singleOrNull() == table.id
+        if (returnsAllColumns && table.id.columnType.isAutoInc && table.columns.all { row.hasValue(it) }) {
+            return map(row)
+        }
+        return reload(row[table.id].value)
+    }
+
+    private fun reload(id: Id): IdentifiableEntityId =
+        findById(id) ?: error("Entity with id=$id could not be loaded after persistence")
 
     private fun updateEntity(
         id: Id,

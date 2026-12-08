@@ -151,6 +151,10 @@ Read by `database { fromConfiguration() }`. Required: `database.url`, `database.
 | `database.pool.connectionTimeout` | long (ms) | |
 | `database.pool.idleTimeout` | long (ms) | |
 | `database.pool.maxLifetime` | long (ms) | |
+| `database.pool.poolName` | string | Names the Hikari pool (default: `katalyst-pool`). |
+| `database.pool.leakDetectionThreshold` | long (ms) | Logs suspected connection leaks after this interval (default: 0, off). |
+| `database.pool.keepaliveTime` | long (ms) | Checks idle connections at this interval (default: 0, off). |
+| `database.pool.validationTimeout` | long (ms) | Bounds connection validation (default: the lesser of 5000 ms and the connection timeout). |
 | `database.autoCommit` | boolean | |
 | `database.transactionIsolation` | string | JDBC isolation level name. |
 

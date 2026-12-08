@@ -2,7 +2,9 @@ package io.github.darkryh.katalyst.migrations.runner
 
 import io.github.darkryh.katalyst.database.DatabaseFactory
 import io.github.darkryh.katalyst.migrations.KatalystMigration
+import io.github.darkryh.katalyst.migrations.sql.SqlMigration
 import io.github.darkryh.katalyst.migrations.internal.MigrationHistoryTable
+import io.github.darkryh.katalyst.migrations.internal.withMigrationLock
 import io.github.darkryh.katalyst.migrations.options.MigrationOptions
 import io.github.darkryh.katalyst.migrations.telemetry.MigrationTelemetry
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
@@ -28,7 +30,16 @@ class MigrationRunner(
             logger.info("No migrations discovered")
             return
         }
-        validateMigrations(migrations).throwIfInvalid()
+        val errors = mutableListOf<String>()
+        collectMigrationDefinitionErrors(migrations, errors)
+        MigrationValidationResult(errors).throwIfInvalid()
+        withMigrationLock(databaseFactory, options.staleLockTimeout) { runLocked(migrations) }
+    }
+
+    private fun runLocked(migrations: List<KatalystMigration>) {
+        migrations.filter { it !is SqlMigration && it.checksum == it.id }.forEach {
+            logger.warn("[{}] checksum defaults to id; override it to detect migration drift", it.id)
+        }
 
         val historyTable = MigrationHistoryTable(options.schemaTable)
 
@@ -74,6 +85,18 @@ class MigrationRunner(
             val duration = try {
                 executeMigration(historyTable, migration)
             } catch (error: Exception) {
+                val concurrent = try {
+                    loadApplied(historyTable)[migration.id]
+                } catch (historyError: Exception) {
+                    if (historyError !== error) error.addSuppressed(historyError)
+                    null
+                }
+                if (concurrent?.status == STATUS_SUCCESS && migration.matchesChecksum(concurrent.checksum)) {
+                    applied[migration.id] = concurrent
+                    MigrationTelemetry.end(statusChanged = true)
+                    logger.info("{} Already applied according to reloaded history", context)
+                    return@forEach
+                }
                 MigrationTelemetry.recordFailure(migration.id, error.message)
                 logger.error("{} Migration failed: {}", context, error.message)
                 if (migration.blocking && options.stopOnFailure) {
@@ -216,7 +239,9 @@ class MigrationRunner(
 
     private fun matchesTarget(migration: KatalystMigration): Boolean {
         val target = options.targetVersion ?: return true
-        return compareMigrationKeys(migration.id, target) <= 0
+        val parsedTarget = target.takeWhile { it.isDigit() }.toLongOrNull()
+        return if (parsedTarget != null) migration.version <= parsedTarget
+        else migration.version != Long.MAX_VALUE || compareMigrationKeys(migration.id, target) <= 0
     }
 
     private fun shouldRun(
@@ -224,7 +249,7 @@ class MigrationRunner(
         applied: Map<String, AppliedMigration>
     ): Boolean {
         val alreadyApplied = applied[migration.id] ?: return true
-        if (alreadyApplied.checksum != migration.checksum) {
+        if (!migration.matchesChecksum(alreadyApplied.checksum)) {
             error(
                 "Checksum mismatch for migration ${migration.id}. " +
                     "Database has ${alreadyApplied.checksum} but code ships ${migration.checksum}"
@@ -279,12 +304,15 @@ class MigrationRunner(
         val migrationsById = migrations.associateBy { it.id }
         applied.forEach { (id, appliedMigration) ->
             val current = migrationsById[id] ?: return@forEach
-            if (appliedMigration.checksum != current.checksum) {
+            if (!current.matchesChecksum(appliedMigration.checksum)) {
                 errors += "Checksum mismatch for migration $id. " +
                     "Database has ${appliedMigration.checksum} but code ships ${current.checksum}"
             }
         }
     }
+
+    private fun KatalystMigration.matchesChecksum(stored: String?): Boolean =
+        stored == checksum || (this is SqlMigration && stored == legacyChecksum)
 
     private fun loadApplied(table: MigrationHistoryTable): Map<String, AppliedMigration> =
         transaction(databaseFactory.database) {

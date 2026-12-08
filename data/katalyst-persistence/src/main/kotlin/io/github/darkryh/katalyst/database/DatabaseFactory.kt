@@ -6,6 +6,7 @@ import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.database.DatabaseFactory.Companion.create
 import org.jetbrains.annotations.TestOnly
+import org.jetbrains.exposed.v1.core.DatabaseConfig as ExposedDatabaseConfig
 import org.jetbrains.exposed.v1.core.Schema
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -15,6 +16,8 @@ import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.vendors.currentDialectMetadata
 import org.slf4j.LoggerFactory
+import java.sql.Connection
+import java.sql.DriverManager
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -75,6 +78,11 @@ class DatabaseFactory private constructor(
      */
     fun createSqlExecutor(): SqlExecutor = ManagedSqlExecutor(dataSource)
 
+    /** Opens a dedicated JDBC session for infrastructure locks held across pooled transactions. */
+    @KatalystInternalApi
+    fun openDedicatedConnection(): Connection =
+        DriverManager.getConnection(dataSource.jdbcUrl, dataSource.username, dataSource.password)
+
     /** Returns connection-pool cardinalities without exposing the datasource. */
     fun poolSnapshot(): DatabasePoolSnapshot {
         val pool = dataSource.hikariPoolMXBean
@@ -114,6 +122,10 @@ class DatabaseFactory private constructor(
                 connectionTimeout = config.connectionTimeout
                 idleTimeout = config.idleTimeout
                 maxLifetime = config.maxLifetime
+                poolName = config.poolName
+                leakDetectionThreshold = config.leakDetectionThreshold
+                keepaliveTime = config.keepaliveTime
+                validationTimeout = config.validationTimeout
                 isAutoCommit = config.autoCommit
                 transactionIsolation = config.transactionIsolation
 
@@ -136,7 +148,12 @@ class DatabaseFactory private constructor(
             logger.info("HikariDataSource created successfully")
 
             // Create Exposed Database instance
-            val database = Database.connect(dataSource)
+            val database = try {
+                Database.connect(dataSource, databaseConfig = ExposedDatabaseConfig { defaultMaxAttempts = 1 })
+            } catch (failure: Throwable) {
+                dataSource.close()
+                throw failure
+            }
             logger.info("Exposed Database connected successfully")
             return DatabaseFactory(database, dataSource)
         }

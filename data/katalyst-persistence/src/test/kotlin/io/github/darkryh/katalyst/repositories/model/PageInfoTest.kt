@@ -17,6 +17,16 @@ import kotlin.test.assertTrue
 class PageInfoTest {
 
     @Test
+    fun `large item totals and page counts do not overflow`() {
+        val page = PageInfo(limit = 1, offset = Int.MAX_VALUE, total = Long.MAX_VALUE)
+        assertEquals(Long.MAX_VALUE, page.totalLong)
+        assertEquals(Long.MAX_VALUE, page.totalPagesLong)
+        assertEquals(Int.MAX_VALUE, page.total)
+        assertEquals(Int.MAX_VALUE, page.totalPages)
+        assertEquals(true, page.hasNextPage)
+    }
+
+    @Test
     fun `currentPage should be 1 for first page`() {
         // Given
         val pageInfo = PageInfo(limit = 10, offset = 0, total = 100)

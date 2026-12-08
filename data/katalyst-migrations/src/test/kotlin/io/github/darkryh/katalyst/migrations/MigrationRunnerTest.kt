@@ -1,5 +1,13 @@
 package io.github.darkryh.katalyst.migrations
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import io.github.darkryh.katalyst.migrations.sql.SqlMigration
+import io.github.darkryh.katalyst.migrations.internal.MigrationHistoryTable
+import io.github.darkryh.katalyst.migrations.util.legacyHashStatements
+import org.slf4j.LoggerFactory
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.database.DatabaseFactory
 import io.github.darkryh.katalyst.migrations.options.MigrationOptions
@@ -211,6 +219,94 @@ class MigrationRunnerTest {
         assertEquals(1, report.count)
         assertEquals("dry_run_pending", report.pending.single().id)
         assertFalse(migration.executed)
+    }
+
+    @Test
+    fun `reloads successful matching history after a migration reports failure`() {
+        val history = MigrationHistoryTable(MigrationOptions().schemaTable)
+        val migration = object : KatalystMigration {
+            override val id = "concurrent_winner"
+            override val checksum = "revision_1"
+            override val transactional = false
+
+            override fun up() {
+                // Simulate a runner outside the lock protocol recording a committed success.
+                val winningId = id
+                val winningChecksum = checksum
+                transaction(databaseFactory.database) {
+                    history.insert {
+                        it[migrationId] = winningId
+                        it[history.checksum] = winningChecksum
+                        it[executionTimeMs] = 0
+                        it[executedAtEpochMs] = 0
+                        it[status] = "SUCCESS"
+                    }
+                }
+                error("Migration outcome was not acknowledged")
+            }
+        }
+        val runner = MigrationRunner(databaseFactory, MigrationOptions())
+        runner.runMigrations(listOf(migration))
+        assertEquals(MigrationState.APPLIED, runner.status(listOf(migration)).migrations.single().state)
+    }
+
+    @Test
+    fun `legacy SQL checksum is accepted without rewriting history`() {
+        val statements = listOf("CREATE TABLE legacy_payload (id INT PRIMARY KEY)", "INSERT INTO legacy_payload VALUES (1)")
+        val migration = object : SqlMigration() {
+            override val id = "legacy"
+            override fun statements(): List<String> = statements
+        }
+        val runner = MigrationRunner(databaseFactory, MigrationOptions())
+        val legacy = legacyHashStatements(statements)
+
+        runner.runMigrations(listOf(migration))
+        assertEquals(migration.checksum, runner.status(listOf(migration)).migrations.single().checksumDb)
+        transaction(databaseFactory.database) {
+            exec("UPDATE katalyst_schema_migrations SET checksum = '$legacy' WHERE migration_id = 'legacy'")
+        }
+
+        assertTrue(runner.validateMigrations(listOf(migration)).valid)
+        runner.runMigrations(listOf(migration))
+        assertEquals(legacy, runner.status(listOf(migration)).migrations.single().checksumDb)
+    }
+
+    @Test
+    fun `each default checksum emits one warning during a run`() {
+        val logger = LoggerFactory.getLogger(MigrationRunner::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            val default = RecordingMigration("with_default")
+            val explicit = object : KatalystMigration {
+                override val id = "with_explicit"
+                override val checksum = "revision_1"
+                override fun up() = Unit
+            }
+            MigrationRunner(databaseFactory, MigrationOptions()).runMigrations(listOf(default, explicit))
+            val warnings = appender.list.filter { it.level == Level.WARN && "checksum defaults to id" in it.formattedMessage }
+            assertEquals(1, warnings.size)
+            assertTrue("with_default" in warnings.single().formattedMessage)
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `target includes the whole boundary version and respects explicit versions`() {
+        val boundary = RecordingMigration("2_boundary")
+        var explicitRan = false
+        val explicit = object : KatalystMigration {
+            override val id = "99_out_of_order"
+            override val version = 1L
+            override fun up() { explicitRan = true }
+        }
+        val later = RecordingMigration("3_later")
+        MigrationRunner(databaseFactory, MigrationOptions(targetVersion = "2")).runMigrations(listOf(boundary, explicit, later))
+        assertTrue(boundary.executed)
+        assertTrue(explicitRan)
+        assertFalse(later.executed)
     }
 
     @Test

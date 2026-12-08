@@ -26,6 +26,18 @@ class DatabaseConfigurationBuilder internal constructor(
     var connectionTimeout: Long = DEFAULT_CONNECTION_TIMEOUT
     var idleTimeout: Long = DEFAULT_IDLE_TIMEOUT
     var maxLifetime: Long = DEFAULT_MAX_LIFETIME
+    private var configuredValidationTimeout: Long? = null
+
+    /** Bounds connection validation, defaulting to 5000 ms capped at the connection timeout. */
+    var validationTimeout: Long
+        get() = configuredValidationTimeout ?: minOf(5_000L, connectionTimeout)
+        set(value) { configuredValidationTimeout = value }
+    /** Checks idle connections at this interval (default: 0, off). */
+    var keepaliveTime: Long = 0
+    /** Logs suspected connection leaks after this interval (default: 0, off). */
+    var leakDetectionThreshold: Long = 0
+    /** Names the Hikari pool (default: katalyst-pool). */
+    var poolName: String = "katalyst-pool"
     var autoCommit: Boolean = DEFAULT_AUTO_COMMIT
     var transactionIsolation: String = DEFAULT_TRANSACTION_ISOLATION
 
@@ -60,6 +72,10 @@ class DatabaseConfigurationBuilder internal constructor(
         connectionTimeout = config.longOrNull("$prefix.pool.connectionTimeout") ?: DEFAULT_CONNECTION_TIMEOUT
         idleTimeout = config.longOrNull("$prefix.pool.idleTimeout") ?: DEFAULT_IDLE_TIMEOUT
         maxLifetime = config.longOrNull("$prefix.pool.maxLifetime") ?: DEFAULT_MAX_LIFETIME
+        configuredValidationTimeout = config.longOrNull("$prefix.pool.validationTimeout")
+        keepaliveTime = config.longOrNull("$prefix.pool.keepaliveTime") ?: 0
+        leakDetectionThreshold = config.longOrNull("$prefix.pool.leakDetectionThreshold") ?: 0
+        poolName = config.stringOrNull("$prefix.pool.poolName") ?: "katalyst-pool"
         autoCommit = config.booleanOrNull("$prefix.autoCommit") ?: DEFAULT_AUTO_COMMIT
         transactionIsolation = config.stringOrNull("$prefix.transactionIsolation") ?: DEFAULT_TRANSACTION_ISOLATION
     }
@@ -81,6 +97,10 @@ class DatabaseConfigurationBuilder internal constructor(
             connectionTimeout = connectionTimeout,
             idleTimeout = idleTimeout,
             maxLifetime = maxLifetime,
+            validationTimeout = validationTimeout,
+            keepaliveTime = keepaliveTime,
+            leakDetectionThreshold = leakDetectionThreshold,
+            poolName = poolName,
             autoCommit = autoCommit,
             transactionIsolation = transactionIsolation,
         )

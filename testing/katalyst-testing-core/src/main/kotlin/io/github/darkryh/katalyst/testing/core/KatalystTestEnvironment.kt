@@ -19,6 +19,8 @@ import io.github.darkryh.katalyst.events.EventHandler
 import io.github.darkryh.katalyst.ktor.KtorModule
 import io.github.darkryh.katalyst.testing.core.config.FakeConfigProvider
 import io.github.darkryh.katalyst.testing.core.events.EventProbe
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import kotlin.reflect.KClass
 
 /**
@@ -26,6 +28,7 @@ import kotlin.reflect.KClass
  *
  * Provides access to the active Katalyst container plus the Ktor modules that
  * were discovered during component scanning so tests can install the exact same pipeline.
+ * Environments use process-global state and are not safe to run in parallel.
  */
 class KatalystTestEnvironment internal constructor(
     val options: KatalystDIOptions,
@@ -273,36 +276,48 @@ class KatalystTestEnvironmentBuilder {
             schemaManagement = schemaManagement,
         )
 
-        val nativeContainer = KatalystTestBootstrap.bootstrapContainer(
-            databaseConfig = options.databaseConfig,
-            scanPackages = options.scanPackages,
-            features = options.features,
-            serverConfig = serverConfiguration,
-            allowOverrides = allowOverrides,
-            schemaManagement = options.schemaManagement,
-            beanEngine = options.beanEngine,
-        )
-        if (runPreStartInitializers) {
-            KatalystTestBootstrap.runPreStartInitializers(nativeContainer)
-        }
-        if (runRuntimeReadyInitializers) {
-            KatalystTestBootstrap.runRuntimeReadyInitializers(nativeContainer)
-        }
+        var completed = false
+        try {
+            val nativeContainer = KatalystTestBootstrap.bootstrapContainer(
+                databaseConfig = options.databaseConfig,
+                scanPackages = options.scanPackages,
+                features = options.features,
+                serverConfig = serverConfiguration,
+                allowOverrides = allowOverrides,
+                schemaManagement = options.schemaManagement,
+                beanEngine = options.beanEngine,
+            )
+            if (runPreStartInitializers) {
+                KatalystTestBootstrap.runPreStartInitializers(nativeContainer)
+            }
+            if (runRuntimeReadyInitializers) {
+                KatalystTestBootstrap.runRuntimeReadyInitializers(nativeContainer)
+            }
 
-        val container = KatalystContainerProvider.current()
-        val capturedKtorModules = captureKtorModules(container)
+            val container = KatalystContainerProvider.current()
+            val environment = KatalystTestEnvironment(
+                options = options,
+                container = container,
+                discoveredKtorModules = captureKtorModules(container),
+                shutdownHook = { shutdown(container) },
+            )
+            completed = true
+            return environment
+        } finally {
+            if (!completed) {
+                // Preserve the bootstrap exception if cleanup also fails.
+                runCatching { shutdown(KatalystContainerProvider.currentOrNull()) }
+            }
+        }
+    }
 
-        val shutdownHook = {
-            runCatching { container.getOrNull(DatabaseFactory::class) }.getOrNull()?.close()
+    private fun shutdown(container: KatalystContainer?) {
+        val factory = runCatching { container?.getOrNull(DatabaseFactory::class) }.getOrNull()
+        try {
             KatalystTestBootstrap.stopStandalone()
+        } finally {
+            factory?.close()
         }
-
-        return KatalystTestEnvironment(
-            options = options,
-            container = container,
-            discoveredKtorModules = capturedKtorModules,
-            shutdownHook = shutdownHook
-        )
     }
 
     private fun captureKtorModules(container: KatalystContainer): List<KtorModule> {
@@ -347,7 +362,7 @@ private object KatalystTestBootstrap {
         val method = configurationClass.methods.single {
             it.name == "bootstrapKatalystContainer" && it.parameterTypes.size == 8
         }
-        return method.invoke(
+        return method.invokeUnwrapped(
             null,
             databaseConfig,
             scanPackages,
@@ -371,12 +386,20 @@ private object KatalystTestBootstrap {
     fun stopStandalone() {
         configurationClass.methods.single {
             it.name == "stopKatalystStandalone" && it.parameterTypes.isEmpty()
-        }.invoke(null)
+        }.invokeUnwrapped(null)
     }
 
     private fun invokeNativeContainerFunction(name: String, nativeContainer: Any) {
         configurationClass.methods.single {
             it.name == name && it.parameterTypes.size == 1
-        }.invoke(null, nativeContainer)
+        }.invokeUnwrapped(null, nativeContainer)
     }
 }
+
+
+private fun Method.invokeUnwrapped(receiver: Any?, vararg args: Any?): Any =
+    try {
+        invoke(receiver, *args) ?: Unit
+    } catch (error: InvocationTargetException) {
+        throw error.targetException
+    }

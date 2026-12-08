@@ -74,6 +74,11 @@ class ChecksumsTest {
         assertEquals(hash1, hash2)
     }
 
+    @Test
+    fun `statement boundaries affect checksum`() {
+        assertNotEquals(hashStatements(listOf("ab", "c")), hashStatements(listOf("a", "bc")))
+    }
+
     // ========== MULTIPLE STATEMENTS TESTS ==========
 
     @Test
