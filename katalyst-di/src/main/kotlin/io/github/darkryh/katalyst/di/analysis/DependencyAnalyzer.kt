@@ -312,12 +312,14 @@ class DependencyAnalyzer(
             Serializable::class
         )
 
-        return type.supertypes
-            .map { it.jvmErasure }
+        // Only interfaces survive the filter, and a class's directly declared interfaces are
+        // exactly its interface supertypes, in declaration order, so the JVM's own list answers
+        // this without kotlin-reflect loading the class's Kotlin metadata.
+        return type.java.interfaces
+            .map { it.kotlin }
             .filter { candidate ->
                 candidate != type &&
                     candidate != Any::class &&
-                    candidate.java.isInterface &&
                     candidate !in reserved
             }
     }
