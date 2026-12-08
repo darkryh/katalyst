@@ -4,6 +4,19 @@ import io.github.darkryh.katalyst.events.DomainEvent
 import io.github.darkryh.katalyst.events.EventHandler
 import io.github.darkryh.katalyst.events.EventMetadata
 import io.github.darkryh.katalyst.events.bus.exception.EventPublishingException
+import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import java.util.concurrent.Executors
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -32,6 +45,110 @@ import kotlin.test.*
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ApplicationEventBusTest {
+
+    @Test
+    fun `synchronous handlers run sequentially and local cancellation is a failure`() = runTest {
+        val calls = mutableListOf<String>()
+        val bus = ApplicationEventBus()
+        bus.register(object : EventHandler<TestEvent> {
+            override val eventType = TestEvent::class
+            override suspend fun handle(event: TestEvent) {
+                calls += "first-start"
+                delay(10)
+                calls += "first-end"
+                throw kotlinx.coroutines.CancellationException("local")
+            }
+        })
+        bus.register(object : EventHandler<TestEvent> {
+            override val eventType = TestEvent::class
+            override suspend fun handle(event: TestEvent) { calls += "second" }
+        })
+        assertFailsWith<EventPublishingException> { bus.publish(TestEvent("test")) }
+        assertEquals(listOf("first-start", "first-end", "second"), calls)
+    }
+
+    @Test
+    fun `publisher cancellation escapes without reporting handler failure`() = runTest {
+        val entered = CompletableDeferred<Unit>()
+        val escaped = CompletableDeferred<Throwable>()
+        val interceptor = CountingInterceptor()
+        val bus = ApplicationEventBus(interceptors = listOf(interceptor))
+        bus.register(handler {
+            entered.complete(Unit)
+            awaitCancellation()
+        })
+        val publisher = launch {
+            try {
+                bus.publish(TestEvent("test"))
+                escaped.complete(AssertionError("publish returned normally"))
+            } catch (failure: Throwable) {
+                escaped.complete(failure)
+                throw failure
+            }
+        }
+
+        entered.await()
+        publisher.cancel(CancellationException("publisher cancelled"))
+        publisher.join()
+        assertEquals("publisher cancelled", assertIs<CancellationException>(escaped.await()).message)
+        assertEquals(0, interceptor.afterPublishCount)
+    }
+
+    @Test
+    fun `handler timeout is reported as a handler failure`() = runTest {
+        val bus = ApplicationEventBus()
+        bus.register(handler { withTimeout(10) { awaitCancellation() } })
+        val failure = assertFailsWith<EventPublishingException> { bus.publish(TestEvent("test")) }
+        assertIs<TimeoutCancellationException>(failure.failures.single().exception)
+    }
+
+    @Test
+    fun `handler self cancellation is isolated from the publisher`() = runTest {
+        val bus = ApplicationEventBus()
+        val survivor = SpyEventHandler()
+        bus.register(handler { currentCoroutineContext().cancel(CancellationException("self cancelled")) })
+        bus.register(survivor)
+
+        val failure = assertFailsWith<EventPublishingException> { bus.publish(TestEvent("test")) }
+        assertEquals("self cancelled", assertIs<CancellationException>(failure.failures.single().exception).message)
+        assertEquals(1, survivor.invocationCount)
+        yield() // The publisher remains active after the failed delivery.
+    }
+
+    @Test
+    fun `transaction handlers never overlap or switch away from publisher dispatcher`() = runTest {
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            withContext(dispatcher + TransactionEventContext()) {
+                val publisherThread = Thread.currentThread()
+                val bus = ApplicationEventBus()
+                var inFlight = 0
+                var peak = 0
+                var completed = 0
+                repeat(3) {
+                    bus.register(handler {
+                        assertSame(dispatcher, currentCoroutineContext()[ContinuationInterceptor])
+                        assertSame(publisherThread, Thread.currentThread())
+                        peak = maxOf(peak, ++inFlight)
+                        yield()
+                        assertSame(publisherThread, Thread.currentThread())
+                        inFlight--
+                        completed++
+                    })
+                }
+                for (mode in listOf(EventHandlingMode.SYNC_BEFORE_COMMIT, EventHandlingMode.ASYNC_AFTER_COMMIT)) {
+                    bus.configureHandlers(EventHandlerConfig(TestEvent::class.qualifiedName!!, mode))
+                    bus.publish(TestEvent("test"))
+                }
+                assertEquals(6, completed)
+                assertEquals(1, peak)
+            }
+        }
+    }
+
+    private fun handler(block: suspend () -> Unit): EventHandler<TestEvent> = object : EventHandler<TestEvent> {
+        override val eventType = TestEvent::class
+        override suspend fun handle(event: TestEvent) = block()
+    }
 
     // ========== HANDLER REGISTRATION TESTS ==========
 
@@ -168,47 +285,35 @@ class ApplicationEventBusTest {
     // ========== ASYNC HANDLER EXECUTION TESTS ==========
 
     @Test
-    fun `publish should execute handlers asynchronously`() = runTest {
+    fun `publish waits for a synchronous handler to finish`() = runTest {
         // Given
         val bus = ApplicationEventBus()
         val handler = DelayedEventHandler(delayMs = 50)
         bus.register(handler)
 
-        val startTime = System.currentTimeMillis()
-
         // When
         bus.publish(TestEvent("test"))
 
         // Then
-        val duration = System.currentTimeMillis() - startTime
-        assertTrue(duration >= 50, "Handler should execute with delay")
+        assertEquals(50, testScheduler.currentTime, "Handler delay should be awaited")
         assertEquals(1, handler.invocationCount)
     }
 
     @Test
     fun `publish should execute multiple handlers in parallel`() = runTest {
         // Given
-        val bus = ApplicationEventBus()
-        val handler1 = DelayedEventHandler(delayMs = 100)
-        val handler2 = DelayedEventHandler(delayMs = 100)
-        val handler3 = DelayedEventHandler(delayMs = 100)
-
-        bus.register(handler1)
-        bus.register(handler2)
-        bus.register(handler3)
-
-        val startTime = System.currentTimeMillis()
-
-        // When
-        bus.publish(TestEvent("test"))
-
-        // Then
-        val duration = System.currentTimeMillis() - startTime
-        // If sequential: 300ms+, if parallel: ~100ms
-        assertTrue(duration < 250, "Handlers should execute in parallel, took ${duration}ms")
-        assertEquals(1, handler1.invocationCount)
-        assertEquals(1, handler2.invocationCount)
-        assertEquals(1, handler3.invocationCount)
+        val bus = ApplicationEventBus(kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
+        bus.configureHandlers(EventHandlerConfig(TestEvent::class.qualifiedName!!, EventHandlingMode.ASYNC_AFTER_COMMIT))
+        val allEntered = CompletableDeferred<Unit>()
+        var entered = 0
+        repeat(3) {
+            bus.register(handler {
+                if (++entered == 3) allEntered.complete(Unit)
+                allEntered.await()
+            })
+        }
+        withTimeout(1000) { bus.publish(TestEvent("test")) }
+        assertEquals(3, entered)
     }
 
     // ========== ERROR HANDLING TESTS ==========

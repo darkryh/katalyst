@@ -1,6 +1,9 @@
 package io.github.darkryh.katalyst.events.bus.deduplication
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
@@ -17,6 +20,52 @@ import kotlin.test.assertTrue
  */
 @DisplayName("Event Deduplication Store Tests")
 class EventDeduplicationStoreTest {
+
+    @Test
+    fun `claims exclude concurrent deliveries and can be released`() = runTest {
+        val store = InMemoryEventDeduplicationStore(maxEntries = 1)
+        assertTrue(store.tryClaim("a"))
+        assertFalse(store.tryClaim("a"))
+        store.markAsPublished("other")
+        assertFalse(store.tryClaim("a"))
+        store.releaseClaim("a")
+        assertTrue(store.tryClaim("a"))
+    }
+
+    @Test
+    fun `only one concurrent claimant succeeds`() = runTest {
+        val store = InMemoryEventDeduplicationStore()
+        val results = (1..100).map { async(Dispatchers.Default) { store.tryClaim("same") } }.awaitAll()
+        assertEquals(1, results.count { it })
+    }
+
+    @Test
+    fun `capacity first evicts every expired timestamp even out of insertion order`() = runTest {
+        val store = InMemoryEventDeduplicationStore(maxEntries = 3, retentionMillis = 10)
+        store.markAsPublished("fresh-first", 99)
+        store.markAsPublished("expired-one", 30)
+        store.markAsPublished("expired-two", 20)
+        store.markAsPublished("new", 100)
+        assertEquals(2, store.getPublishedCount())
+        assertTrue(store.isEventPublished("fresh-first"))
+        assertTrue(store.isEventPublished("new"))
+        assertFalse(store.isEventPublished("expired-one"))
+        assertFalse(store.isEventPublished("expired-two"))
+    }
+
+    @Test
+    fun `refresh replaces the timestamp and moves the id to the end of insertion order`() = runTest {
+        val store = InMemoryEventDeduplicationStore(maxEntries = 2, retentionMillis = 100)
+        store.markAsPublished("refreshed", 1)
+        store.markAsPublished("oldest-insertion", 80)
+        store.markAsPublished("refreshed", 60)
+        assertEquals(0, store.deletePublishedBefore(60))
+        store.markAsPublished("new", 81)
+        assertFalse(store.isEventPublished("oldest-insertion"))
+        assertTrue(store.isEventPublished("refreshed"))
+        assertEquals(1, store.deletePublishedBefore(61))
+        assertFalse(store.isEventPublished("refreshed"))
+    }
 
     @Nested
     @DisplayName("InMemoryEventDeduplicationStore Tests")

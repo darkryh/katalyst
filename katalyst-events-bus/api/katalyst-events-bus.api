@@ -189,10 +189,14 @@ public abstract interface class io/github/darkryh/katalyst/events/bus/deduplicat
 	public abstract fun isEventPublished (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun markAsPublished (Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun markAsPublished$default (Lio/github/darkryh/katalyst/events/bus/deduplication/EventDeduplicationStore;Ljava/lang/String;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun releaseClaim (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun tryClaim (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/github/darkryh/katalyst/events/bus/deduplication/EventDeduplicationStore$DefaultImpls {
 	public static synthetic fun markAsPublished$default (Lio/github/darkryh/katalyst/events/bus/deduplication/EventDeduplicationStore;Ljava/lang/String;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun releaseClaim (Lio/github/darkryh/katalyst/events/bus/deduplication/EventDeduplicationStore;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun tryClaim (Lio/github/darkryh/katalyst/events/bus/deduplication/EventDeduplicationStore;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/github/darkryh/katalyst/events/bus/deduplication/InMemoryEventDeduplicationStore : io/github/darkryh/katalyst/events/bus/deduplication/EventDeduplicationStore {
@@ -203,6 +207,8 @@ public final class io/github/darkryh/katalyst/events/bus/deduplication/InMemoryE
 	public fun getPublishedCount (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun isEventPublished (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun markAsPublished (Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun releaseClaim (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun tryClaim (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/github/darkryh/katalyst/events/bus/deduplication/NoOpEventDeduplicationStore : io/github/darkryh/katalyst/events/bus/deduplication/EventDeduplicationStore {
@@ -211,6 +217,8 @@ public final class io/github/darkryh/katalyst/events/bus/deduplication/NoOpEvent
 	public fun getPublishedCount (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun isEventPublished (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun markAsPublished (Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun releaseClaim (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun tryClaim (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/github/darkryh/katalyst/events/bus/exception/EventPublishingException : java/lang/Exception {

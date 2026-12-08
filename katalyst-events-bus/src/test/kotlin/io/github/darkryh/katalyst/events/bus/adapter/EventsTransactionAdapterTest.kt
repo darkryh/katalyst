@@ -13,6 +13,9 @@ import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
 import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.StandardTestDispatcher
+import io.github.darkryh.katalyst.events.bus.deduplication.InMemoryEventDeduplicationStore
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.util.Collections
@@ -162,6 +165,32 @@ class EventsTransactionAdapterTest {
     }
 
     @Test
+    fun `rollback discards staged ids and retry can commit`() = runTest {
+        val event = TestEvent(eventId = "retry-id")
+        val store = InMemoryEventDeduplicationStore()
+        val bus = ApplicationEventBus()
+        var deliveries = 0
+        bus.register(object : EventHandler<TestEvent> {
+            override val eventType = TestEvent::class
+            override suspend fun handle(event: TestEvent) { deliveries++ }
+        })
+        val adapter = EventsTransactionAdapter(bus, deduplicationStore = store)
+        val first = TransactionEventContext()
+        repeat(2) { first.queueEvent(event) }
+        adapter.onPhase(TransactionPhase.BEFORE_COMMIT, first)
+        assertEquals(1, deliveries)
+        assertFalse(store.isEventPublished(event.eventId))
+        adapter.onPhase(TransactionPhase.ON_ROLLBACK, first)
+        assertEquals(0, first.getDeferredCount(adapter))
+
+        val retry = TransactionEventContext().apply { queueEvent(event) }
+        adapter.onPhase(TransactionPhase.BEFORE_COMMIT, retry)
+        assertEquals(2, deliveries)
+        adapter.onPhase(TransactionPhase.AFTER_COMMIT, retry)
+        assertTrue(store.isEventPublished(event.eventId))
+    }
+
+    @Test
     @DisplayName("Should publish pending events")
     fun testPublishPendingEvents() = runTest {
         // Arrange
@@ -172,6 +201,7 @@ class EventsTransactionAdapterTest {
 
         // Act
         adapter.onPhase(TransactionPhase.BEFORE_COMMIT, context.asTransactionEventContext())
+        adapter.onPhase(TransactionPhase.AFTER_COMMIT, context.asTransactionEventContext())
 
         // Assert - verify events were published by checking dedup store marks
         assertTrue(deduplicationStore.isEventPublished("event-1"))
@@ -188,6 +218,7 @@ class EventsTransactionAdapterTest {
 
         // Act
         adapter.onPhase(TransactionPhase.BEFORE_COMMIT, context.asTransactionEventContext())
+        adapter.onPhase(TransactionPhase.AFTER_COMMIT, context.asTransactionEventContext())
 
         // Assert
         assertTrue(deduplicationStore.isEventPublished("event-123"))
@@ -204,6 +235,7 @@ class EventsTransactionAdapterTest {
 
         // Act
         adapter.onPhase(TransactionPhase.BEFORE_COMMIT, context.asTransactionEventContext())
+        adapter.onPhase(TransactionPhase.AFTER_COMMIT, context.asTransactionEventContext())
 
         // Assert
         assertEquals(initialDedupCount + 1, deduplicationStore.getPublishedCount(), "Duplicate event should not add to published count")
@@ -222,6 +254,7 @@ class EventsTransactionAdapterTest {
 
         // Act
         adapter.onPhase(TransactionPhase.BEFORE_COMMIT, context.asTransactionEventContext())
+        adapter.onPhase(TransactionPhase.AFTER_COMMIT, context.asTransactionEventContext())
 
         // Assert - verify based on dedup store marks
         assertTrue(deduplicationStore.isEventPublished("new-event"), "New event should be published")
@@ -238,6 +271,7 @@ class EventsTransactionAdapterTest {
 
         // Act
         adapter.onPhase(TransactionPhase.BEFORE_COMMIT, context.asTransactionEventContext())
+        adapter.onPhase(TransactionPhase.AFTER_COMMIT, context.asTransactionEventContext())
 
         // Assert
         assertEquals(0, context.getPendingEventCount())
@@ -314,6 +348,7 @@ class EventsTransactionAdapterTest {
 
         // Act
         adapter.onPhase(TransactionPhase.BEFORE_COMMIT, context.asTransactionEventContext())
+        adapter.onPhase(TransactionPhase.AFTER_COMMIT, context.asTransactionEventContext())
 
         // Assert - all 3 events should be published to real bus
         // (They're not added to eventBus.publishedEvents since we use realEventBus)
@@ -326,6 +361,7 @@ class EventsTransactionAdapterTest {
     fun testHandleEmptyPendingEvents() = runTest {
         // Act & Assert - should not throw
         adapter.onPhase(TransactionPhase.BEFORE_COMMIT, context.asTransactionEventContext())
+        adapter.onPhase(TransactionPhase.AFTER_COMMIT, context.asTransactionEventContext())
         assertEquals(0, eventBus.publishedEvents.size)
     }
 
@@ -381,6 +417,7 @@ class EventsTransactionAdapterTest {
 
         // Act
         adapter.onPhase(TransactionPhase.BEFORE_COMMIT, context.asTransactionEventContext())
+        adapter.onPhase(TransactionPhase.AFTER_COMMIT, context.asTransactionEventContext())
 
         // Assert
         assertTrue(deduplicationStore.isEventPublished("event-1"))
@@ -400,6 +437,7 @@ class EventsTransactionAdapterTest {
 
         // Act
         adapter.onPhase(TransactionPhase.BEFORE_COMMIT, context.asTransactionEventContext())
+        adapter.onPhase(TransactionPhase.AFTER_COMMIT, context.asTransactionEventContext())
 
         // Assert
         assertEquals(initialCount, deduplicationStore.getPublishedCount(), "Count should not change for skipped duplicates")
@@ -425,6 +463,67 @@ class EventsTransactionAdapterTest {
             // Expected - validation failed before any publish attempt
             assertEquals(0, eventBus.publishedEvents.size)
         }
+    }
+
+    @Test
+    fun `concurrent async publishes of the same id deliver once`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val bus = ApplicationEventBus(dispatcher)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var deliveries = 0
+        bus.register(object : EventHandler<TestEvent> {
+            override val eventType = TestEvent::class
+            override suspend fun handle(event: TestEvent) {
+                deliveries++
+                entered.complete(Unit)
+                release.await()
+            }
+        })
+        bus.configureHandlers(EventHandlerConfig(TestEvent::class.qualifiedName!!, EventHandlingMode.ASYNC_AFTER_COMMIT))
+        val store = InMemoryEventDeduplicationStore()
+        val adapter = EventsTransactionAdapter(bus, deduplicationStore = store)
+
+        suspend fun publish() {
+            val attempt = TransactionEventContext().apply { queueEvent(TestEvent(eventId = "same-id")) }
+            adapter.onPhase(TransactionPhase.BEFORE_COMMIT, attempt)
+            adapter.onPhase(TransactionPhase.AFTER_COMMIT, attempt)
+        }
+
+        val first = async { publish() }
+        entered.await()
+        val duplicate = async { publish() }
+        try {
+            kotlinx.coroutines.withTimeout(1000) { duplicate.await() }
+            assertEquals(1, deliveries)
+        } finally {
+            release.complete(Unit)
+        }
+        first.await()
+        assertTrue(store.isEventPublished("same-id"))
+    }
+
+    @Test
+    fun `failed async delivery releases its claim for a later publish`() = runTest {
+        val bus = ApplicationEventBus(StandardTestDispatcher(testScheduler))
+        var deliveries = 0
+        bus.register(object : EventHandler<TestEvent> {
+            override val eventType = TestEvent::class
+            override suspend fun handle(event: TestEvent) {
+                if (++deliveries == 1) error("first delivery failed")
+            }
+        })
+        bus.configureHandlers(EventHandlerConfig(TestEvent::class.qualifiedName!!, EventHandlingMode.ASYNC_AFTER_COMMIT))
+        val store = InMemoryEventDeduplicationStore()
+        val adapter = EventsTransactionAdapter(bus, deduplicationStore = store)
+
+        repeat(2) {
+            val attempt = TransactionEventContext().apply { queueEvent(TestEvent(eventId = "retry-async")) }
+            adapter.onPhase(TransactionPhase.BEFORE_COMMIT, attempt)
+            adapter.onPhase(TransactionPhase.AFTER_COMMIT, attempt)
+            assertEquals(it == 1, store.isEventPublished("retry-async"))
+        }
+        assertEquals(2, deliveries)
     }
 
     @Test

@@ -11,6 +11,8 @@ import org.openjdk.jmh.annotations.Scope
 import org.openjdk.jmh.annotations.Setup
 import org.openjdk.jmh.annotations.State
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import org.openjdk.jmh.annotations.Threads
 
 /**
  * Real JMH microbenchmarks for the dedup-store hot paths (Phase 4). Run with
@@ -24,23 +26,29 @@ import java.util.concurrent.TimeUnit
 open class DedupStoreJmhBenchmark {
 
     private lateinit var store: InMemoryEventDeduplicationStore
-    private var counter = 0L
+    private val counter = AtomicLong()
 
     @Setup(Level.Iteration)
     fun setup() {
-        store = InMemoryEventDeduplicationStore(maxEntries = 2_000_000)
-        counter = 0
+        store = InMemoryEventDeduplicationStore(maxEntries = 10_000)
+        counter.set(0)
         // Pre-populate for the lookup benchmark.
         runBlocking { repeat(10_000) { i -> store.markAsPublished("seed-$i") } }
     }
 
     @Benchmark
     fun markAsPublished(): Unit = runBlocking {
-        store.markAsPublished("e-${counter++}")
+        store.markAsPublished("e-${counter.getAndIncrement()}")
+    }
+
+    @Benchmark
+    @Threads(4)
+    fun contendedAtCapacity(): Unit = runBlocking {
+        store.markAsPublished("contended-${counter.getAndIncrement()}")
     }
 
     @Benchmark
     fun isEventPublishedHit(): Boolean = runBlocking {
-        store.isEventPublished("seed-${counter++ % 10_000}")
+        store.isEventPublished("seed-${counter.getAndIncrement() % 10_000}")
     }
 }

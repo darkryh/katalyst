@@ -12,6 +12,8 @@ import io.github.darkryh.katalyst.transactions.adapter.TransactionAdapter
 import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
 import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 
 /**
@@ -154,9 +156,10 @@ class EventsTransactionAdapter(
 
         // Publish SYNC_BEFORE_COMMIT events (failures bubble up and rollback transaction)
         var publishedCount = 0
+        val staged = mutableSetOf<String>()
         for (event in syncEvents) {
             // Check deduplication store
-            if (deduplicationStore.isEventPublished(event.eventId)) {
+            if (event.eventId in staged || deduplicationStore.isEventPublished(event.eventId)) {
                 logger.warn(
                     "Duplicate event detected and skipped: {} (eventId: {})",
                     event::class.simpleName,
@@ -173,7 +176,8 @@ class EventsTransactionAdapter(
 
             // Let exceptions bubble up - this will cause transaction rollback
             eventBus.publish(event)
-            deduplicationStore.markAsPublished(event.eventId)
+            staged.add(event.eventId)
+            context.defer(this, StagedEventId(event.eventId))
             publishedCount++
 
             logger.debug("SYNC event published successfully: {}", event::class.simpleName)
@@ -195,7 +199,9 @@ class EventsTransactionAdapter(
      * This provides eventual consistency with decoupled systems.
      */
     private suspend fun publishAsyncAfterCommitEvents(context: TransactionEventContext) {
-        val asyncEventsForAfterCommit = context.drainDeferred(this).filterIsInstance<DomainEvent>()
+        val deferred = context.drainDeferred(this)
+        deferred.filterIsInstance<StagedEventId>().forEach { deduplicationStore.markAsPublished(it.id) }
+        val asyncEventsForAfterCommit = deferred.filterIsInstance<DomainEvent>()
         if (asyncEventsForAfterCommit.isEmpty()) {
             logger.trace("No async events to publish after transaction commit")
             return
@@ -207,7 +213,7 @@ class EventsTransactionAdapter(
 
         for (event in asyncEventsForAfterCommit) {
             // Check deduplication store
-            if (deduplicationStore.isEventPublished(event.eventId)) {
+            if (!deduplicationStore.tryClaim(event.eventId)) {
                 logger.warn(
                     "Duplicate async event detected and skipped: {} (eventId: {})",
                     event::class.simpleName,
@@ -228,9 +234,15 @@ class EventsTransactionAdapter(
                 publishedCount++
 
                 logger.debug("ASYNC event published successfully: {}", event::class.simpleName)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                withContext(NonCancellable) {
+                    try {
+                        deduplicationStore.releaseClaim(event.eventId)
+                    } catch (releaseFailure: Exception) {
+                        if (releaseFailure !== e) e.addSuppressed(releaseFailure)
+                    }
+                }
+                if (e is CancellationException || e !is Exception) throw e
                 failedCount++
                 logger.error(
                     "Failed to publish async event {} (eventId: {}): {} - Handler failures are isolated and don't rollback",
@@ -282,3 +294,5 @@ class EventsTransactionAdapter(
         logger.debug("Finished discarding pending events")
     }
 }
+
+private data class StagedEventId(val id: String)

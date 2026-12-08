@@ -123,6 +123,7 @@ class Phase1IntegrationTests {
         val strictAdapter = EventsTransactionAdapter(eventBus, validator, dedupStore)
         strictAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context)
         strictAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context)
+        strictAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context)
 
         // Assert
         assertTrue(dedupStore.isEventPublished(order.eventId))
@@ -172,6 +173,7 @@ class Phase1IntegrationTests {
         context.queueEvent(order)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context)
+        testAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context)
 
         assertTrue(dedupStore.isEventPublished(eventId), "Event should be marked as published after first attempt")
         assertEquals(0, context.getPendingEventCount())
@@ -208,6 +210,7 @@ class Phase1IntegrationTests {
         // Act - Simulate full transaction lifecycle
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context)
+        testAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context)
 
         // Assert
         assertEquals(3, dedupStore.getPublishedCount(), "All 3 events should be published")
@@ -238,6 +241,7 @@ class Phase1IntegrationTests {
         // Act
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context2)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context2)
+        testAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context2)
 
         // Assert
         assertEquals(3, dedupStore.getPublishedCount(), "2 old + 1 new = 3 total")
@@ -288,6 +292,7 @@ class Phase1IntegrationTests {
         // Act
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context)
+        testAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context)
 
         // Assert - All should be marked as published (even if bus fails during publishing)
         // The adapter logs failures but continues
@@ -311,6 +316,7 @@ class Phase1IntegrationTests {
         val startTime = System.currentTimeMillis()
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context)
+        testAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context)
         val duration = System.currentTimeMillis() - startTime
 
         // Assert
@@ -333,6 +339,7 @@ class Phase1IntegrationTests {
         context1.queueEvent(order)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context1)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context1)
+        testAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context1)
         val count1 = dedupStore.getPublishedCount()
 
         // Attempt 2 (Retry)
@@ -340,6 +347,7 @@ class Phase1IntegrationTests {
         context2.queueEvent(OrderCreatedEvent(eventId = eventId))
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context2)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context2)
+        testAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context2)
         val count2 = dedupStore.getPublishedCount()
 
         // Attempt 3 (Retry again)
@@ -347,6 +355,7 @@ class Phase1IntegrationTests {
         context3.queueEvent(OrderCreatedEvent(eventId = eventId))
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context3)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context3)
+        testAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context3)
         val count3 = dedupStore.getPublishedCount()
 
         // Assert - All retries should not increase published count
@@ -372,6 +381,7 @@ class Phase1IntegrationTests {
         events.forEach { context1.queueEvent(it) }
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context1)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context1)
+        testAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context1)
 
         val countAfterFirst = dedupStore.getPublishedCount()
 
@@ -385,6 +395,7 @@ class Phase1IntegrationTests {
         events.forEach { context2.queueEvent(it) }
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT_VALIDATION, context2)
         testAdapter.onPhase(TransactionPhase.BEFORE_COMMIT, context2)
+        testAdapter.onPhase(TransactionPhase.AFTER_COMMIT, context2)
 
         val countAfterSecond = dedupStore.getPublishedCount()
 
