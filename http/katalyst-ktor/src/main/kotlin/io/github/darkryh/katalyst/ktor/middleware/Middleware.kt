@@ -14,6 +14,7 @@ import io.ktor.server.request.ApplicationRequest
 import io.ktor.server.response.respondText
 import io.ktor.http.HttpStatusCode
 import org.slf4j.LoggerFactory
+import kotlinx.coroutines.CancellationException
 
 private val logger = LoggerFactory.getLogger("Middleware")
 
@@ -117,12 +118,16 @@ class MiddlewareBuilder(val application: Application) {
         val installedMiddlewares = getMiddlewares()
         application.intercept(ApplicationCallPipeline.Plugins) {
             val currentCall = call
+            val entered = mutableListOf<Middleware>()
             try {
                 for (middleware in installedMiddlewares) {
+                    entered.add(middleware)
                     when (val result = middleware.process(currentCall.request)) {
                         MiddlewareResult.Continue -> Unit
                         is MiddlewareResult.Abort -> {
-                            io.github.darkryh.katalyst.ktor.telemetry.HttpTelemetry.recordAbort()
+                            if (application.attributes.contains(io.github.darkryh.katalyst.ktor.telemetry.httpTelemetryEnabled)) {
+                                io.github.darkryh.katalyst.ktor.telemetry.HttpTelemetry.recordAbort()
+                            }
                             currentCall.respondText(
                                 text = result.message,
                                 status = HttpStatusCode.fromValue(result.statusCode)
@@ -138,7 +143,8 @@ class MiddlewareBuilder(val application: Application) {
                     middleware.after(currentCall)
                 }
             } catch (cause: Throwable) {
-                for (middleware in installedMiddlewares.asReversed()) {
+                if (cause is CancellationException) throw cause
+                for (middleware in entered.asReversed()) {
                     if (middleware.onException(currentCall, cause)) {
                         return@intercept
                     }

@@ -4,6 +4,7 @@ import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
+import io.ktor.util.AttributeKey
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -11,7 +12,7 @@ import java.util.concurrent.atomic.AtomicLongArray
 import kotlin.math.ceil
 
 /**
- * Process-global, bounded HTTP request metrics. Written by an always-on pipeline interceptor
+ * Process-global, bounded HTTP request metrics. Written by an optional pipeline interceptor
  * ([installKatalystHttpTelemetry]) and read by the telemetry capturer. Framework-internal
  * (`@KatalystInternalApi`), a pure side-channel that never alters request handling.
  *
@@ -103,13 +104,16 @@ object HttpTelemetry {
     }
 }
 
+internal val httpTelemetryEnabled = AttributeKey<Unit>("katalyst.http.telemetry.enabled")
+
 /**
- * Install the always-on Katalyst HTTP telemetry interceptor on the [Application] pipeline. Wraps the
+ * Install the Katalyst HTTP telemetry interceptor on the [Application] pipeline. Wraps the
  * whole request in the Monitoring phase to record in-flight count, throughput, status-class mix and
  * latency. It only ever reads/records — it re-throws any downstream failure unchanged.
  */
 @KatalystInternalApi
 fun installKatalystHttpTelemetry(application: Application) {
+    application.attributes.put(httpTelemetryEnabled, Unit)
     application.intercept(ApplicationCallPipeline.Monitoring) {
         HttpTelemetry.onStart()
         val startNanos = System.nanoTime()

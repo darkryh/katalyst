@@ -25,6 +25,8 @@ import io.ktor.server.engine.ApplicationEngineFactory
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.EngineConnectorConfig
 import io.ktor.util.logging.KtorSimpleLogger
+import io.ktor.util.AttributeKey
+import io.github.darkryh.katalyst.telemetry.store.TelemetryStore
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,6 +35,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -118,7 +122,70 @@ class KatalystApplicationHotReloadTest {
         )
     }
 
-    private fun boot(probe: ProbeKtorModule): EmbeddedServer<ApplicationEngine, ApplicationEngine.Configuration> {
+    @Test
+    fun `a failed replacement is disposed and subsequent stops tear down the container once`() {
+        val failed = IllegalStateException("replacement configuration failed")
+        val closes = AtomicInteger()
+        val server = boot(ProbeKtorModule { if (it == 2) throw failed }, closes = closes)
+        assertSame(failed, assertFailsWith<IllegalStateException> { server.reload() })
+        assertNotNull(KatalystContainerProvider.currentOrNull())
+        assertEquals(0, closes.get())
+
+        repeat(2) { server.stop(gracePeriodMillis = 0, timeoutMillis = 0) }
+        assertNull(KatalystContainerProvider.currentOrNull())
+        assertEquals(1, closes.get())
+    }
+
+    @Test
+    fun `application configuration failure escapes startup before the engine starts`() {
+        val failed = IllegalStateException("initial configuration failed")
+        launchApplication(ProbeKtorModule { throw failed })
+        applicationThread!!.join(TimeUnit.SECONDS.toMillis(30))
+        assertSame(failed, bootFailure.get())
+        assertEquals(1L, listening.count)
+        assertNull(KatalystContainerProvider.currentOrNull())
+    }
+
+    @Test
+    fun `HTTP instrumentation is absent without the telemetry feature`() = assertTelemetry(null, false)
+
+    @Test
+    fun `HTTP instrumentation is absent when telemetry is disabled`() =
+        assertTelemetry(TelemetryProbeFeature { false }, false)
+
+    @Test
+    fun `HTTP instrumentation is absent when telemetry attachment fails`() =
+        assertTelemetry(TelemetryProbeFeature { error("attach failed") }, false)
+
+    @Test
+    fun `HTTP instrumentation is installed after telemetry attaches`() =
+        assertTelemetry(TelemetryProbeFeature { true }, true)
+
+    private fun assertTelemetry(feature: KatalystFeature?, expected: Boolean) {
+        val installed = AtomicReference<Boolean>()
+        boot(ProbeKtorModule(inspect = { application ->
+            installed.set(application.attributes.contains(AttributeKey<Unit>("katalyst.http.telemetry.enabled")))
+        }), feature)
+        assertEquals(expected, installed.get())
+    }
+
+    private fun boot(
+        probe: ProbeKtorModule,
+        optionalFeature: KatalystFeature? = null,
+        closes: AtomicInteger = AtomicInteger(),
+    ): EmbeddedServer<ApplicationEngine, ApplicationEngine.Configuration> {
+        val embeddedServer = launchApplication(probe, optionalFeature, closes)
+        val reachedEngine = listening.await(60, TimeUnit.SECONDS)
+        bootFailure.get()?.let { throw it }
+        assertTrue(reachedEngine, "the application never reached the engine start")
+        return embeddedServer
+    }
+
+    private fun launchApplication(
+        probe: ProbeKtorModule,
+        optionalFeature: KatalystFeature? = null,
+        closes: AtomicInteger = AtomicInteger(),
+    ): EmbeddedServer<ApplicationEngine, ApplicationEngine.Configuration> {
         val embeddedServer = buildServer()
         server = embeddedServer
 
@@ -129,17 +196,16 @@ class KatalystApplicationHotReloadTest {
                     database(inMemoryDb())
                     beanEngine(TestBeanEngine())
                     engine(embeddedServer)
-                    features { feature(RegistryProbeFeature(probe)) }
+                    features {
+                        feature(RegistryProbeFeature(probe, closes))
+                        optionalFeature?.let { feature(it) }
+                    }
                 }
             }.onFailure(bootFailure::set)
         }, "katalyst-hot-reload-test").apply { isDaemon = true }
 
         applicationThread = thread
         thread.start()
-
-        val reachedEngine = listening.await(60, TimeUnit.SECONDS)
-        bootFailure.get()?.let { throw it }
-        assertTrue(reachedEngine, "the application never reached the engine start")
 
         return embeddedServer
     }
@@ -241,10 +307,14 @@ private class ParkedEngineFactory(
 }
 
 /** Counts how many Ktor `Application` instances Katalyst configured. */
-private class ProbeKtorModule : KtorModule {
+private class ProbeKtorModule(
+    private val inspect: (Application) -> Unit = {},
+    private val onInstall: (Int) -> Unit = {},
+) : KtorModule {
     val installs = AtomicInteger()
     override fun install(application: Application) {
-        installs.incrementAndGet()
+        onInstall(installs.incrementAndGet())
+        inspect(application)
     }
 }
 
@@ -252,12 +322,16 @@ private class ProbeKtorModule : KtorModule {
  * Publishes [probe] the way component scanning publishes a discovered route function: into
  * [KtorModuleRegistry], during bootstrap, after the registries have been reset.
  */
-private class RegistryProbeFeature(private val probe: KtorModule) : KatalystFeature {
+private class RegistryProbeFeature(
+    private val probe: KtorModule,
+    private val closes: AtomicInteger,
+) : KatalystFeature {
     override val id: String = "hot-reload-registry-probe"
 
     override fun provideBeanModules(): List<KatalystBeanModule> = listOf(
         katalystBeanModule {
             single<StartupHook> { RegistryProbeHook(probe) }
+            single<AutoCloseable> { AutoCloseable { closes.incrementAndGet() } }
         }
     )
 }
@@ -268,4 +342,14 @@ private class RegistryProbeHook(private val probe: KtorModule) : StartupHook {
     override suspend fun onStartup() {
         KtorModuleRegistry.register(probe)
     }
+}
+
+
+// Models the optional feature's bean registration contract without starting a telemetry server.
+private class TelemetryProbeFeature(private val attach: () -> Boolean) : KatalystFeature {
+    override val id = "telemetry"
+
+    override fun provideBeanModules(): List<KatalystBeanModule> =
+        if (runCatching(attach).getOrDefault(false)) listOf(katalystBeanModule { single { TelemetryStore() } })
+        else emptyList()
 }

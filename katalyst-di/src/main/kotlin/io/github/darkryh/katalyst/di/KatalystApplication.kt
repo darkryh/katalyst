@@ -32,6 +32,7 @@ import io.github.darkryh.katalyst.di.lifecycle.BootstrapLifecycle
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
 import io.github.darkryh.katalyst.di.lifecycle.BootstrapProgress
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStarted
 import io.ktor.server.application.ApplicationStarting
 import io.ktor.server.application.ApplicationStopPreparing
 import io.ktor.server.application.ApplicationStopped
@@ -42,6 +43,7 @@ import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Katalyst Application DSL Builder.
@@ -366,12 +368,14 @@ class KatalystApplicationBuilder(
     internal fun configureApplication(application: Application) {
         logger.info("Configuring Ktor application with Katalyst modules")
 
-        // Always-on HTTP telemetry: a Monitoring-phase interceptor recording in-flight/throughput/
-        // status/latency for every request (a pure read-only side-channel). Installed first so it
-        // wraps the whole pipeline. Only active when katalyst-telemetry is present to read it.
-        io.github.darkryh.katalyst.ktor.telemetry.installKatalystHttpTelemetry(application)
-
         val container = KatalystContainerProvider.current()
+        // The optional feature registers this bean only after telemetry attaches successfully.
+        val telemetryStoreType = if (features.any { it.id == "telemetry" }) runCatching {
+            Class.forName("io.github.darkryh.katalyst.telemetry.store.TelemetryStore").kotlin
+        }.getOrNull() else null
+        if (telemetryStoreType != null && container.getOrNull(telemetryStoreType) != null) {
+            io.github.darkryh.katalyst.ktor.telemetry.installKatalystHttpTelemetry(application)
+        }
 
         runCatching { container.getAll<Component>().size }
             .onSuccess { size -> logger.debug("Auto-discovered components registered: {}", size) }
@@ -534,9 +538,16 @@ fun katalystApplication(
 
         embeddedServer.monitor.subscribe(ApplicationStopPreparing) {
             serverStopping.set(true)
+            if (liveApplications.get() == 0) {
+                runCatching { stopKatalystStandalone() }
+                    .onFailure { error -> logger.warn("Error while stopping Katalyst DI", error) }
+            }
         }
 
+        val configurationFailure = AtomicReference<Throwable>()
+
         embeddedServer.monitor.subscribe(ApplicationStarting) { application ->
+            configurationFailure.set(null)
             liveApplications.incrementAndGet()
 
             // PHASE 6: Ktor Engine Startup
@@ -551,8 +562,14 @@ fun katalystApplication(
             }.onFailure { error ->
                 logger.error("Failed to configure Ktor application", error)
                 BootstrapProgress.failLifecycle(BootstrapLifecycle.HTTP_SERVER_STARTUP, error)
-                throw error
+                configurationFailure.set(error)
             }
+        }
+
+        // Ktor logs and swallows failures from ApplicationStarting. ApplicationStarted
+        // propagates failures out of createApplication, before the engine becomes ready.
+        embeddedServer.monitor.subscribe(ApplicationStarted) {
+            configurationFailure.getAndSet(null)?.let { throw it }
         }
 
         embeddedServer.monitor.subscribe(ServerReady) {
