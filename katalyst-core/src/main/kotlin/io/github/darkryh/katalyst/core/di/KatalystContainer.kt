@@ -15,6 +15,13 @@ interface KatalystContainer {
 
     fun <T : Any> getAll(type: KClass<T>): List<T>
 
+    /**
+     * Probes whether [type] and [qualifier] can currently resolve.
+     *
+     * Engines may resolve a lazy provider here and propagate a provider failure. A later probe can
+     * observe a different result, so bootstrap probes each dependency occurrence in discovery order.
+     * A missing binding returns false. Invocation resolves the actual request again, with its qualifier.
+     */
     fun contains(type: KClass<*>, qualifier: String? = null): Boolean
 }
 

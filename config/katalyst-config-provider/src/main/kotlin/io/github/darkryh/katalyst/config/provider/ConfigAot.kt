@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.config.provider
 import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
+import io.github.darkryh.katalyst.core.config.StableConfigProvider
 import kotlin.time.Duration
 
 /**
@@ -22,19 +23,25 @@ object ConfigAot {
      * Throws the same exception [ConfigBinder.bind] does for a required key that is absent.
      */
     @JvmStatic
-    fun read(provider: ConfigProvider, key: String, typeName: String, parameter: String, optional: Boolean, nullable: Boolean): Any? {
-        if (!provider.hasKey(key)) {
-            return when {
-                optional -> {
-                    ConfigBinder.warnOnNearMiss(provider, key, typeName, parameter)
-                    SKIPPED
-                }
-                nullable -> null
-                else -> throw ConfigValues.missingKey(key, typeName, parameter)
-            }
+    fun read(provider: ConfigProvider, key: String, typeName: String?, parameter: String, optional: Boolean, nullable: Boolean): Any? {
+        if (provider is StableConfigProvider) {
+            provider.get<Any>(key)?.let { return it }
+        } else if (provider.hasKey(key)) {
+            return ConfigBinder.requireRaw(provider, key)
         }
-        return ConfigBinder.requireRaw(provider, key)
+        return when {
+            optional -> {
+                ConfigBinder.warnOnNearMiss(provider, key, typeName, parameter)
+                SKIPPED
+            }
+            nullable -> null
+            else -> throw ConfigValues.missingKey(key, typeName, parameter)
+        }
     }
+
+    /** Shares a lazy normalized key index across one synchronous binding pass for a stable provider. */
+    fun <T> withBindingPhase(provider: ConfigProvider, bind: () -> T): T =
+        ConfigBindingKeys.withPhase(provider, bind)
 
     @JvmStatic fun string(raw: Any?): Any? = if (raw === SKIPPED || raw == null) raw else raw.toString()
 
@@ -79,6 +86,7 @@ object ConfigAot {
     @JvmStatic fun invalid(typeName: String?, failure: Throwable): ConfigException =
         ConfigException("Invalid configuration $typeName: ${failure.message}", failure)
 
-    /** `ConfigBinder.bindBinding` calls the constructor through reflection, which wraps what it throws. */
-    @JvmStatic fun bindingFailure(failure: Throwable): Exception = java.lang.reflect.InvocationTargetException(failure)
+    /** Gives bindAll the constructor message and retains the original failure as its cause. */
+    @JvmStatic fun bindingFailure(failure: Throwable): Exception =
+        if (failure is Exception) failure else ConfigException(failure.message ?: failure.toString(), failure)
 }

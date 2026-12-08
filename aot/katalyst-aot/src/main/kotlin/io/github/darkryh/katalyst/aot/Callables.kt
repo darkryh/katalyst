@@ -15,12 +15,17 @@ import kotlin.metadata.isNullable
 import kotlin.metadata.isSecondary
 import kotlin.metadata.isVar
 import kotlin.metadata.jvm.KotlinClassMetadata
+import kotlin.metadata.jvm.fieldSignature
+import kotlin.metadata.jvm.getterSignature
+import kotlin.metadata.jvm.setterSignature
 import kotlin.metadata.jvm.signature
 import kotlin.metadata.visibility
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.MethodNode
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 
 private const val DEFAULT_MARKER = "Lkotlin/jvm/internal/DefaultConstructorMarker;"
 
@@ -43,6 +48,8 @@ internal data class ConstructorFacts(
 
 internal class Callables(private val files: ClassFiles) {
     private val metadata = mutableMapOf<String, KotlinClassMetadata?>()
+    private val exactRoutes = mutableListOf<ExactRoute>()
+    private val propertyAccess = linkedMapOf<String, List<PropertyAccess>>()
 
     private fun metadata(owner: ClassNode): KotlinClassMetadata? =
         metadata.getOrPut(owner.name) { KotlinFacts.readMetadata(owner) }
@@ -116,6 +123,150 @@ internal class Callables(private val files: ClassFiles) {
             accessor?.let { accessorDescriptor }, unboxed)
     }
 
+    /** Classifies a selected plan constructor and rejects shapes the legacy invoker cannot supply. */
+    fun constructorForPlan(owner: ClassNode): ConstructorFacts? {
+        val facts = constructor(owner) ?: return null
+        val kotlin = (metadata(owner) as? KotlinClassMetadata.Class)?.kmClass
+        val signature = Type.getMethodType(facts.descriptor)
+        val arguments = signature.argumentTypes.toList()
+        val valueClass = kotlin?.isValue == true
+        val javaInner = kotlin == null && owner.innerClasses.any { it.name == owner.name && it.access and Opcodes.ACC_STATIC == 0 }
+        val marker = arguments.lastOrNull()?.descriptor == DEFAULT_MARKER && arguments.size == facts.dependencies.size + 1
+        val parameters = if (marker) arguments.dropLast(1) else arguments
+        val unsupported = when {
+            kotlin?.isInner == true || javaInner -> "inner class requires an outer receiver"
+            owner.access and Opcodes.ACC_ENUM != 0 -> "enum constructors cannot be invoked"
+            facts.fallback == "Java constructor ambiguity" -> "multiple Java constructors have the same minimum arity"
+            parameters.size != facts.dependencies.size -> "constructor parameter layout cannot be supplied"
+            parameters.zip(facts.dependencies).any { (jvm, request) ->
+                jvm.boxedName() != request.type && !isUnboxable(request.type, jvm)
+            } -> "Kotlin/JVM parameter adaptation cannot be supplied"
+            else -> null
+        }
+        if (unsupported != null) rejected(owner, "<init>", facts.descriptor, unsupported)
+
+        val name = if (valueClass) "constructor-impl" else "<init>"
+        requireMember(owner, name, facts.descriptor)
+        if (facts.dependencies.any { it.optional }) {
+            val suffix = if (valueClass) "Ljava/lang/Object;" else DEFAULT_MARKER
+            val defaults = "(" + parameters.joinToString("") { it.descriptor } +
+                "I".repeat((parameters.size + 31) / 32) + suffix + ")" + signature.returnType.descriptor
+            requireMember(owner, if (valueClass) "constructor-impl\$default" else name, defaults)
+        }
+        return if (valueClass || marker && facts.dependencies.any { it.optional }) {
+            facts.copy(fallback = "exact JVM constructor")
+        } else {
+            facts
+        }
+    }
+
+    /** Records argument and default-mask facts for a route that needs JVM member access. */
+    fun recordExactRoute(owner: ClassNode, method: MethodNode) {
+        val signature = Type.getMethodType(method.desc)
+        val arguments = signature.argumentTypes
+        val functions = when (val file = metadata(owner)) {
+            is KotlinClassMetadata.FileFacade -> file.kmPackage.functions
+            is KotlinClassMetadata.MultiFileClassPart -> file.kmPackage.functions
+            is KotlinClassMetadata.MultiFileClassFacade -> file.partClassNames.flatMap { name ->
+                (files.facts(name.binaryName())?.let(::metadata) as? KotlinClassMetadata.MultiFileClassPart)
+                    ?.kmPackage?.functions.orEmpty()
+            }
+            else -> emptyList()
+        }
+        val function = functions.singleOrNull { it.signature?.name == method.name && it.signature?.descriptor == method.desc }
+        val offset = if (function?.receiverParameterType != null) 0 else 1
+        val parameters = function?.valueParameters?.drop(offset).orEmpty()
+        if (arguments.size != parameters.size + 1) {
+            rejected(owner, method.name, method.desc, "legacy route invocation cannot supply this receiver or parameter layout")
+        }
+        val dependencies = parameters.mapIndexed { index, parameter ->
+            val jvm = arguments[index + 1]
+            val target = erasedType(parameter.type, function!!.typeParameters, jvm)
+            if (jvm.boxedName() != target && !isUnboxable(target, jvm)) {
+                rejected(owner, method.name, method.desc, "Kotlin/JVM adaptation for ${parameter.name} cannot be supplied")
+            }
+            PlanDependency(target, parameter.name, method.qualifier(index + 1), parameter.declaresDefaultValue,
+                parameter.type.isNullable, open = true)
+        }
+        val defaults = if (dependencies.any { it.optional }) {
+            method.desc.substringBefore(')') + "I".repeat((parameters.size + offset + 31) / 32) +
+                "Ljava/lang/Object;)" + signature.returnType.descriptor
+        } else null
+        if (defaults != null) requireMember(owner, "${method.name}\$default", defaults)
+        exactRoutes += ExactRoute(owner.name.binaryName(), method.name, method.desc, defaults, offset, dependencies)
+    }
+
+    /** Serializes JVM property accessors and exact route members independently of discovery facts. */
+    fun linkedMembers(): Map<String, ByteArray> {
+        if (exactRoutes.isEmpty() && propertyAccess.isEmpty()) return emptyMap()
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { out ->
+            out.writeInt(1)
+            out.writeInt(exactRoutes.size)
+            exactRoutes.forEach { route ->
+                out.writeUTF(route.owner)
+                out.writeUTF(route.name)
+                out.writeUTF(route.descriptor)
+                out.writeOptionalUTF(route.defaults)
+                out.writeByte(route.maskOffset)
+                out.writeInt(route.parameters.size)
+                route.parameters.forEach {
+                    out.writeUTF(it.type)
+                    out.writeOptionalUTF(it.name)
+                    out.writeOptionalUTF(it.qualifier)
+                    out.writeBoolean(it.optional)
+                    out.writeBoolean(it.nullable)
+                }
+            }
+            out.writeInt(propertyAccess.size)
+            propertyAccess.forEach { (name, properties) ->
+                out.writeUTF(name)
+                out.writeInt(properties.size)
+                properties.forEach {
+                    out.writeUTF(it.name)
+                    out.writeUTF(it.owner)
+                    out.writeUTF(it.type)
+                    out.writeOptionalUTF(it.getter)
+                    out.writeOptionalUTF(it.setter)
+                    out.writeOptionalUTF(it.field)
+                }
+            }
+        }
+        return mapOf("di-members" to bytes.toByteArray())
+    }
+
+    private fun DataOutputStream.writeOptionalUTF(value: String?) {
+        writeBoolean(value != null)
+        if (value != null) writeUTF(value)
+    }
+
+    private fun requireMember(owner: ClassNode, name: String, descriptor: String) {
+        if (owner.methods.none { it.name == name && it.desc == descriptor }) {
+            rejected(owner, name, descriptor, "exact JVM member is missing")
+        }
+    }
+
+    private fun rejected(owner: ClassNode, name: String, descriptor: String, reason: String): Nothing =
+        error("Unsupported Katalyst invocation ${owner.name.binaryName()}.$name$descriptor: $reason")
+
+    private class ExactRoute(
+        val owner: String,
+        val name: String,
+        val descriptor: String,
+        val defaults: String?,
+        val maskOffset: Int,
+        val parameters: List<PlanDependency>,
+    )
+
+    private class PropertyAccess(
+        val name: String,
+        val owner: String,
+        val type: String,
+        val getter: String?,
+        val setter: String?,
+        val field: String?,
+    )
+
     /** A Kotlin value class whose `unbox-impl` returns exactly the JVM parameter type. */
     private fun isUnboxable(type: String, argument: Type): Boolean {
         val node = files.facts(type) ?: return false
@@ -180,6 +331,7 @@ internal class Callables(private val files: ClassFiles) {
     fun wellKnownProperties(owner: ClassNode): List<PlanDependency> {
         val names = setOf(TRANSACTIONS, SCHEDULER)
         val properties = linkedMapOf<String, PlanDependency?>()
+        val access = mutableListOf<PropertyAccess>()
         for (node in listOf(owner) + files.ancestors(owner.name.binaryName()).mapNotNull(files::facts)) {
             val kotlin = (metadata(node) as? KotlinClassMetadata.Class)?.kmClass ?: continue
             for (property in kotlin.properties) {
@@ -187,11 +339,20 @@ internal class Callables(private val files: ClassFiles) {
                 if (property.name in properties) continue
                 val type = erasedType(property.returnType, kotlin.typeParameters, null)
                 properties[property.name] = if (property.isVar && type in names) {
+                    val getter = property.getterSignature?.name
+                    val setter = property.setterSignature?.name
+                    val field = property.fieldSignature?.name
+                    if (property.returnType.classifier is KmClassifier.Class &&
+                        (getter != null || field != null) && (setter != null || field != null)
+                    ) {
+                        access += PropertyAccess(property.name, node.name.binaryName(), type, getter, setter, field)
+                    }
                     PlanDependency(type, property.name, null, optional = true, nullable = property.returnType.isNullable,
                         open = true, property = true)
                 } else null
             }
         }
+        if (access.isNotEmpty()) propertyAccess[owner.name.binaryName()] = access.sortedBy { it.name }
         return properties.values.filterNotNull().sortedBy { it.name }
     }
 

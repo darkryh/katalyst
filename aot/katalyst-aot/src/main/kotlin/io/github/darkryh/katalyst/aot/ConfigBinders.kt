@@ -51,28 +51,43 @@ internal class ConfigBinders(private val files: ClassFiles) {
         class Binding(override val owner: String, override val typeName: String) : Plan
         class Prefixed(
             override val owner: String, override val typeName: String, val descriptor: String, val defaults: String?,
-            val marker: Boolean, val parameters: List<Parameter>,
+            val marker: Boolean, val parameters: List<Parameter>, val valueClass: Boolean,
         ) : Plan
     }
 
-    /** The generated binder for [owner], or a reason it stays with the reflective `ConfigBinder`. */
-    fun plan(owner: ClassNode): Pair<Plan?, String?> {
-        if (owner.access and ACC_PUBLIC == 0) return null to "non-public class"
+    /** Requires a linked binder and attributes any rejected shape to its member. */
+    fun requirePlan(owner: ClassNode): Plan {
+        val (plan, rejection) = plan(owner)
+        if (plan != null) return plan
         val kotlin = (KotlinFacts.readMetadata(owner) as? KotlinClassMetadata.Class)?.kmClass
-            ?: return null to "not a Kotlin class"
-        if (kotlin.isInner) return null to "inner class"
-        val typeName = kotlin.name.substringAfterLast('/').substringAfterLast('.')
-        val primary = kotlin.constructors.firstOrNull { !it.isSecondary } ?: return null to "no primary constructor"
-        val descriptor = primary.signature?.descriptor ?: return null to "no JVM signature"
-        val method = owner.methods.singleOrNull { it.name == "<init>" && it.desc == descriptor }
-            ?: return null to "constructor not found"
-        if (method.access and ACC_PUBLIC == 0) return null to "non-public constructor"
+        val member = kotlin?.constructors?.firstOrNull { !it.isSecondary }?.signature
+        val type = owner.name.replace('/', '.')
+        error("Cannot link configuration $type.${member ?: "<init>"}: $rejection")
+    }
 
-        if (Names.CONFIG_BINDING in files.ancestors(owner.name.replace('/', '.'))) {
+    /** The generated binder for [owner], or the binding error for an unsupported shape. */
+    fun plan(owner: ClassNode): Pair<Plan?, String?> {
+        val typeName = owner.innerClasses.firstOrNull { it.name == owner.name }?.innerName ?: owner.name.substringAfterLast('/')
+        val isBinding = Names.CONFIG_BINDING in files.ancestors(owner.name.replace('/', '.'))
+        val bindingError = "ConfigBinding $typeName must declare a primary constructor taking a single ConfigProvider"
+        val kotlin = (KotlinFacts.readMetadata(owner) as? KotlinClassMetadata.Class)?.kmClass
+        val primary = kotlin?.constructors?.firstOrNull { !it.isSecondary }
+            ?: return null to if (isBinding) "$bindingError (ConfigBinding without a single ConfigProvider constructor)"
+                else "Config type $typeName has no primary constructor"
+        val signature = primary.signature ?: return null to "no JVM signature"
+        val descriptor = signature.descriptor
+        val method = owner.methods.singleOrNull { it.name == signature.name && it.desc == descriptor }
+            ?: return null to "constructor not found"
+        if (kotlin.isInner) return null to if (isBinding) bindingError else "inner class requires an outer receiver"
+        if (owner.access and ACC_PUBLIC == 0) return null to inaccessible(owner, method.access, "non-public class")
+        if (method.access and ACC_PUBLIC == 0) return null to inaccessible(owner, method.access, "non-public constructor")
+        val valueClass = signature.name == "constructor-impl"
+
+        if (isBinding) {
             val single = primary.valueParameters.singleOrNull()
             val provider = (single?.type?.classifier as? KmClassifier.Class)?.name == CONFIG_PROVIDER
             return if (provider && descriptor == "($PROVIDER)V") Plan.Binding(owner.name, typeName) to null
-            else null to "ConfigBinding without a single ConfigProvider constructor"
+            else null to "$bindingError (ConfigBinding without a single ConfigProvider constructor)"
         }
 
         val prefix = owner.visibleAnnotations.orEmpty().firstOrNull { it.desc == CONFIG_PREFIX_DESC }
@@ -83,21 +98,42 @@ internal class ConfigBinders(private val files: ClassFiles) {
         if (jvmParameters.size != primary.valueParameters.size) return null to "constructor parameter adaptation"
         val parameters = primary.valueParameters.mapIndexed { index, parameter ->
             val key = annotatedKey(method, index) ?: prefix?.let { "$it.${kebab(parameter.name)}" }
-                ?: return null to "parameter ${parameter.name} has neither @ConfigKey nor @ConfigPrefix"
-            val (kind, enumClass) = kind(parameter.type) ?: return null to "unsupported parameter type of ${parameter.name}"
+                ?: return null to "Config parameter $typeName.${parameter.name} needs @ConfigKey or class @ConfigPrefix " +
+                    "(neither @ConfigKey nor @ConfigPrefix)"
+            val (kind, enumClass) = kind(parameter.type) ?: return null to unsupportedType(typeName, parameter.name, key, parameter.type)
             Parameter(kind, key, parameter.name, parameter.declaresDefaultValue, parameter.type.isNullable,
                 jvmParameters[index], enumClass)
         }
         val optional = parameters.any { it.optional }
         var defaults: String? = null
         if (optional) {
-            val base = if (marker) descriptor.removeSuffix("$MARKER)V") else descriptor.removeSuffix(")V")
-            defaults = base + "I".repeat((parameters.size + 31) / 32) + MARKER + ")V"
-            if (owner.methods.none { it.name == "<init>" && it.desc == defaults && it.access and ACC_PUBLIC != 0 }) {
+            val base = jvmParameters.joinToString(separator = "", prefix = "(") { it.descriptor }
+            val suffix = if (valueClass) "Ljava/lang/Object;" else MARKER
+            val defaultsName = if (valueClass) "constructor-impl\$default" else "<init>"
+            defaults = base + "I".repeat((parameters.size + 31) / 32) + suffix + ")" + Type.getReturnType(descriptor).descriptor
+            if (owner.methods.none { it.name == defaultsName && it.desc == defaults && it.access and ACC_PUBLIC != 0 }) {
                 return null to "defaults constructor not found"
             }
         }
-        return Plan.Prefixed(owner.name, typeName, descriptor, defaults, marker, parameters) to null
+        return Plan.Prefixed(owner.name, typeName, descriptor, defaults, marker, parameters, valueClass) to null
+    }
+
+    private fun inaccessible(owner: ClassNode, access: Int, reason: String): String {
+        val modifiers = java.lang.reflect.Modifier.toString(access and (ACC_PUBLIC or ACC_PROTECTED or ACC_PRIVATE))
+        val visibility = if (modifiers.isEmpty()) "with package access" else "with modifiers \"$modifiers\""
+        return "java.lang.IllegalAccessException: class kotlin.reflect.jvm.internal.calls.CallerImpl\$Constructor " +
+            "cannot access a member of class ${owner.name.replace('/', '.')} $visibility ($reason)"
+    }
+
+    private fun unsupportedType(typeName: String, parameter: String, key: String, type: KmType): String {
+        val classifier = (type.classifier as? KmClassifier.Class)?.name
+        val reason = if (classifier in listOf("kotlin/collections/List", "kotlin/collections/MutableList")) {
+            "Only List<String> is supported for '$key'"
+        } else {
+            val name = classifier?.substringAfterLast('/')?.substringAfterLast('.') ?: type.classifier
+            "Unsupported configuration type '$name' for $typeName.$parameter"
+        }
+        return "$reason (unsupported parameter type)"
     }
 
     private fun annotatedKey(method: MethodNode, index: Int): String? =
@@ -228,15 +264,17 @@ internal class ConfigBinderEmitter(private val output: File) {
         val handler = Label()
         visitTryCatchBlock(start, end, handler, "java/lang/Throwable")
         visitLabel(start)
-        visitTypeInsn(NEW, plan.owner)
-        visitInsn(DUP)
+        if (!plan.valueClass) {
+            visitTypeInsn(NEW, plan.owner)
+            visitInsn(DUP)
+        }
         parameters.forEachIndexed { index, parameter ->
             visitVarInsn(ALOAD, index + 1)
             load(parameter)
         }
         if (plan.defaults == null) {
             if (plan.marker) visitInsn(ACONST_NULL)
-            visitMethodInsn(INVOKESPECIAL, plan.owner, "<init>", plan.descriptor, false)
+            invokePrefixedConstructor(plan, plan.descriptor, defaulted = false)
         } else {
             for (mask in 0 until (parameters.size + 31) / 32) {
                 visitInsn(ICONST_0)
@@ -250,7 +288,7 @@ internal class ConfigBinderEmitter(private val output: File) {
                 }
             }
             visitInsn(ACONST_NULL)
-            visitMethodInsn(INVOKESPECIAL, plan.owner, "<init>", plan.defaults, false)
+            invokePrefixedConstructor(plan, plan.defaults, defaulted = true)
         }
         visitLabel(end)
         visitInsn(ARETURN)
@@ -261,6 +299,15 @@ internal class ConfigBinderEmitter(private val output: File) {
         visitMethodInsn(INVOKESTATIC, CONFIG_AOT, "invalid",
             "(Ljava/lang/String;Ljava/lang/Throwable;)Lio/github/darkryh/katalyst/core/config/ConfigException;", false)
         visitInsn(ATHROW)
+    }
+
+    private fun MethodVisitor.invokePrefixedConstructor(plan: ConfigBinders.Plan.Prefixed, descriptor: String, defaulted: Boolean) {
+        if (plan.valueClass) {
+            visitMethodInsn(INVOKESTATIC, plan.owner, if (defaulted) "constructor-impl\$default" else "constructor-impl", descriptor, false)
+            visitMethodInsn(INVOKESTATIC, plan.owner, "box-impl", "(${Type.getReturnType(descriptor).descriptor})L${plan.owner};", false)
+        } else {
+            visitMethodInsn(INVOKESPECIAL, plan.owner, "<init>", descriptor, false)
+        }
     }
 
     /** Stack: raw value. Leaves the converted value (or the raw marker) as an object. */
