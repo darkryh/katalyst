@@ -25,11 +25,16 @@ object SchedulerBytecode {
     class MethodFacts(val callsScheduler: Boolean, val calls: List<MethodRef>)
 
     /** Facts of one class: its superclass and, per `(name, descriptor)`, its methods. */
-    class ClassFacts(val superName: String?, val methods: Map<Pair<String, String>, MethodFacts>)
+    class ClassFacts(
+        val superName: String?,
+        val methods: Map<Pair<String, String>, MethodFacts>,
+        val interfaces: List<String> = emptyList(),
+    )
 
     /** Reads a class file once, recording every method's scheduler-DSL call and call targets. */
     fun parse(bytes: ByteArray): ClassFacts {
         var superName: String? = null
+        var interfaceNames = emptyList<String>()
         val methods = HashMap<Pair<String, String>, MethodFacts>()
         ClassReader(bytes).accept(
             object : ClassVisitor(Opcodes.ASM9) {
@@ -38,6 +43,7 @@ object SchedulerBytecode {
                     superClassName: String?, interfaces: Array<out String>?,
                 ) {
                     superName = superClassName
+                    interfaceNames = interfaces.orEmpty().toList()
                 }
 
                 override fun visitMethod(
@@ -66,7 +72,7 @@ object SchedulerBytecode {
             },
             ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES,
         )
-        return ClassFacts(superName, methods)
+        return ClassFacts(superName, methods, interfaceNames)
     }
 
     /**
@@ -76,18 +82,18 @@ object SchedulerBytecode {
      * a cycle terminate.
      */
     fun validate(method: MethodRef, hierarchy: Set<String>, facts: (String) -> ClassFacts?): Outcome {
-        val visited = linkedSetOf<MethodRef>()
+        val visited = linkedMapOf<MethodRef, Int>()
         val valid = reaches(method, hierarchy, visited, facts, depth = 0)
-        return Outcome(valid, visited)
+        return Outcome(valid, visited.keys)
     }
 
     private fun reaches(
-        ref: MethodRef, hierarchy: Set<String>, visited: MutableSet<MethodRef>, facts: (String) -> ClassFacts?, depth: Int,
+        ref: MethodRef, hierarchy: Set<String>, visited: MutableMap<MethodRef, Int>, facts: (String) -> ClassFacts?, depth: Int,
     ): Boolean {
         if (ref.owner !in hierarchy) return false
-        // Already seen: either it is being walked right now (a cycle) or it was walked and did not reach the
-        // scheduler. Either way, stop.
-        if (!visited.add(ref)) return false
+        // A shorter path may reach a helper that an earlier path exhausted at the depth limit.
+        if ((visited[ref] ?: Int.MAX_VALUE) <= depth) return false
+        visited[ref] = depth
 
         val classFacts = facts(ref.owner) ?: return false
         val body = classFacts.methods[ref.name to ref.descriptor]
@@ -96,8 +102,9 @@ object SchedulerBytecode {
         // A call site names the *static* receiver type, which is not necessarily where the body lives. Walking up to
         // the declaring class is resolution, not delegation, so it does not consume depth.
         if (body == null) {
-            val parent = classFacts.superName ?: return false
-            return reaches(ref.copy(owner = parent), hierarchy, visited, facts, depth)
+            return (listOfNotNull(classFacts.superName) + classFacts.interfaces).any { parent ->
+                reaches(ref.copy(owner = parent), hierarchy, visited, facts, depth)
+            }
         }
 
         if (depth >= MAX_DELEGATION_DEPTH) return false

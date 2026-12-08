@@ -22,7 +22,7 @@ class ParameterisedService : Service {
         return scheduler.jobs { cron("plan.suspend", "0 0 5 1 1 ?") {} }
     }
 
-    /** A Kotlin default keeps this one on the reflective invoker. */
+    /** A bound dependency takes precedence over the declared Kotlin default. */
     fun withDefault(spare: Dependency? = null): SchedulerJobHandle =
         scheduler.jobs { cron("plan.default.${spare?.label}", "0 0 6 1 1 ?") {} }
 
@@ -73,7 +73,7 @@ class RejectedService : Service {
     fun neverSchedules(): SchedulerJobHandle = error("must not be invoked")
 }
 
-/** Overloads share a name; the dynamic path leaves their order to reflection, so both log the same job. */
+/** Overloads share a job name and are invoked in JVM descriptor order. */
 class OverloadedService : Service {
     private val scheduler = requireScheduler()
 

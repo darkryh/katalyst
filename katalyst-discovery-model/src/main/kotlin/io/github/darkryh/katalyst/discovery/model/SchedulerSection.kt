@@ -11,16 +11,18 @@ import java.io.DataOutputStream
  * read by the optional runtime scheduler module (it is opaque to core).
  */
 data class SchedulerSection(
-    /** Binary name of the generated class implementing the runtime's method-site interface, or null when no method is directly callable. */
+    /** Binary name of the generated dispatch class, or null when the section has no accepted methods. */
     val sitesClass: String?,
     val services: List<SchedulerService>,
+    val coverageRoots: List<String> = emptyList(),
+    val additionalCoverage: List<String> = emptyList(),
 ) {
     data class SchedulerService(
         /** Binary name of the concrete service class. */
         val type: String,
         /** Kotlin `qualifiedName` (or `simpleName`): the primary ordering key of candidates. */
         val sortKey: String,
-        /** Kotlin `simpleName`, used in diagnostics. */
+        /** Kotlin `simpleName`, used in diagnostics ("null" for anonymous classes). */
         val simpleName: String,
         val methods: List<SchedulerMethod>,
     )
@@ -35,7 +37,7 @@ data class SchedulerSection(
         val accepted: Boolean,
         /** Methods visited while proving an accepted candidate; a private helper in this set is not a rejection. */
         val visited: List<SchedulerBytecode.MethodRef>,
-        /** Index into the generated sites, or [PlanFormat.NO_CALL_SITE] when the method must be invoked reflectively. */
+        /** Index into the generated sites, or [PlanFormat.NO_CALL_SITE] for a rejected method. */
         val site: Int,
         /** Whether the function is `suspend` (meaningful with a direct [site]). */
         val suspend: Boolean = false,
@@ -49,6 +51,10 @@ data class SchedulerSection(
         DataOutputStream(bytes).use { out ->
             out.writeInt(VERSION)
             out.writeNullable(sitesClass)
+            out.writeInt(coverageRoots.size)
+            coverageRoots.forEach(out::writeUTF)
+            out.writeInt(additionalCoverage.size)
+            additionalCoverage.forEach(out::writeUTF)
             out.writeInt(services.size)
             for (service in services) {
                 out.writeUTF(service.type)
@@ -79,22 +85,101 @@ data class SchedulerSection(
 
     companion object {
         const val ID = "scheduler"
-        private const val VERSION = 2
+        private const val VERSION = 3
+        private const val MAX_BYTES = 16 * 1024 * 1024
+        private const val MAX_RECORDS = 500_000
+        const val MAX_SITES = 65_536
 
-        fun decode(bytes: ByteArray): SchedulerSection = DataInputStream(ByteArrayInputStream(bytes)).use { input ->
-            val version = input.readInt()
-            require(version == VERSION) { "scheduler plan section version $version, expected $VERSION" }
-            val sites = input.readNullable()
-            SchedulerSection(sites, List(input.readInt()) {
-                SchedulerService(input.readUTF(), input.readUTF(), input.readUTF(), List(input.readInt()) {
-                    SchedulerMethod(
-                        input.readUTF(), if (input.readBoolean()) input.readRef() else null,
-                        input.readBoolean(), input.readBoolean(), List(input.readInt()) { input.readRef() }, input.readInt(),
-                        input.readBoolean(),
-                        List(input.readInt()) { Parameter(input.readUTF(), input.readNullable(), input.readNullable(), input.readBoolean()) },
-                    )
-                })
-            })
+        /** Decodes the bounded scheduler payload and checks its references before any job can run. */
+        fun decode(bytes: ByteArray): SchedulerSection {
+            require(bytes.size <= MAX_BYTES) { "scheduler plan section exceeds $MAX_BYTES bytes" }
+            return DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+                val version = input.readInt()
+                require(version == VERSION) { "scheduler plan section version $version, expected $VERSION" }
+                val sites = input.readNullable()
+                val reader = SectionReader(input)
+                val roots = List(reader.count("coverage roots", 2)) { input.readUTF() }
+                val additional = List(reader.count("additional coverage", 2)) { input.readUTF() }
+                val services = List(reader.count("services", 10)) {
+                    val type = input.readUTF()
+                    val sortKey = input.readUTF()
+                    val simpleName = input.readUTF()
+                    val methods = List(reader.count("methods of $type", 18)) {
+                        SchedulerMethod(
+                            input.readUTF(), if (input.readBoolean()) input.readRef() else null,
+                            input.readBoolean(), input.readBoolean(), List(reader.count("visited methods", 6)) { input.readRef() },
+                            input.readInt(), input.readBoolean(),
+                            List(reader.count("method parameters", 5, 255)) {
+                                Parameter(input.readUTF(), input.readNullable(), input.readNullable(), input.readBoolean())
+                            },
+                        )
+                    }
+                    SchedulerService(type, sortKey, simpleName, methods)
+                }
+                require(input.read() == -1) { "scheduler plan section has trailing bytes" }
+                SchedulerSection(sites, services, roots, additional).also { it.validate() }
+            }
+        }
+
+        private class SectionReader(private val input: DataInputStream) {
+            private var remaining = MAX_RECORDS
+
+            fun count(label: String, minimumBytes: Int, max: Int = MAX_RECORDS): Int {
+                val count = input.readInt()
+                require(count in 0..minOf(max, remaining, input.available() / minimumBytes)) {
+                    "invalid scheduler plan $label count $count"
+                }
+                remaining -= count
+                return count
+            }
+        }
+
+        private fun binaryName(value: String): Boolean = value.isNotBlank() &&
+            value.none { it in "/;[" || it.isISOControl() } && value.split('.').none(String::isEmpty)
+
+        private fun validRef(ref: SchedulerBytecode.MethodRef): Boolean =
+            binaryName(ref.owner.replace('/', '.')) && '.' !in ref.owner && ref.name.isNotEmpty() &&
+                runCatching {
+                    val args = org.objectweb.asm.Type.getArgumentTypes(ref.descriptor)
+                    val result = org.objectweb.asm.Type.getReturnType(ref.descriptor)
+                    org.objectweb.asm.Type.getMethodDescriptor(result, *args) == ref.descriptor &&
+                        args.none { it.sort == org.objectweb.asm.Type.VOID || it.sort == org.objectweb.asm.Type.METHOD }
+                }.getOrDefault(false)
+
+        private fun SchedulerSection.validate() {
+            require(coverageRoots.all(::binaryName) && coverageRoots.distinct().size == coverageRoots.size &&
+                additionalCoverage.all(::binaryName) && additionalCoverage.distinct().size == additionalCoverage.size
+            ) { "invalid scheduler plan coverage" }
+            val types = hashSetOf<String>()
+            val indices = hashSetOf<Int>()
+            for (service in services) {
+                require(binaryName(service.type) && types.add(service.type)) {
+                    "invalid or duplicate scheduler service ${service.type}"
+                }
+                val methods = hashSetOf<SchedulerBytecode.MethodRef>()
+                for (method in service.methods) {
+                    val ref = method.ref
+                    require(method.name.isNotEmpty() &&
+                        (ref == null || (validRef(ref) && methods.add(ref))) &&
+                        method.visited.all(::validRef) && method.visited.distinct().size == method.visited.size
+                    ) { "invalid or duplicate scheduler method ${service.type}.${method.name}" }
+                    if (method.accepted) {
+                        require(!method.isPrivate && ref != null && method.site in 0 until MAX_SITES && indices.add(method.site)) {
+                            "invalid or duplicate scheduler call site ${method.site} for ${service.type}.${method.name}"
+                        }
+                        require(method.parameters.all { it.type.isNotBlank() && it.type.none(Char::isISOControl) }) {
+                            "invalid scheduler parameters for ${service.type}.${method.name}"
+                        }
+                    } else {
+                        require(method.site == PlanFormat.NO_CALL_SITE && method.parameters.isEmpty()) {
+                            "rejected scheduler method ${service.type}.${method.name} has invocation data"
+                        }
+                    }
+                }
+            }
+            require((indices.isEmpty() && sitesClass == null) ||
+                (indices.isNotEmpty() && sitesClass != null && binaryName(sitesClass) && indices.max() == indices.size - 1)
+            ) { "scheduler dispatch class and call site indices disagree" }
         }
 
         private fun DataOutputStream.writeRef(ref: SchedulerBytecode.MethodRef) {

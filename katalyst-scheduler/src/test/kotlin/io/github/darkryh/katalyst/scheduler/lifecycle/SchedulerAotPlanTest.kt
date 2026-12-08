@@ -22,14 +22,17 @@ import kotlin.reflect.full.cast
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
  * The scheduler's boot-plan section against the scheduler's own runtime discovery: the same candidates, verdicts,
  * rejections, warnings, invocation order and registered jobs, direct call sites for the shapes they cover, and the
- * dynamic path for everything else.
+ * handling of services outside linked coverage.
  */
 class SchedulerAotPlanTest {
     private val loggers = listOf("SchedulerInitializer", "io.github.darkryh.katalyst.scheduler.service.SchedulerService")
@@ -139,38 +142,26 @@ class SchedulerAotPlanTest {
     }
 
     @Test
-    fun `planned services skip reflection and the dynamic path serves classes outside the plan`() {
+    fun `covered service missing a row aborts before any job registration`() {
         val types = fixtureTypes()
         val inPlan = types.filter { it.simpleName != "OutsideThePlanService" }
-        val plan = SchedulerPlanSupport.generate(inPlan.map { it.name })
-        val everything = observe(types, SchedulerPlanSupport.generate(types.map { it.name }))
-        val mixed = observe(types, plan)
-        assertEquals(everything.logs.filter { !it.contains("Scheduler discovery") }, mixed.logs.filter { !it.contains("Scheduler discovery") })
-        assertTrue(mixed.logs.any { it.contains("Scheduling cron task 'plan.outside'") }, "the dynamic path must still register it")
-        val debug = appender.list.first { it.formattedMessage.startsWith("Scheduler discovery:") }.formattedMessage
-        assertEquals("Scheduler discovery: ${inPlan.size} service(s) from the boot plan, 1 dynamic", debug)
+        val mixed = observe(types, SchedulerPlanSupport.generate(inPlan.map { it.name }))
+        assertContains(mixed.failure.orEmpty(), "has no service row for covered classes")
+        assertContains(mixed.failure.orEmpty(), "OutsideThePlanService")
+        assertFalse(mixed.logs.any { it.contains("Scheduling cron task") })
     }
 
     @Test
-    fun `an unusable section falls back to runtime discovery with a warning`() {
-        val types = fixtureTypes()
-        val plan = SchedulerPlanSupport.generate(types.map { it.name })
-        val dynamic = observe(types, null)
-        AotPlanAccess.installForTesting(mapOf(SchedulerSection.ID to byteArrayOf(1, 2, 3)), javaClass.classLoader)
-        ServiceRegistry.clear()
-        appender.list.clear()
-        container.requests.clear()
-        types.forEach { ServiceRegistry.register(newService(it)) }
-        kotlinx.coroutines.runBlocking { runCatching { SchedulerInitializer().onReady() } }
-        val logs = appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }.map { "${it.level} ${it.loggerName.substringAfterLast('.')} ${it.formattedMessage}" }
-        assertTrue(logs.any { it.startsWith("WARN") && it.contains("Scheduler plan section is unusable") }, logs.toString())
-        assertEquals(dynamic.logs.filterNot { it.startsWith("DEBUG") }.filterNot { it.contains("Scheduler plan section") },
-            logs.filterNot { it.contains("Scheduler plan section") })
-        assertNotEquals(0, plan.decoded.services.size)
+    fun `an enabled missing or invalid section fails even when no services are registered`() = runTest {
+        for (sections in listOf(emptyMap(), mapOf(SchedulerSection.ID to byteArrayOf(1, 2, 3)))) {
+            AotPlanAccess.installForTesting(sections, javaClass.classLoader)
+            val failure = assertFailsWith<IllegalStateException> { SchedulerInitializer().onReady() }
+            assertContains(failure.message.orEmpty(), if (sections.isEmpty()) "missing its Katalyst plan section" else "Invalid Katalyst scheduler plan section")
+        }
     }
 
     @Test
-    fun `public services get direct call sites and others stay reflective`() {
+    fun `defaults and protected methods have generated sites`() {
         val types = fixtureTypes()
         val plan = SchedulerPlanSupport.generate(types.map { it.name })
         val byType = plan.decoded.services.associateBy { it.type }
@@ -181,8 +172,8 @@ class SchedulerAotPlanTest {
             direct.getValue("withDependencies").parameters.map { it.type })
         assertEquals(listOf(null, "special"), direct.getValue("withDependencies").parameters.map { it.qualifier })
         assertEquals(listOf(false, true), direct.getValue("withDependencies").parameters.map { it.nullable })
-        assertEquals(PlanFormat.NO_CALL_SITE, direct.getValue("withDefault").site, "a Kotlin default stays reflective")
-        assertEquals(PlanFormat.NO_CALL_SITE, byType.getValue(planFixtures + "InternalVisibilityService").methods.single { it.name == "protectedJob" }.site)
+        assertTrue(direct.getValue("withDefault").site >= 0)
+        assertTrue(byType.getValue(planFixtures + "InternalVisibilityService").methods.single { it.name == "protectedJob" }.site >= 0)
         val privateMethod = byType.getValue(planFixtures + "RejectedService").methods.single { it.name == "hidden" }
         assertTrue(privateMethod.isPrivate)
         assertEquals(PlanFormat.NO_CALL_SITE, privateMethod.site)
