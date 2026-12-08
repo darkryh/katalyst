@@ -39,17 +39,14 @@ interface EventDeduplicationStore {
     suspend fun markAsPublished(eventId: String, publishedAtMillis: Long = System.currentTimeMillis())
 
     /**
-     * Claims an event for delivery. The default check-then-mark is best effort.
+     * Claims an event for delivery. The default only checks for prior publication.
+     * The adapter records publication with [markAsPublished] after successful delivery.
      * Custom stores must override both [tryClaim] and [releaseClaim] for atomic
      * cross-publisher delivery guarantees and recovery after failed delivery.
      */
-    suspend fun tryClaim(eventId: String): Boolean {
-        if (isEventPublished(eventId)) return false
-        markAsPublished(eventId)
-        return true
-    }
+    suspend fun tryClaim(eventId: String): Boolean = !isEventPublished(eventId)
 
-    /** Releases a claim after failed delivery. The default cannot undo a published marker. */
+    /** Releases a claim after failed delivery. The default has no reservation to release. */
     suspend fun releaseClaim(eventId: String) {}
 
     /**
