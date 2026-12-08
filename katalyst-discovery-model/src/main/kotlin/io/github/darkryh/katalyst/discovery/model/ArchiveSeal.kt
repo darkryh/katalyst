@@ -40,7 +40,7 @@ object ArchiveSeal {
         if (data.classpath.archive.isEmpty()) {
             return write(archive, PREFIX + BLOCKED + data.classpath.archiveNote.ifEmpty { "plan carries no archive digest" })
         }
-        val (digest, note) = ClasspathSeal.linkedArchive(listOf(archive), data.roots)
+        val (digest, note) = ClasspathSeal.linkedArchive(listOf(archive), data.javaVersion)
         if (digest != data.classpath.archive) {
             return write(archive, PREFIX + BLOCKED + "archive classes differ from the linked application" +
                 " (relocated, minimized, excluded or repackaged)" + note.let { if (it.isEmpty()) "" else "; $it" })

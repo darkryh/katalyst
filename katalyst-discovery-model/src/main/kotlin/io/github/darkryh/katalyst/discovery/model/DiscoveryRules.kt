@@ -44,10 +44,22 @@ object DiscoveryRules {
     fun routeDslCall(owner: String, name: String): Boolean =
         owner in Names.dslOwnerInternalNames && name in Names.dslMethodNames
 
-    fun roots(packages: Collection<String>): List<String> = packages.filter(String::isNotBlank).distinct().sorted()
+    const val ROOTS_DECLARATION = "katalyst { scanPackages = listOf(...) }"
+    const val EMPTY_ROOTS = "scanPackages is empty. Name your application root packages."
+
+    /** Validates and normalizes a set of binary package names. */
+    fun roots(packages: Collection<String>): List<String> = packages.onEach { name ->
+        require(name.isNotBlank() && name.split('.').all(::isPackageSegment)) {
+            "Invalid scanPackages root '$name'. Use a non-blank dot-separated package name."
+        }
+    }.distinct().sorted()
+
+    private fun isPackageSegment(segment: String): Boolean = segment.isNotEmpty() &&
+        Character.isJavaIdentifierStart(segment.codePointAt(0)) &&
+        segment.codePoints().allMatch { Character.isJavaIdentifierPart(it) && !Character.isIdentifierIgnorable(it) }
 
     fun inPackages(binaryName: String, roots: List<String>): Boolean =
-        roots.isEmpty() || roots.any { binaryName.startsWith("$it.") }
+        roots.any { binaryName.startsWith("$it.") }
 
     /** The FIFO Kahn order used for eager registration, including the order of independent nodes. */
     fun <T> topologicalPrefix(nodes: Set<T>, dependencies: (T) -> Set<T>): List<T> {

@@ -10,29 +10,23 @@ import java.util.AbstractMap.SimpleImmutableEntry
  *
  * [classes] is the scanned stream in exactly the order the build fed it to [PackageViewModel] (application classes
  * sorted by name, then each dependency in classpath order): the model's hash sets depend on insertion order for
- * colliding entries, so the order is part of the data. [origins] says, per archive or directory that holds a class of
- * the stream, which package directories it has (package scanning only sees an origin whose root package is an explicit
- * directory entry). [facts] answers the supertype and annotation questions for every class reachable as a supertype
- * of a scanned class, including classes outside the scanned packages.
+ * colliding entries, so the order is part of the data. [facts] answers supertype and annotation queries even for
+ * ancestors outside the covered packages.
  */
 class ViewIndex(
     val roots: List<String>,
-    val origins: List<Origin>,
     val classes: List<Entry>,
     val facts: Map<String, Facts>,
 ) {
-    /** Directory paths (`com/app/x`, no trailing slash) of an origin that are prefixes of scanned class packages. */
-    class Origin(val directories: Set<String>)
-
-    /** One scanned class: [name] and [annotations] (visible and invisible) as binary names, supertypes superclass first. */
-    class Entry(val name: String, val origin: Int, val parents: List<String>, val annotations: List<String>)
+    /** An eligible class with its binary name, direct supertypes and class-file annotations. */
+    class Entry(val name: String, val parents: List<String>, val annotations: List<String>)
 
     /** First-on-classpath view of a class that is only needed to expand parents: its supertypes and runtime-visible annotations. */
     class Facts(val parents: List<String>, val visibleAnnotations: List<String>)
 
     companion object {
         const val RESOURCE = "META-INF/katalyst/boot-index.bin"
-        private const val VERSION = 1
+        private const val VERSION = 2
         private const val MAX = 4_000_000
 
         fun write(output: DataOutputStream, index: ViewIndex): Unit = with(output) {
@@ -40,7 +34,6 @@ class ViewIndex(
             fun id(value: String) = pool.getOrPut(value) { pool.size }
             // Pool every string first so the body is plain ints.
             index.roots.forEach(::id)
-            index.origins.forEach { origin -> origin.directories.sorted().forEach(::id) }
             index.classes.forEach { entry ->
                 id(entry.name); entry.parents.forEach(::id); entry.annotations.forEach(::id)
             }
@@ -55,11 +48,9 @@ class ViewIndex(
                 values.forEach { writeInt(pool.getValue(it)) }
             }
             ints(index.roots)
-            writeInt(index.origins.size)
-            index.origins.forEach { ints(it.directories.sorted()) }
             writeInt(index.classes.size)
             index.classes.forEach { entry ->
-                writeInt(pool.getValue(entry.name)); writeInt(entry.origin); ints(entry.parents); ints(entry.annotations)
+                writeInt(pool.getValue(entry.name)); ints(entry.parents); ints(entry.annotations)
             }
             writeInt(index.facts.size)
             index.facts.forEach { (name, facts) ->
@@ -75,11 +66,10 @@ class ViewIndex(
             fun count(): Int = readInt().also { require(it in 0..MAX) { "invalid view index count: $it" } }
             fun strings(): List<String> = List(count()) { pool[readInt()] }
             val roots = strings()
-            val origins = List(count()) { Origin(strings().toCollection(linkedSetOf())) }
-            val classes = List(count()) { Entry(pool[readInt()], readInt(), strings(), strings()) }
+            val classes = List(count()) { Entry(pool[readInt()], strings(), strings()) }
             val facts = LinkedHashMap<String, Facts>()
             repeat(count()) { facts[pool[readInt()]] = Facts(strings(), strings()) }
-            ViewIndex(roots, origins, classes, facts)
+            ViewIndex(roots, classes, facts)
         }
     }
 }
@@ -89,17 +79,15 @@ class ViewIndex(
  * packages [roots]. The build and the boot-time re-link run this same code, so the posting sets, their iteration
  * order and the breadth-first traversal (which feeds Kahn's queue and the route/table passes) cannot drift apart.
  */
-class PackageViewModel(private val index: ViewIndex, private val roots: List<String>) {
+class PackageViewModel(private val index: ViewIndex, roots: List<String>) {
+    private val eligible = index.classes.filter { DiscoveryRules.inPackages(it.name, roots) }.associateBy { it.name }
     private val subtypes: MutableMap<String, MutableSet<String>>
     private val annotations: MutableMap<String, MutableSet<String>>
 
     init {
-        val paths = roots.map { it.replace('.', '/') }
-        val visible = BooleanArray(index.origins.size) { origin -> paths.any { it in index.origins[origin].directories } }
         val subtypeEntries = hashSetOf<Map.Entry<String, String>>()
         val annotationEntries = hashSetOf<Map.Entry<String, String>>()
-        for (entry in index.classes) {
-            if (!visible[entry.origin] || !DiscoveryRules.inPackages(entry.name, roots)) continue
+        for (entry in eligible.values) {
             entry.parents.forEach { subtypeEntries += SimpleImmutableEntry(it, entry.name) }
             entry.annotations.forEach { annotationEntries += SimpleImmutableEntry(it, entry.name) }
         }
@@ -110,14 +98,15 @@ class PackageViewModel(private val index: ViewIndex, private val roots: List<Str
         unscanned.forEach(::expand)
     }
 
-    fun subtypesOf(marker: String): Set<String> = walk(listOf(marker))
+    fun subtypesOf(marker: String): Set<String> = walk(listOf(marker)).filterTo(linkedSetOf()) { it in eligible }
 
     fun annotatedWith(annotation: String): Set<String> {
         val seeds = annotations[annotation].orEmpty().toList()
-        return (seeds + walk(seeds)).toSet()
+        return (seeds + walk(seeds)).filterTo(linkedSetOf()) { it in eligible }
     }
 
-    fun typeNames(): Set<String> = (subtypes.keys + subtypes.values.flatten()).toSet()
+    fun typeNames(): Set<String> =
+        (subtypes.keys + subtypes.values.flatten()).filterTo(linkedSetOf()) { it in eligible }
 
     private fun postings(entries: Set<Map.Entry<String, String>>): MutableMap<String, MutableSet<String>> =
         HashMap<String, MutableSet<String>>().apply {

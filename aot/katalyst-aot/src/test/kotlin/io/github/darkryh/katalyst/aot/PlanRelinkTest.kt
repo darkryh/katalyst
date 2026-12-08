@@ -25,10 +25,13 @@ class PlanRelinkTest {
     private fun jars(): List<File> = System.getProperty("java.class.path").split(File.pathSeparator)
         .map(::File).filter { it.isFile && it.extension == "jar" }
 
-    private fun generate(name: String, application: List<File>, dependencies: List<File>, roots: List<String>): File {
+    private fun generate(
+        name: String, application: List<File>, dependencies: List<File>, roots: List<String>, testPlan: Boolean = false,
+    ): File {
         val output = work.resolve(name)
         KatalystAotCompiler.generate(application, dependencies, Runtime.version().feature(), output,
-            work.resolve("$name.json"), rootsOverride = roots)
+            work.resolve("$name.json"), rootsMode = if (testPlan) RootsMode.UNION else RootsMode.SINGLE_VIEW,
+            rootsOverride = roots, mainClass = if (testPlan) null else "example.Main")
         return output
     }
 
@@ -46,7 +49,7 @@ class PlanRelinkTest {
     )
 
     private fun check(application: List<File>, dependencies: List<File>, full: List<String>, narrower: List<List<String>>) {
-        val wide = generate("wide", application, dependencies, full)
+        val wide = generate("wide", application, dependencies, full, testPlan = true)
         val widePlan = plan(wide)
         val index = index(wide)
         for ((position, roots) in narrower.withIndex()) {
@@ -66,8 +69,16 @@ class PlanRelinkTest {
     }
 
     @Test
+    fun `an empty test view discovers nothing`() {
+        val output = generate("empty", listOf(classes()), jars(), listOf(base), testPlan = true)
+        val empty = PlanRelink.relink(plan(output), index(output), emptyList())
+        assertTrue(empty.categories.values.all { it.isEmpty() })
+        assertTrue(empty.components.isEmpty() && empty.configs.isEmpty() && empty.tables.isEmpty() && empty.routes.isEmpty())
+    }
+
+    @Test
     fun `the index round-trips`() {
-        val index = index(generate("roundtrip", listOf(classes()), jars(), listOf(base)))
+        val index = index(generate("roundtrip", listOf(classes()), jars(), listOf(base), testPlan = true))
         assertTrue(index.classes.any { it.name == "$base.one.OneService" })
         assertTrue(index.facts.containsKey("$base.RelinkBase"))
         assertEquals(listOf(base), index.roots)
@@ -80,18 +91,14 @@ class PlanRelinkTest {
         assertFalse(PlanRelink.covers(listOf("a.b"), listOf("a")))
         assertFalse(PlanRelink.covers(listOf("a.b"), listOf("a.bc")))
         assertFalse(PlanRelink.covers(listOf("a.b"), listOf("a.b", "x")))
-        assertFalse(PlanRelink.covers(listOf("a.b"), emptyList()))
+        assertTrue(PlanRelink.covers(listOf("a.b"), emptyList()))
     }
 
     @Test
-    fun `a dependency jar without a package directory entry is not scanned for that package`() {
+    fun `a dependency jar is scanned even when it has no ZIP package directories`() {
         val source = classes().resolve(base.replace('.', '/'))
         val jar = work.resolve("lib.jar")
         ZipOutputStream(jar.outputStream()).use { zip ->
-            // Explicit directory entries only for the root and `one`: `two` and `two/deep` have none.
-            for (directory in listOf("${base.replace('.', '/')}/", "${base.replace('.', '/')}/one/")) {
-                zip.putNextEntry(ZipEntry(directory)); zip.closeEntry()
-            }
             source.walkTopDown().filter { it.isFile }.sorted().forEach { file ->
                 zip.putNextEntry(ZipEntry(base.replace('.', '/') + "/" + file.relativeTo(source).invariantSeparatorsPath))
                 zip.write(file.readBytes())
@@ -104,6 +111,6 @@ class PlanRelinkTest {
         val wide = plan(generate("jar-wide", listOf(application), jars() + jar, listOf(base)))
         assertTrue(wide.components.any { it.name == "$base.two.TwoService" })
         val two = plan(generate("jar-two", listOf(application), jars() + jar, listOf("$base.two")))
-        assertTrue(two.components.isEmpty(), "the jar has no directory entry for the package, so package scanning cannot see it")
+        assertTrue(two.components.any { it.name == "$base.two.TwoService" })
     }
 }

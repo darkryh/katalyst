@@ -6,6 +6,7 @@ import java.util.HexFormat
 import java.util.jar.Attributes
 import java.util.jar.JarFile
 import java.util.zip.CRC32
+import java.util.zip.ZipFile
 
 /**
  * Relocatable fingerprints of the classpath a plan was linked against.
@@ -33,17 +34,19 @@ data class ClasspathSeal(
         private const val PARALLEL_THRESHOLD = 32
         private const val MAX_WORKERS = 4
 
-        fun compute(app: List<File>, dependencies: List<File>, roots: List<String>): ClasspathSeal {
+        fun compute(app: List<File>, dependencies: List<File>, javaVersion: Int): ClasspathSeal {
             val application = sortedMapOf<String, Long>()
-            app.forEach { file -> entries(file, roots).forEach { (name, crc) -> application.putIfAbsent(name, crc) } }
-            return ClasspathSeal(fingerprint(application), signatures(dependencies, roots))
+            app.forEach { file ->
+                classEntries(file, javaVersion) { name, crc, _ -> application.putIfAbsent(name, crc) }
+            }
+            return ClasspathSeal(fingerprint(application), signatures(dependencies, javaVersion))
         }
 
         /**
          * Signatures in classpath order. Opening hundreds of jars is dominated by per-file system calls, which run
          * in parallel on a few short-lived threads (the calling thread takes a share too).
          */
-        private fun signatures(files: List<File>, roots: List<String>): List<String> {
+        private fun signatures(files: List<File>, javaVersion: Int): List<String> {
             val result = arrayOfNulls<String>(files.size)
             val workers = if (files.size < PARALLEL_THRESHOLD) 1 else
                 (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, MAX_WORKERS)
@@ -51,7 +54,7 @@ data class ClasspathSeal(
             fun share(worker: Int) {
                 try {
                     val reader = ZipDirectoryReader()
-                    for (index in worker until files.size step workers) result[index] = dependencySignature(files[index], roots, reader)
+                    for (index in worker until files.size step workers) result[index] = dependencySignature(files[index], javaVersion, reader)
                 } catch (e: Throwable) {
                     failure = e
                 }
@@ -65,52 +68,30 @@ data class ClasspathSeal(
             return result.map { checkNotNull(it) }
         }
 
-        private fun dependencySignature(file: File, roots: List<String>, reader: ZipDirectoryReader): String = when {
+        private fun dependencySignature(file: File, javaVersion: Int, reader: ZipDirectoryReader): String = when {
             file.isFile -> "${file.name}:${file.length()}" + (reader.read(file)?.let { ":" + it.fingerprint() }.orEmpty())
-            file.isDirectory -> "dir:" + fingerprint(entries(file, roots))
+            file.isDirectory -> {
+                val entries = sortedMapOf<String, Long>()
+                classEntries(file, javaVersion) { name, crc, _ -> entries[name] = crc }
+                "dir:" + fingerprint(entries)
+            }
             else -> "missing:${file.name}"
         }
 
         /**
-         * Digest of every linked class entry (name, CRC-32, size) of [files] in classpath order (first wins) and of
-         * which scanned root packages are visible as directory entries. Build-time only. Returns the digest and,
-         * when one archive cannot reproduce the plan's package view, the reason (digest is then empty).
+         * Digest of the effective class entries (name, CRC-32, size) at the selected JVM feature version.
+         * The first definition in classpath order wins. Used at build time to qualify a single archive.
          */
-        fun linkedArchive(files: List<File>, roots: List<String>): Pair<String, String> {
-            val entries = java.util.TreeMap<String, Long>()
-            val visible = BooleanArray(roots.size)
-            val hidden = mutableListOf<String>()
-            val reader = ZipDirectoryReader()
-            val rootPaths = roots.map { it.replace('.', '/') }
+        fun linkedArchive(files: List<File>, javaVersion: Int): Pair<String, String> {
+            val entries = sortedMapOf<String, Long>()
             for (file in files) {
-                val names = mutableListOf<String>()
-                val local = java.util.TreeMap<String, Long>()
-                val localVisible = BooleanArray(roots.size)
-                if (file.isDirectory) {
-                    rootPaths.forEachIndexed { index, path -> localVisible[index] = file.resolve(path).isDirectory }
-                    file.walkTopDown().filter { it.isFile }.forEach { candidate ->
-                        val name = candidate.relativeTo(file).invariantSeparatorsPath
-                        if (isClass(name)) local[name] = (crc(candidate) shl 32) or (candidate.length() and 0xFFFFFFFFL)
+                try {
+                    classEntries(file, javaVersion) { name, crc, size ->
+                        entries.putIfAbsent(name, (crc shl 32) or (size and 0xFFFFFFFFL))
                     }
-                } else if (file.isFile) {
-                    val directory = reader.read(file) ?: return "" to "${file.name} is not a readable archive"
-                    directory.forEachEntry { name, crc, size ->
-                        if (isClass(name)) local[name] = (crc shl 32) or (size and 0xFFFFFFFFL)
-                        rootPaths.forEachIndexed { index, path ->
-                            if (name == path || name == "$path/") localVisible[index] = true
-                        }
-                    }
+                } catch (_: java.io.IOException) {
+                    return "" to "${file.name} is not a readable archive"
                 }
-                names += local.keys
-                if (roots.isNotEmpty() && localVisible.none { it } && names.any {
-                        DiscoveryRules.inPackages(it.removeSuffix(".class").replace('/', '.'), roots)
-                    }) hidden += file.name
-                localVisible.forEachIndexed { index, value -> if (value) visible[index] = true }
-                local.forEach { (name, value) -> entries.putIfAbsent(name, value) }
-            }
-            if (hidden.isNotEmpty()) {
-                return "" to "classes under the scanned packages in ${hidden.joinToString()} are not visible to " +
-                    "package scanning on the thin classpath but would be in a single archive"
             }
             val digest = MessageDigest.getInstance("SHA-256")
             entries.forEach { (name, value) ->
@@ -118,8 +99,25 @@ data class ClasspathSeal(
                 digest.update(0)
                 for (shift in 0..56 step 8) digest.update((value ushr shift).toByte())
             }
-            visible.forEach { digest.update(if (it) 1 else 0) }
             return HexFormat.of().formatHex(digest.digest()) to ""
+        }
+
+        private fun classEntries(file: File, javaVersion: Int, visit: (String, Long, Long) -> Unit) {
+            if (file.isDirectory) {
+                file.walkTopDown().filter { it.isFile }.forEach { candidate ->
+                    val name = candidate.relativeTo(file).invariantSeparatorsPath
+                    if (isClass(name)) visit(name, crc(candidate), candidate.length())
+                }
+            } else if (file.isFile) {
+                JarFile(file, false, ZipFile.OPEN_READ, Runtime.Version.parse(javaVersion.toString())).use { jar ->
+                    jar.versionedStream().use { stream ->
+                        stream.map { it.name }.filter(::isClass).distinct().forEach { name ->
+                            val winner = jar.getJarEntry(name)
+                            visit(name, winner.crc, winner.size)
+                        }
+                    }
+                }
+            }
         }
 
         private fun crc(file: File): Long {
@@ -168,35 +166,7 @@ data class ClasspathSeal(
             entries.forEach(::addFile)
         }
 
-        private fun entries(file: File, roots: List<String>): Map<String, Long> {
-            val result = linkedMapOf<String, Long>()
-            val packages = roots.map { it.replace('.', '/') }
-            if (file.isDirectory) {
-                packages.filter { file.resolve(it).isDirectory }.forEach { result["$it/"] = 0 }
-                file.walkTopDown().filter { it.isFile }.forEach { candidate ->
-                    val name = candidate.relativeTo(file).invariantSeparatorsPath
-                    if (isClass(name)) {
-                        val crc = crc(candidate)
-                        result[name] = crc
-                    }
-                }
-            } else if (file.isFile) {
-                JarFile(file, false).use { jar ->
-                    val iterator = jar.entries()
-                    while (iterator.hasMoreElements()) {
-                        val entry = iterator.nextElement()
-                        if (isClass(entry.name)) result[entry.name] = entry.crc
-                    }
-                    // A jar with classes but no explicit directory entries is invisible to the
-                    // explicit package view, even when those classes can be loaded normally.
-                    packages.filter { jar.getJarEntry(it) != null }.forEach { result["$it/"] = 0 }
-                    if (jar.isMultiRelease) result["Multi-Release"] = 1
-                }
-            }
-            return result
-        }
-
-        private fun isClass(name: String): Boolean = name.endsWith(".class") &&
+        private fun isClass(name: String): Boolean = name.endsWith(".class") && !name.startsWith("META-INF/") &&
             name.substringAfterLast('/') != "module-info.class" &&
             !name.startsWith(PlanFormat.GENERATED_PACKAGE.replace('.', '/') + "/") &&
             !name.substringAfterLast('/').startsWith(PlanFormat.ACCESS_HELPER_PREFIX)

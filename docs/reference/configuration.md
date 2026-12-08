@@ -8,6 +8,13 @@ every recognized key.
 For task-oriented help, see [Configure with YAML](../how-to/configure-yaml.md) and
 [Add typed service configuration](../how-to/add-service-config.md).
 
+## Gradle application roots
+
+Use `katalyst { scanPackages = listOf(...) }` in the application's Gradle build to declare the
+production roots when the application DSL calculates them dynamically. The declared set must
+match the final [application DSL roots](application-dsl.md#scanpackages). Link each launch that
+uses a different set with its own declaration.
+
 ## ConfigProvider
 
 The runtime configuration tree. Inject it into any component to read keys directly.

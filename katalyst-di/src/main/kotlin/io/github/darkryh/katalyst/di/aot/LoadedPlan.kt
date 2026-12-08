@@ -147,7 +147,7 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
 
         /** The plan for the scan packages actually requested: the plan itself, or its re-link from the indexed facts. */
         private fun relinked(data: PlanData, roots: List<String>?, loader: ClassLoader): PlanData {
-            if (roots == null || roots == data.roots) return data
+            if (!data.testPlan || roots == null) return data
             val started = System.nanoTime()
             val resource = checkNotNull(loader.getResource(ViewIndex.RESOURCE)) { "plan has no view index for re-linking" }
             val index = resource.openStream().buffered().use { ViewIndex.read(DataInputStream(it)) }
@@ -170,12 +170,11 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
             val result = StartupPhaseTimer.measure("aot-plan-load") {
                 runCatching {
                     check(!System.getProperty("katalyst.aot.enabled").equals("false", true)) { "disabled" }
-                    check(packages.none { it.isBlank() }) { "blank scan package" }
-                    load(DiscoveryRules.roots(packages.asList()))
+                    load(packages.asList(), testing, verifyMain = !testing)
                 }
             }
             val plan = result.getOrElse { failure ->
-                if (failure is Error && failure !is LinkageError) throw failure
+                if (failure is ProductionPlanMismatch || (failure is Error && failure !is LinkageError)) throw failure
                 if (strict) {
                     logger.info("Katalyst discovery path: unavailable ({})", failure.message)
                     throw IllegalStateException("Katalyst AOT plan is required: ${failure.message}", failure)
@@ -185,12 +184,11 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
             }
             // `-Dkatalyst.aot.prefetch=false` turns the class pre-loading thread off (diagnostics, one-CPU hosts).
             if (!System.getProperty("katalyst.aot.prefetch").equals("false", true)) plan.prefetchClasses()
-            logger.info("Katalyst discovery path: AOT" +
-                if (plan.data.roots == DiscoveryRules.roots(packages.asList())) "" else " (re-linked for scan packages ${plan.data.roots})")
+            logger.info("Katalyst discovery path: AOT")
             return plan
         }
 
-        fun load(roots: List<String>? = null): LoadedPlan {
+        fun load(packages: List<String>? = null, testing: Boolean = false, verifyMain: Boolean = false): LoadedPlan {
             val loader = Thread.currentThread().contextClassLoader
             check(loader == ClassLoader.getSystemClassLoader() && loader == LoadedPlan::class.java.classLoader) {
                 "unsupported launch classloader"
@@ -199,9 +197,20 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
             // classpath (checked below), so a plan packaged inside a dependency can never be selected.
             val resource = checkNotNull(loader.getResource(PlanFormat.RESOURCE)) { "no plan found" }
             val data = resource.openStream().buffered().use { PlanFormat.read(DataInputStream(it)) }
-            check(roots == null || roots == data.roots || PlanRelink.covers(data.roots, roots)) {
-                "scan packages $roots differ from plan packages ${data.roots}"
+            fun selectedView(): LoadedPlan {
+                check(data.testPlan == testing) { "expected a ${if (testing) "test" else "production"} plan" }
+                val roots = if (testing) {
+                    packages?.let(DiscoveryRules::roots)?.also {
+                        check(PlanRelink.covers(data.roots, it)) {
+                            "scan packages $it are outside test plan coverage ${data.roots}"
+                        }
+                    }
+                } else {
+                    productionRoots(data, packages, verifyMain)
+                }
+                return LoadedPlan(relinked(data, roots, loader), loader)
             }
+
             check(Runtime.version().feature() == data.javaVersion) {
                 "JVM feature version ${Runtime.version().feature()} differs from plan version ${data.javaVersion}"
             }
@@ -223,7 +232,7 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
                 val sealStart = System.nanoTime()
                 ArchiveSeal.verify(archive)?.let { reason -> error(reason) }
                 logger.debug("Katalyst AOT archive seal checked in {} ms", (System.nanoTime() - sealStart) / 1_000_000.0)
-                return LoadedPlan(relinked(data, roots, loader), loader)
+                return selectedView()
             }
             val (launched, dependencies) = split ?: run {
                 val origins = checkNotNull(launch)
@@ -237,11 +246,46 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader) {
             } else launched
             check(planOrigin.canonicalFile in app) { "plan origin is outside the application classpath" }
             val sealStart = System.nanoTime()
-            val current = ClasspathSeal.compute(app, dependencies, data.roots)
+            val current = ClasspathSeal.compute(app, dependencies, data.javaVersion)
             logger.debug("Katalyst AOT seal of {} dependencies checked in {} ms", dependencies.size,
                 (System.nanoTime() - sealStart) / 1_000_000.0)
             check(current.matches(data.classpath)) { "runtime classpath differs from the linked application" }
-            return LoadedPlan(relinked(data, roots, loader), loader)
+            return selectedView()
         }
+
+        private fun productionRoots(data: PlanData, packages: List<String>?, verifyMain: Boolean): List<String>? {
+            val launch = "${data.mainClass}.main"
+            if (verifyMain) {
+                val actualMain = StackWalker.getInstance().walk { frames ->
+                    frames.filter { it.methodName == "main" && it.descriptor == "([Ljava/lang/String;)V" }
+                        .reduce { _, outer -> outer }.map { it.className }.orElse(null)
+                }
+                if (actualMain != null && actualMain != data.mainClass) {
+                    throw ProductionPlanMismatch(
+                        "Katalyst plan for $launch cannot launch $actualMain.main. Rebuild the plan for $actualMain.main.",
+                    )
+                }
+            }
+            if (packages == null) return null
+            val actual = try {
+                DiscoveryRules.roots(packages)
+            } catch (failure: IllegalArgumentException) {
+                throw rootMismatch(launch, data.roots, packages, failure.message.orEmpty())
+            }
+            if (actual != data.roots || actual.isEmpty()) {
+                val detail = if (actual.isEmpty()) DiscoveryRules.EMPTY_ROOTS else ""
+                throw rootMismatch(launch, data.roots, actual, detail)
+            }
+            return actual
+        }
+
+        private fun rootMismatch(launch: String, expected: List<String>, actual: List<String>, detail: String) =
+            ProductionPlanMismatch(
+                "Katalyst scanPackages mismatch for $launch. Expected $expected, actual $actual. " +
+                    (if (detail.isEmpty()) "" else "$detail ") +
+                    "Match the final DSL scanPackages call to ${DiscoveryRules.ROOTS_DECLARATION} and rebuild the launch.",
+            )
+
+        private class ProductionPlanMismatch(message: String) : IllegalStateException(message)
     }
 }

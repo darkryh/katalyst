@@ -644,7 +644,7 @@ class AutoBindingRegistrar(
 
         typeNames
             .asSequence()
-            .filter { typeName -> typeName.endsWith("Kt") && packages.any { typeName.startsWith(it) } }
+            .filter { typeName -> typeName.endsWith("Kt") && DiscoveryRules.inPackages(typeName, packages) }
             .forEach { typeName ->
                 // One ASM pass per class file answers "could this class hold a route function?" and
                 // collects the DSL calls of every route-shaped method. Classes that cannot are never

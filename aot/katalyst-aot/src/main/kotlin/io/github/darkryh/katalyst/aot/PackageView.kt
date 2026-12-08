@@ -6,21 +6,16 @@ import io.github.darkryh.katalyst.discovery.model.ViewIndex
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.ClassNode
-import java.io.File
 
 /**
- * Build-side view of the scanned packages. Class files are read once into a [ViewIndex] (which is also written next to
- * the plan for boot-time re-linking); every query is answered by the shared [PackageViewModel].
+ * Build-side view of the scanned packages. Every discovery query uses the shared [PackageViewModel].
+ * The underlying [ViewIndex] is written only for test plans.
  */
 internal class PackageView(private val files: ClassFiles, private val roots: List<String>) {
     val index: ViewIndex = buildIndex()
     private val model = PackageViewModel(index, roots)
 
     fun model(): PackageViewModel = model
-    fun subtypesOf(marker: String): Set<String> = model.subtypesOf(marker)
-    fun annotatedWith(annotation: String): Set<String> = model.annotatedWith(annotation)
-    fun typeNames(): Set<String> = model.typeNames()
-
     fun isConcrete(name: String): Boolean =
         files.facts(name)?.let { it.access and (Opcodes.ACC_ABSTRACT or Opcodes.ACC_INTERFACE) == 0 } == true
 
@@ -37,33 +32,12 @@ internal class PackageView(private val files: ClassFiles, private val roots: Lis
     }
 
     private fun buildIndex(): ViewIndex {
-        val paths = roots.map { it.replace('.', '/') }
         val matches = { name: String -> DiscoveryRules.inPackages(name, roots) }
-        val origins = mutableListOf<ViewIndex.Origin>()
-        fun collect(file: File): Pair<Int, List<ClassNode>> {
-            val nodes = files.classes(file, matches).toList()
-            val directories = linkedSetOf<String>()
-            for (path in paths) if (files.rootVisible(file, path.replace('/', '.'))) directories += path
-            val checked = hashSetOf<String>()
-            for (node in nodes) {
-                if (!checked.add(node.name.substringBeforeLast('/', ""))) continue
-                val parts = node.name.substringBeforeLast('/', "").split('/')
-                for (end in 1..parts.size) {
-                    val candidate = parts.take(end).joinToString("/")
-                    if (paths.any { candidate == it || candidate.startsWith("$it/") } &&
-                        files.rootVisible(file, candidate.replace('/', '.'))
-                    ) directories += candidate
-                }
-            }
-            origins += ViewIndex.Origin(directories)
-            return origins.size - 1 to nodes
-        }
-        val stream = mutableListOf<Pair<Int, ClassNode>>()
-        val application = files.application.flatMap { file -> collect(file).let { (id, nodes) -> nodes.map { id to it } } }
-        stream += application.sortedBy { it.second.name }
-        for (file in files.dependencies) collect(file).let { (id, nodes) -> nodes.forEach { stream += id to it } }
-        val classes = stream.map { (origin, node) ->
-            ViewIndex.Entry(node.name.binaryName(), origin, node.parents(), node.annotationNames())
+        val names = files.application.flatMap { files.names(it, matches).toList() }.sorted().toCollection(linkedSetOf())
+        files.dependencies.forEach { names.addAll(files.names(it, matches)) }
+        // Resolve every name against the same ordered classpath used for ancestry and call sites.
+        val classes = names.mapNotNull { name ->
+            files.facts(name)?.let { ViewIndex.Entry(name, it.parents(), it.annotationNames()) }
         }
         val facts = linkedMapOf<String, ViewIndex.Facts>()
         val pending = ArrayDeque(classes.flatMap { it.parents })
@@ -76,9 +50,9 @@ internal class PackageView(private val files: ClassFiles, private val roots: Lis
                 .map { Type.getType(it.desc).className })
             pending.addAll(node.parents())
         }
-        return ViewIndex(roots, origins, classes, facts)
+        return ViewIndex(roots, classes, facts)
     }
 }
 
 internal fun ClassNode.annotationNames(): List<String> =
-    (visibleAnnotations.orEmpty() + invisibleAnnotations.orEmpty()).map { org.objectweb.asm.Type.getType(it.desc).className }
+    (visibleAnnotations.orEmpty() + invisibleAnnotations.orEmpty()).map { Type.getType(it.desc).className }

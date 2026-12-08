@@ -4,6 +4,7 @@ import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
 import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.discovery.model.ZipDirectoryReader
+import io.github.darkryh.katalyst.discovery.model.ViewIndex
 import org.junit.jupiter.api.io.TempDir
 import java.io.DataInputStream
 import java.io.File
@@ -24,7 +25,9 @@ class PlanPackagingTest {
     @TempDir
     lateinit var work: File
 
+    private val main = "example.Main"
     private val roots = listOf("io.github.darkryh.katalyst.aot.fixture")
+    private val javaVersion = Runtime.version().feature()
     private val fixtureClass = "io/github/darkryh/katalyst/aot/fixture/PackagingFixtureA.class"
 
     private fun testClasses(): File = File(javaClass.protectionDomain.codeSource.location.toURI())
@@ -48,7 +51,7 @@ class PlanPackagingTest {
     private fun linked(name: String, application: File = copyOfClasses(name)): Pair<File, File> {
         val output = work.resolve("$name-plan")
         val graph = work.resolve("$name-graph.json")
-        KatalystAotCompiler.generate(listOf(application), runtimeJars(), Runtime.version().feature(), output, graph)
+        KatalystAotCompiler.generate(listOf(application), runtimeJars(), javaVersion, output, graph, rootsOverride = roots, mainClass = main)
         return output to graph
     }
 
@@ -64,6 +67,7 @@ class PlanPackagingTest {
         val (first, firstGraph) = linked("a")
         val (second, secondGraph) = linked("b")
         assertTrue(snapshot(first).isNotEmpty() && PlanFormat.RESOURCE in snapshot(first))
+        assertFalse(first.resolve(ViewIndex.RESOURCE).exists())
         assertEquals(snapshot(first), snapshot(second))
         assertContentEquals(firstGraph.readBytes(), secondGraph.readBytes())
     }
@@ -77,7 +81,10 @@ class PlanPackagingTest {
         val stale = output.resolve("stale.txt").apply { writeText("left over") }
 
         application.resolve("io/github/darkryh/katalyst/aot/fixture/PackagingFixtureDeleted.class").delete()
-        KatalystAotCompiler.generate(listOf(application), runtimeJars(), Runtime.version().feature(), output, work.resolve("g.json"))
+        KatalystAotCompiler.generate(
+            listOf(application), runtimeJars(), javaVersion, output, work.resolve("g.json"),
+            rootsOverride = roots, mainClass = main,
+        )
 
         val after = plan(output)
         assertFalse("io.github.darkryh.katalyst.aot.fixture.PackagingFixtureDeleted" in after.components.map { it.name })
@@ -92,13 +99,13 @@ class PlanPackagingTest {
     @Test
     fun `dependency jar rebuilt with the same name and length is detected`() {
         val first = jar(work.resolve("lib.jar"), mapOf("a/A.class" to "AAAA".toByteArray()))
-        val before = ClasspathSeal.compute(emptyList(), listOf(first), roots)
-        assertEquals(before, ClasspathSeal.compute(emptyList(), listOf(first), roots))
+        val before = ClasspathSeal.compute(emptyList(), listOf(first), javaVersion)
+        assertEquals(before, ClasspathSeal.compute(emptyList(), listOf(first), javaVersion))
         val originalLength = first.length()
         // Same name, same entry names, same content length, different bytes: the old name+length seal missed this.
         jar(first, mapOf("a/A.class" to "BBBB".toByteArray()))
         assertEquals(originalLength, first.length())
-        assertFalse(before.matches(ClasspathSeal.compute(emptyList(), listOf(first), roots)))
+        assertFalse(before.matches(ClasspathSeal.compute(emptyList(), listOf(first), javaVersion)))
     }
 
     @Test
@@ -112,16 +119,13 @@ class PlanPackagingTest {
         assertNull(ZipDirectoryReader().read(work.resolve("not-a-zip").apply { writeText("x".repeat(100)) }))
     }
 
-    /** What the shadow plugin does: classes in classpath order (first wins), directory entries, plan and call sites. */
+    /** Merges effective class entries in classpath order, without writing ZIP directory entries. */
     private fun fat(name: String, application: File, planDirectory: File, relocate: Boolean = false): File {
         val archive = work.resolve("$name.jar")
         val seen = hashSetOf<String>()
         ZipOutputStream(archive.outputStream()).use { zip ->
             fun add(entry: String, bytes: ByteArray) {
                 if (!seen.add(entry)) return
-                entry.split('/').dropLast(1).runningReduce { acc, part -> "$acc/$part" }.forEach { directory ->
-                    if (seen.add("$directory/")) zip.putNextEntry(ZipEntry("$directory/")).also { zip.closeEntry() }
-                }
                 zip.putNextEntry(ZipEntry(entry))
                 zip.write(bytes)
                 zip.closeEntry()
@@ -131,8 +135,10 @@ class PlanPackagingTest {
                 add(if (relocate && entry == fixtureClass) "relocated/$entry" else entry, it.readBytes())
             }
             runtimeJars().forEach { dependency ->
-                JarFile(dependency).use { jar ->
-                    jar.entries().asSequence().filter { !it.isDirectory }.forEach { add(it.name, jar.getInputStream(it).readBytes()) }
+                JarFile(dependency, false, JarFile.OPEN_READ, Runtime.version()).use { jar ->
+                    jar.versionedStream().use { entries ->
+                        entries.filter { !it.isDirectory }.forEach { add(it.name, jar.getInputStream(it).readBytes()) }
+                    }
                 }
             }
             planDirectory.walkTopDown().filter { it.isFile }.forEach { add(it.relativeTo(planDirectory).invariantSeparatorsPath, it.readBytes()) }

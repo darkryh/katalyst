@@ -156,7 +156,10 @@ class KatalystApplicationBuilder(
     }
 
     /**
-     * Configure packages that should be scanned for services, repositories, and validators.
+     * Sets the application discovery roots. Each root includes its package and descendants.
+     *
+     * If called more than once, the final call supplies the complete root set. For a linked
+     * production launch, the set must contain at least one valid package and match the build plan.
      */
     fun scanPackages(vararg packages: String): KatalystApplicationBuilder {
         logger.debug("Setting component scan packages: {}", packages.joinToString(", "))

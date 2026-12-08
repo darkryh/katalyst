@@ -12,8 +12,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.attributes.Usage
-import java.util.Properties
-import java.util.zip.ZipFile
+import org.gradle.api.plugins.JavaApplication
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
@@ -23,6 +22,7 @@ import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.JavaExec
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
@@ -33,6 +33,8 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import org.gradle.jvm.tasks.Jar
 import java.io.File
+import java.util.Properties
+import java.util.zip.ZipFile
 
 /** Adds post-compile AOT linking to an existing JVM application build. */
 class KatalystAotPlugin : Plugin<Project> {
@@ -55,7 +57,10 @@ class KatalystAotPlugin : Plugin<Project> {
                     coordinates.map { target.dependencies.create(it) }
                 })
             }
-            val extension = target.extensions.create("katalystAot", KatalystAotExtension::class.java)
+            val launch = target.extensions.getByType(JavaApplication::class.java)
+            val extension = target.extensions.create("katalyst", KatalystAotExtension::class.java)
+            target.extensions.add("katalystAot", extension)
+            extension.scanPackages.unsetConvention()
             extension.testPlans.convention(
                 target.providers.gradleProperty("katalyst.aot.testPlans").map { it.toBoolean() }.orElse(false),
             )
@@ -71,6 +76,9 @@ class KatalystAotPlugin : Plugin<Project> {
                 generator.planDirectory.set(target.layout.buildDirectory.dir("generated/katalyst/aot/main"))
                 generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-graph.json"))
                 generator.rootsMode.set("SINGLE_VIEW")
+                generator.mainClass.set(launch.mainClass)
+                generator.scanPackages.set(extension.scanPackages)
+                generator.scanPackages.unsetConvention()
             }
             val planOutput = task.flatMap { it.planDirectory }
             registerTestPlan(target, extension, main, contributors, companions, java)
@@ -93,8 +101,14 @@ class KatalystAotPlugin : Plugin<Project> {
     }
 }
 
-/** Settings of the AOT plugin; everything defaults to the zero-configuration behaviour. */
+/** Settings for Katalyst application linking. */
 abstract class KatalystAotExtension {
+    /**
+     * Exact production scan roots. Set this when the linker cannot infer the final application DSL call.
+     * The final DSL roots must match this declaration.
+     */
+    abstract val scanPackages: ListProperty<String>
+
     /**
      * Opt in to a boot plan for the `test` source set (default false; `-Pkatalyst.aot.testPlans=true` also enables it).
      * Test bootstraps then use the plan when it is valid for the test classpath and fall back to runtime discovery
@@ -129,6 +143,7 @@ private fun registerTestPlan(
         generator.planDirectory.set(planDirectory)
         generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-test-graph.json"))
         generator.rootsMode.set("UNION")
+        generator.scanPackages.unsetConvention()
     }
     target.afterEvaluate {
         if (!extension.testPlans.get()) return@afterEvaluate
@@ -171,6 +186,8 @@ abstract class KatalystAotTask : DefaultTask() {
     @get:Input abstract val javaVersion: Property<Int>
     /** `SINGLE_VIEW` for the application (one literal `scanPackages` view) or `UNION` for a test source set. */
     @get:Input abstract val rootsMode: Property<String>
+    @get:Input @get:Optional abstract val mainClass: Property<String>
+    @get:Input @get:Optional abstract val scanPackages: ListProperty<String>
     @get:OutputDirectory abstract val planDirectory: DirectoryProperty
     @get:OutputFile abstract val graphFile: RegularFileProperty
 
@@ -180,7 +197,7 @@ abstract class KatalystAotTask : DefaultTask() {
         val result = KatalystAotCompiler.generate(
             applicationClasses.files.toList(), runtimeArtifacts.files.toList(), javaVersion.get(),
             planDirectory.get().asFile, graphFile.get().asFile, contributorClasspath.files.toList(),
-            RootsMode.valueOf(rootsMode.getOrElse("SINGLE_VIEW")),
+            RootsMode.valueOf(rootsMode.getOrElse("SINGLE_VIEW")), scanPackages.orNull, mainClass.orNull,
         )
         logger.lifecycle("Katalyst AOT: {} ({} ms)", result, (System.nanoTime() - started) / 1_000_000)
     }

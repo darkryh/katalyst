@@ -16,55 +16,48 @@ internal class ClassFiles(
     private val version = Runtime.Version.parse(javaVersion.toString())
     private val entries = (application + dependencies).distinct()
     private val jars = linkedMapOf<File, JarFile>()
+    private val origins = mutableMapOf<String, File>()
     private val facts = mutableMapOf<String, ClassNode?>()
     private val closures = mutableMapOf<String, Set<String>>()
 
-    fun rootVisible(file: File, root: String): Boolean {
-        val path = root.replace('.', '/')
-        return when {
-            file.isDirectory -> file.resolve(path).isDirectory
-            file.isFile -> jar(file).getJarEntry(path) != null
-            else -> false
+    /** Binary names in this classpath entry, using the selected JVM's multi-release view. */
+    fun names(file: File, filter: (String) -> Boolean): Sequence<String> {
+        val paths = when {
+            file.isDirectory -> file.walkTopDown().filter(File::isFile).map {
+                it.relativeTo(file).invariantSeparatorsPath
+            }.sorted()
+            file.isFile -> jar(file).versionedStream().use { stream ->
+                stream.filter { !it.isDirectory && it.name.endsWith(".class") }.map { it.name }.toList().asSequence()
+            }
+            else -> emptySequence()
         }
-    }
-
-    fun classes(file: File, filter: (String) -> Boolean): Sequence<ClassNode> = when {
-        file.isDirectory -> file.walkTopDown().filter(File::isFile).map { path ->
-            path.relativeTo(file).invariantSeparatorsPath
-        }.sorted().filter { eligibleClass(it, filter) }.map { path ->
-            file.resolve(path).inputStream().use(::ClassReader).read()
-        }
-        file.isFile -> jar(file).versionedStream().use { stream ->
-            stream.filter { !it.isDirectory && eligibleClass(it.name, filter) }
-                .map { jar(file).getInputStream(it).use(::ClassReader).read() }.toList().asSequence()
-        }
-        else -> emptySequence()
+        return paths.filter(::eligibleClass).map { it.removeSuffix(".class").binaryName() }.filter(filter)
     }
 
     fun facts(name: String): ClassNode? {
         if (name in facts) return facts[name]
-        val path = name.replace('.', '/') + ".class"
-        val reader = entries.firstNotNullOfOrNull { file ->
-            if (file.isDirectory) {
-                file.resolve(path).takeIf(File::isFile)?.inputStream()?.use(::ClassReader)
-            } else if (file.isFile) {
-                val jar = jar(file)
-                jar.getJarEntry(path)?.let { jar.getInputStream(it).use(::ClassReader) }
-            } else null
-        } ?: ClassLoader.getPlatformClassLoader().getResourceAsStream(path)?.use(::ClassReader)
-        return reader?.read().also { facts[name] = it }
+        val node = bytes(name)?.let { ClassReader(it).read() }
+        check(node == null || name == node.name.binaryName()) { "Class file for $name declares ${node?.name}" }
+        return node.also { facts[name] = it }
+    }
+
+    /** Relocatable source of a discovered class for the exported graph. */
+    fun artifact(name: String): String? = origins[name]?.let { origin ->
+        if (origin in application && origin.isDirectory) "application classes" else origin.name
     }
 
     /** Raw class file bytes, resolved in classpath order like [facts]. */
     fun bytes(name: String): ByteArray? {
         val path = name.replace('.', '/') + ".class"
         return entries.firstNotNullOfOrNull { file ->
-            if (file.isDirectory) {
+            val bytes = if (file.isDirectory) {
                 file.resolve(path).takeIf(File::isFile)?.readBytes()
             } else if (file.isFile) {
                 val jar = jar(file)
                 jar.getJarEntry(path)?.let { jar.getInputStream(it).use { input -> input.readBytes() } }
             } else null
+            if (bytes != null) origins[name] = file
+            bytes
         } ?: ClassLoader.getPlatformClassLoader().getResourceAsStream(path)?.use { it.readBytes() }
     }
 
@@ -78,9 +71,9 @@ internal class ClassFiles(
         }
     }
 
-    private fun eligibleClass(path: String, filter: (String) -> Boolean): Boolean =
+    private fun eligibleClass(path: String): Boolean =
         path.endsWith(".class") && path.substringAfterLast('/') !in setOf("module-info.class", "package-info.class") &&
-            !path.startsWith("META-INF/") && filter(path.removeSuffix(".class").binaryName())
+            !path.startsWith("META-INF/")
 
     private fun jar(file: File): JarFile = jars.getOrPut(file) {
         JarFile(file, false, ZipFile.OPEN_READ, version)

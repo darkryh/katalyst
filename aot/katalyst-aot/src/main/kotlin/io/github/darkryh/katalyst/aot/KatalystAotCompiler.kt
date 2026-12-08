@@ -15,28 +15,34 @@ import org.objectweb.asm.tree.MethodInsnNode
 import java.io.DataOutputStream
 import java.io.File
 
-/** Post-compile discovery and linking. Application classes are read as bytes and never loaded. */
-/** How the roots a plan is linked for are derived from the application's `scanPackages` calls. */
+/** Distinguishes an exact production plan from coverage for a test suite. */
 enum class RootsMode { SINGLE_VIEW, UNION }
 
+/** Post-compile discovery and linking. Reads application bytecode without loading application classes. */
 object KatalystAotCompiler {
+    /** Links one production view for [mainClass] or emits coverage for tests. */
     fun generate(
         application: List<File>, dependencies: List<File>, javaVersion: Int, output: File, graph: File,
         contributorClasspath: List<File> = emptyList(),
-        rootsMode: RootsMode = RootsMode.SINGLE_VIEW, rootsOverride: List<String>? = null,
+        rootsMode: RootsMode = RootsMode.SINGLE_VIEW, rootsOverride: List<String>? = null, mainClass: String? = null,
     ): String {
         output.deleteRecursively()
         output.mkdirs()
         graph.delete()
-        val app = application.filter(File::exists).distinct()
-        val runtime = dependencies.filter(File::exists).distinct()
-        val roots = rootsOverride?.let(DiscoveryRules::roots) ?: when (rootsMode) {
-            RootsMode.SINGLE_VIEW -> PackageRoots.detect(app)
-            RootsMode.UNION -> PackageRoots.detectUnion(app)
-        } ?: return "no single literal scanPackages view; the runtime scanner will be used"
+        val app = application.filter(File::exists).map(File::getCanonicalFile).distinct()
+        val runtime = dependencies.filter(File::exists).map(File::getCanonicalFile).distinct() - app.toSet()
+        val testPlan = rootsMode == RootsMode.UNION
         ClassFiles(app, runtime, javaVersion).use { files ->
+            val roots = if (testPlan) {
+                rootsOverride?.let(DiscoveryRules::roots) ?: PackageRoots.testCoverage(files)
+                    ?: return "test scanPackages coverage could not be inferred; the runtime scanner will be used"
+            } else {
+                val entryPoint = requireNotNull(mainClass) { "Set application.mainClass to the JVM entry point for the Katalyst plan." }
+                productionRoots(files, entryPoint, rootsOverride)
+            }
             if (files.facts("$DI_AOT/AotCallSites".binaryName()) == null) {
-                return "the resolved application runtime does not provide the AOT SPI"
+                check(testPlan) { "The resolved application runtime does not provide the AOT SPI for $mainClass.main." }
+                return "the resolved test runtime does not provide the AOT SPI"
             }
             val view = PackageView(files, roots)
             val callables = Callables(files)
@@ -72,25 +78,23 @@ object KatalystAotCompiler {
                     callables.mayInjectProperties(node),
                 )
             }
-            val linked = PlanLinking.link(components, configs, detectCycles = true)
-            val order = linked.order
+            val linked = if (testPlan) null else PlanLinking.link(components, configs)
             val routes = routes(view, files, roots, callables, emitter)
             emitter.finish()
-            val openComponents = linked.components
             val (sections, contributed) = contribute(files, roots, categories, contributorClasspath, output)
             val plan = PlanData(
-                roots, javaVersion, seal(app, runtime, roots), categories, openComponents,
-                order, tables, configs, routes, configBinders, sections,
+                roots, javaVersion, seal(app, runtime, javaVersion), categories, linked?.components ?: components,
+                linked?.order.orEmpty(), tables, configs, routes, configBinders, sections, mainClass, testPlan,
             )
             output.resolve(PlanFormat.RESOURCE).apply {
                 parentFile.mkdirs()
                 DataOutputStream(outputStream().buffered()).use { PlanFormat.write(it, plan) }
             }
-            output.resolve(ViewIndex.RESOURCE).apply {
+            if (testPlan) output.resolve(ViewIndex.RESOURCE).apply {
                 parentFile.mkdirs()
                 DataOutputStream(outputStream().buffered()).use { ViewIndex.write(it, view.index) }
             }
-            GraphExport.write(graph, plan)
+            GraphExport.write(graph, plan, files::artifact)
             return "${components.size} components, ${routes.size} routes, ${tables.size} tables, ${configs.size} configs " +
                 "(${configBinders.count { it != PlanFormat.NO_CALL_SITE }} generated binders)" +
                 if (contributed.isEmpty()) "" else "; contributors: ${contributed.joinToString()}"
@@ -129,9 +133,29 @@ object KatalystAotCompiler {
         return sections to notes
     }
 
-    private fun seal(app: List<File>, runtime: List<File>, roots: List<String>): ClasspathSeal {
-        val (archive, note) = ClasspathSeal.linkedArchive(app + runtime, roots)
-        return ClasspathSeal.compute(app, runtime, roots).copy(archive = archive, archiveNote = note)
+    private fun productionRoots(files: ClassFiles, mainClass: String, rootsOverride: List<String>?): List<String> {
+        val launch = "$mainClass.main"
+        val (inferred, declared) = try {
+            PackageRoots.detect(files, mainClass) to rootsOverride?.let(DiscoveryRules::roots)
+        } catch (failure: IllegalArgumentException) {
+            throw IllegalArgumentException("$launch: ${failure.message}", failure)
+        }
+        require(inferred?.isNotEmpty() != false && declared?.isNotEmpty() != false) {
+            "${DiscoveryRules.EMPTY_ROOTS} Launch: $launch."
+        }
+        require(inferred == null || declared == null || inferred == declared) {
+            "$launch proves scanPackages $inferred but Gradle declares $declared. " +
+                "Set ${DiscoveryRules.ROOTS_DECLARATION} to match the final DSL call."
+        }
+        return requireNotNull(declared ?: inferred) {
+            "Cannot determine the final scanPackages for $launch. " +
+                "Declare the launch roots in Gradle using ${DiscoveryRules.ROOTS_DECLARATION}."
+        }
+    }
+
+    private fun seal(app: List<File>, runtime: List<File>, javaVersion: Int): ClasspathSeal {
+        val (archive, note) = ClasspathSeal.linkedArchive(app + runtime, javaVersion)
+        return ClasspathSeal.compute(app, runtime, javaVersion).copy(archive = archive, archiveNote = note)
     }
 
     private fun routes(

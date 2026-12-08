@@ -18,6 +18,10 @@ data class PlanData(
     val configBinders: List<Int> = configs.map { PlanFormat.NO_CALL_SITE },
     /** Opaque sections written by build-side contributors, keyed by section id and read by the optional module that owns them. */
     val sections: Map<String, ByteArray> = emptyMap(),
+    /** JVM entry-point class for a production launch. */
+    val mainClass: String? = null,
+    /** A test plan carries coverage facts and must be linked for the selected test roots. */
+    val testPlan: Boolean = false,
 )
 
 data class PlanComponent(
@@ -58,7 +62,7 @@ data class PlanRoute(
 
 /** Compact startup descriptor. The human/IDE-readable graph is generated separately. */
 object PlanFormat {
-    const val VERSION = 4
+    const val VERSION = 5
     const val NO_CALL_SITE = -1
     const val RESOURCE = "META-INF/katalyst/boot-plan.bin"
     const val GENERATED_PACKAGE = "io.github.darkryh.katalyst.aot.generated"
@@ -71,6 +75,8 @@ object PlanFormat {
 
     fun write(output: DataOutputStream, plan: PlanData): Unit = with(output) {
         writeInt(VERSION)
+        writeNullable(plan.mainClass)
+        writeBoolean(plan.testPlan)
         writeStrings(plan.roots)
         writeInt(plan.javaVersion)
         writeUTF(plan.classpath.application)
@@ -124,6 +130,8 @@ object PlanFormat {
     fun read(input: DataInputStream): PlanData = with(input) {
         val version = readInt()
         require(version == VERSION) { "plan SPI version $version, expected $VERSION" }
+        val mainClass = readNullable()
+        val testPlan = readBoolean()
         PlanData(
             roots = readStrings(),
             javaVersion = readInt(),
@@ -150,6 +158,8 @@ object PlanFormat {
                 require(size in 0..64_000_000) { "Invalid plan section size: $size" }
                 id to ByteArray(size).also(::readFully)
             }.toMap(),
+            mainClass = mainClass,
+            testPlan = testPlan,
         )
     }
 

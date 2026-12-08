@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.aot
 import io.github.darkryh.katalyst.conventions.KatalystConventions as Names
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.discovery.model.PlanData
+import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -16,7 +17,9 @@ import java.io.File
 internal object GraphExport {
     private val json = Json { prettyPrint = true }
 
-    fun write(file: File, plan: PlanData) {
+    fun write(file: File, plan: PlanData, artifact: (String) -> String? = { null }) {
+        fun source(name: String): Map<String, String> =
+            artifact(name)?.let { mapOf("artifact" to it) }.orEmpty()
         val byName = plan.components.associateBy { it.name }
         val kinds = listOf("REPOSITORY", "COMPONENT", "SERVICE", "EVENT_HANDLER", "COMPONENT", "MIGRATION",
             "INITIALIZER", "INITIALIZER", "INITIALIZER")
@@ -28,6 +31,7 @@ internal object GraphExport {
                     for (name in plan.categories[category.id].orEmpty()) {
                         val row = byName.getValue(name)
                         add(node(name, kind, "IMPLEMENTS_MARKER", category.marker, buildMap {
+                            putAll(source(name))
                             put("primaryKey", row.name)
                             put("secondaryKeys", (row.aliases + row.multiBindings).joinToString(","))
                             row.constructorDescriptor?.let { put("descriptor", it) }
@@ -35,13 +39,15 @@ internal object GraphExport {
                         }))
                     }
                 }
-                for (type in plan.configs) add(node(type, "CONFIG_LOADER", "ANNOTATED_MARKER", "Automatic config binding"))
-                for (type in plan.tables) add(node(type, "TABLE", "DUAL_BOUND_TABLE", Names.EXPOSED_TABLE))
+                for (type in plan.configs) {
+                    add(node(type, "CONFIG_LOADER", "ANNOTATED_MARKER", "Automatic config binding", source(type)))
+                }
+                for (type in plan.tables) add(node(type, "TABLE", "DUAL_BOUND_TABLE", Names.EXPOSED_TABLE, source(type)))
                 for (route in plan.routes) add(node(
                     route.owner + "#" + route.name, "ROUTE", "CALLS_ROUTING_DSL", "Calls Katalyst routing DSL",
-                    mapOf("owner" to route.owner, "descriptor" to route.descriptor, "installOrder" to route.order.toString(),
+                    source(route.owner) + mapOf("owner" to route.owner, "descriptor" to route.descriptor, "installOrder" to route.order.toString(),
                         "receiverType" to Type.getArgumentTypes(route.descriptor).first().className,
-                        "invocation" to if (route.installer == null) "reflective" else "direct"),
+                        "invocation" to if (route.installer == PlanFormat.NO_CALL_SITE) "reflective" else "direct"),
                 ))
             })
             put("dependencies", buildJsonArray {

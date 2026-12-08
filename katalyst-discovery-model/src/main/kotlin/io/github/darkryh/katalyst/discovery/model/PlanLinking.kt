@@ -21,37 +21,34 @@ object PlanLinking {
 
     /** Candidate owners of route functions (file facades) in scanning order. */
     fun routeOwners(view: PackageViewModel, roots: List<String>): List<String> =
-        view.typeNames().filter { it.endsWith("Kt") && roots.any(it::startsWith) }
+        view.typeNames().filter { it.endsWith("Kt") && DiscoveryRules.inPackages(it, roots) }
 
     class Linked(val components: List<PlanComponent>, val order: List<String>)
 
     /**
-     * Resolves which dependencies are open, rejects a provable cycle (when [detectCycles]) and computes the eager
+     * Resolves which dependencies are open, rejects a provable cycle and computes the eager
      * registration order for [rows], which are in discovery order.
      */
-    fun link(rows: List<PlanComponent>, configs: List<String>, detectCycles: Boolean): Linked {
+    fun link(rows: List<PlanComponent>, configs: List<String>): Linked {
         val names = rows.mapTo(linkedSetOf()) { it.name }
         val analyzerProviders = linkedMapOf<String, MutableSet<String>>()
         rows.forEach { row -> row.analyzerAliases.forEach { analyzerProviders.getOrPut(it, ::linkedSetOf).add(row.name) } }
         val resolved = names + configs + analyzerProviders.keys
-        val nodes = rows.associateBy { it.name }
         val edges = rows.associate { row ->
             row.name to row.dependencies.filterNot { it.optional }.flatMap { dependency ->
                 val target = dependency.type
                 if (target in names) listOf(target) else analyzerProviders[target].orEmpty()
             }.toSet()
         }
-        if (detectCycles) {
-            val cycle = findCycle(nodes, edges)
-            check(cycle.isEmpty()) { "Katalyst dependency cycle: ${cycle.joinToString(" -> ")}" }
-        }
+        val cycle = findCycle(edges)
+        check(cycle.isEmpty()) { "Katalyst dependency cycle: ${cycle.joinToString(" -> ")}" }
         val eager = rows.filter { it.graph }.mapTo(linkedSetOf()) { it.name }
         val order = DiscoveryRules.topologicalPrefix(eager, edges::getValue)
         check(order.size == eager.size) { "Katalyst dependency ordering failed: ${(eager - order.toSet()).joinToString()}" }
         return Linked(rows.map { row -> row.copy(dependencies = row.dependencies.map { it.copy(open = it.type !in resolved) }) }, order)
     }
 
-    private fun findCycle(nodes: Map<String, PlanComponent>, edges: Map<String, Set<String>>): List<String> {
+    private fun findCycle(edges: Map<String, Set<String>>): List<String> {
         val visited = hashSetOf<String>()
         val path = linkedSetOf<String>()
         fun visit(name: String): List<String> {
@@ -59,14 +56,13 @@ object PlanLinking {
             if (!visited.add(name)) return emptyList()
             path += name
             for (next in edges.getValue(name)) {
-                if (nodes.getValue(name).dependencies.firstOrNull { it.type == next }?.optional == true) continue
                 val cycle = visit(next)
                 if (cycle.isNotEmpty()) return cycle
             }
             path -= name
             return emptyList()
         }
-        return nodes.keys.firstNotNullOfOrNull { visit(it).takeIf(List<String>::isNotEmpty) }.orEmpty()
+        return edges.keys.firstNotNullOfOrNull { visit(it).takeIf(List<String>::isNotEmpty) }.orEmpty()
     }
 }
 
@@ -74,7 +70,7 @@ object PlanLinking {
 object PlanRelink {
     /** Whether every root of [actual] equals, or is a sub-package of, a root the plan was linked for. */
     fun covers(detected: List<String>, actual: List<String>): Boolean =
-        actual.isNotEmpty() && detected.isNotEmpty() && actual.all { root ->
+        actual.all { root ->
             detected.any { root == it || root.startsWith("$it.") }
         }
 
@@ -97,7 +93,7 @@ object PlanRelink {
         val tables = PlanLinking.tables(view) { it in tableSet }
         val routesByOwner = plan.routes.groupBy { it.owner }
         val routes = PlanLinking.routeOwners(view, roots).flatMap { routesByOwner[it].orEmpty() }
-        val linked = PlanLinking.link(rows, configs, detectCycles = false)
+        val linked = PlanLinking.link(rows, configs)
         return plan.copy(
             roots = roots, categories = categories, components = linked.components, order = linked.order,
             tables = tables, configs = configs, routes = routes, configBinders = configs.map { binderOf.getValue(it) },
