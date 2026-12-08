@@ -295,6 +295,10 @@ private class FullBackendWorkload(
 }
 
 fun main(args: Array<String>) {
+    if ("--mode=startup" in args) {
+        runStartupBenchmark(parseStartupArgs(args.filterNot { it == "--mode=startup" }.toTypedArray()))
+        return
+    }
     val config = parseArgs(args)
     val runId = "${Instant.now().toString().replace(':', '-')}-${config.mode}"
     val runDir = config.outputRoot.resolve(runId).createDirectories()
@@ -383,7 +387,7 @@ internal fun parseArgs(args: Array<String>): RunnerConfig {
     )
 }
 
-private fun processRssKb(pid: Long): Long = runCommand(listOf("ps", "-o", "rss=", "-p", pid.toString()))
+internal fun processRssKb(pid: Long): Long = runCommand(listOf("ps", "-o", "rss=", "-p", pid.toString()))
     .trim().toLongOrNull() ?: -1
 
 private fun processThreadCount(pid: Long): Int = runCommand(listOf("ps", "-M", "-p", pid.toString()))

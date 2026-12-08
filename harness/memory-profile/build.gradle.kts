@@ -47,3 +47,22 @@ tasks.register<JavaExec>("memoryBaseline") {
         "--sample-dir=${sampleInstallDir.asFile.absolutePath}",
     )
 }
+
+// Fresh-JVM startup benchmark: ./gradlew publishToMavenLocal first (the sample resolves Katalyst
+// from ~/.m2), then
+//   ./gradlew :memory-profile:startupBenchmark -Pstartup.runs=20 [-Pstartup.warmup=2] [-Pstartup.jvmOpts="..."]
+// Results land in build/startup/<timestamp>/ (runs.csv, summary.json, summary.md, per-run logs).
+tasks.register<JavaExec>("startupBenchmark") {
+    group = "verification"
+    description = "Launches the installed sample N times in fresh JVMs and reports startup phase timings"
+    dependsOn(prepareSample)
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass = application.mainClass
+    args(
+        "--mode=startup",
+        "--sample-dir=${sampleInstallDir.asFile.absolutePath}",
+        "--runs=${providers.gradleProperty("startup.runs").getOrElse("20")}",
+        "--warmup=${providers.gradleProperty("startup.warmup").getOrElse("2")}",
+        "--jvm-opts=${providers.gradleProperty("startup.jvmOpts").getOrElse("")}",
+    )
+}
