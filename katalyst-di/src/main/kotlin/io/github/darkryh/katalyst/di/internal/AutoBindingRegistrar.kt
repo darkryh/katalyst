@@ -5,6 +5,7 @@ import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.exception.DependencyInjectionException
 import io.github.darkryh.katalyst.core.persistence.Table
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.conventions.KatalystConventions
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
 import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
@@ -26,6 +27,7 @@ import io.github.darkryh.katalyst.repositories.CrudRepository
 import io.github.darkryh.katalyst.scanner.core.DiscoveryConfig
 import io.github.darkryh.katalyst.scanner.core.DiscoveryPredicate
 import io.github.darkryh.katalyst.scanner.core.EmptyDiscoverySeverity
+import io.github.darkryh.katalyst.scanner.index.BootClasspathIndex
 import io.github.darkryh.katalyst.scanner.scanner.ReflectionsTypeScanner
 import io.ktor.server.application.*
 import io.ktor.server.routing.*
@@ -40,6 +42,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KClass
+import kotlin.reflect.KFunction
 import kotlin.reflect.KMutableProperty1
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.isAccessible
@@ -84,6 +87,15 @@ class AutoBindingRegistrar(
 
     private val packages: List<String> = scanPackages.filter { it.isNotBlank() }
 
+    /**
+     * The boot-scoped classpath index shared by every discovery step (set by the orchestrator for
+     * the duration of a boot). When null, or once released, each step scans on its own.
+     */
+    internal var classpathIndex: BootClasspathIndex? = null
+
+    private fun usableIndex(): BootClasspathIndex? =
+        classpathIndex?.takeIf { !it.isClosed && it.isBuiltFor(packages) }
+
     companion object {
         /**
          * Resets the secondary type ownership tracking.
@@ -118,7 +130,7 @@ class AutoBindingRegistrar(
             emptyResultSeverity = emptyDiscoverySeverity(baseType)
         )
 
-        val scanner = ReflectionsTypeScanner(baseType, config)
+        val scanner = ReflectionsTypeScanner(baseType, config).usingIndex(usableIndex())
         return scanner.discover()
     }
 
@@ -141,7 +153,8 @@ class AutoBindingRegistrar(
      * @throws DependencyInjectionException if dependencies cannot be resolved
      */
     internal fun <T : Any> instantiate(target: KClass<T>): T {
-        val constructor = selectConstructor(target)
+        @Suppress("UNCHECKED_CAST")
+        val constructor = constructionPlanOf(target).constructor as KFunction<T>?
             ?: throw IllegalStateException("No usable constructor found for ${target.qualifiedName}")
 
         return CallableInvoker.callConstructor(
@@ -166,6 +179,10 @@ class AutoBindingRegistrar(
      * @param instance The component instance to inject properties into
      */
     internal fun injectWellKnownProperties(instance: Any) {
+        // Cheap Java-reflection pre-filter: only classes that can declare a property of a
+        // well-known type pay for kotlin-reflect's memberProperties.
+        if (!mayDeclareWellKnownProperty(instance.javaClass)) return
+
         @Suppress("UNCHECKED_CAST")
         val mutableProperties = instance::class.memberProperties
             .filterIsInstance<KMutableProperty1<Any, Any?>>()
@@ -276,19 +293,21 @@ class AutoBindingRegistrar(
      * for installation during Ktor application startup.
      */
     internal fun registerRouteFunctions() {
-        val methods = discoverRouteFunctions()
-            .filter { method ->
-                if (method.usesKatalystDsl()) {
-                    true
-                } else {
-                    logger.debug(
-                        "Skipping route function {}.{} – no katalyst DSL usage detected",
-                        method.declaringClass.name,
-                        method.name
-                    )
-                    false
+        val methods = StartupPhaseTimer.measure(StartupPhaseTimer.ROUTE_DISCOVERY, count = { it.size }) {
+            discoverRouteFunctions()
+                .filter { method ->
+                    if (method.usesKatalystDsl()) {
+                        true
+                    } else {
+                        logger.debug(
+                            "Skipping route function {}.{} – no katalyst DSL usage detected",
+                            method.declaringClass.name,
+                            method.name
+                        )
+                        false
+                    }
                 }
-            }
+        }
         if (methods.isEmpty()) {
             logger.debug("No route extension functions discovered in {}", packages.joinToString())
             return
@@ -320,7 +339,9 @@ class AutoBindingRegistrar(
             return
         }
 
-        val tables = discoverExposedTables()
+        val tables = StartupPhaseTimer.measure(StartupPhaseTimer.TABLE_DISCOVERY, count = { it.size }) {
+            discoverExposedTables()
+        }
 
         if (tables.isEmpty()) {
             logger.debug("No Exposed Table implementations discovered")
@@ -374,25 +395,29 @@ class AutoBindingRegistrar(
         val results = mutableMapOf<KClass<*>, Any>()
 
         return try {
-            val urls = packages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }
-            if (urls.isEmpty()) {
-                return results
-            }
-
-            val filter = packages.fold(FilterBuilder()) { builder, pkg ->
-                builder.includePackage(pkg)
-            }
-
-            val config = ConfigurationBuilder()
-                .setUrls(urls)
-                .filterInputsBy(filter)
-                .setScanners(Scanners.SubTypes)
-
-            val reflections = Reflections(config)
             val markerJava = Table::class.java
             val classLoader = Thread.currentThread().contextClassLoader
 
-            val candidates = reflections.getSubTypesOf(org.jetbrains.exposed.v1.core.Table::class.java)
+            val index = usableIndex()
+            val candidates: Set<Class<out org.jetbrains.exposed.v1.core.Table>> = if (index != null) {
+                index.subTypesOfInPackages(org.jetbrains.exposed.v1.core.Table::class.java)
+            } else {
+                val urls = packages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }
+                if (urls.isEmpty()) {
+                    return results
+                }
+
+                val filter = packages.fold(FilterBuilder()) { builder, pkg ->
+                    builder.includePackage(pkg)
+                }
+
+                val config = ConfigurationBuilder()
+                    .setUrls(urls)
+                    .filterInputsBy(filter)
+                    .setScanners(Scanners.SubTypes)
+
+                Reflections(config).getSubTypesOf(org.jetbrains.exposed.v1.core.Table::class.java)
+            }
             candidates.forEach { candidate ->
                 runCatching {
                     val loadedClass = Class.forName(candidate.name, false, classLoader)
@@ -529,37 +554,52 @@ class AutoBindingRegistrar(
     private fun discoverRouteFunctions(): List<Method> {
         if (packages.isEmpty()) return emptyList()
 
-        val urls = packages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }
-        if (urls.isEmpty()) return emptyList()
+        val typeNames: Set<String> = usableIndex()?.typeNamesInPackages() ?: run {
+            val urls = packages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }
+            if (urls.isEmpty()) return emptyList()
 
-        val config = ConfigurationBuilder()
-            .setUrls(urls)
-            .filterInputsBy(
-                packages.fold(FilterBuilder()) { builder, pkg ->
-                    builder.includePackage(pkg)
-                }
-            )
-            .setScanners(Scanners.SubTypes.filterResultsBy { _: String? -> true })
+            val config = ConfigurationBuilder()
+                .setUrls(urls)
+                .filterInputsBy(
+                    packages.fold(FilterBuilder()) { builder, pkg ->
+                        builder.includePackage(pkg)
+                    }
+                )
+                .setScanners(Scanners.SubTypes.filterResultsBy { _: String? -> true })
 
-        val reflections = Reflections(config)
+            Reflections(config).getAll(Scanners.SubTypes)
+        }
 
         val classLoader = Thread.currentThread().contextClassLoader
         val methods = mutableSetOf<Method>()
 
-        reflections
-            .getAll(Scanners.SubTypes)
+        typeNames
             .asSequence()
             .filter { typeName -> typeName.endsWith("Kt") && packages.any { typeName.startsWith(it) } }
             .forEach { typeName ->
+                // One ASM pass per class file answers "could this class hold a route function?" and
+                // collects the DSL calls of every route-shaped method. Classes that cannot are never
+                // loaded. A class file that cannot be read keeps the load-and-reflect behaviour.
+                val scan = RouteClassScanner.scan(typeName, classLoader)
+                if (scan != null && !scan.hasRouteShapedMethod) return@forEach
+
                 runCatching { Class.forName(typeName, false, classLoader) }
                     .onSuccess { clazz ->
-                        clazz.declaredMethods
-                            .filterTo(methods) { method ->
+                        val found = clazz.declaredMethods
+                            .filter { method ->
                                 method.parameterTypes.isNotEmpty() &&
                                     Modifier.isStatic(method.modifiers) &&
                                     (Route::class.java.isAssignableFrom(method.parameterTypes[0]) ||
                                         Application::class.java.isAssignableFrom(method.parameterTypes[0]))
                             }
+                        if (scan != null) {
+                            found.forEach { method ->
+                                scan.dslCallsByMethod[method.name + Type.getMethodDescriptor(method)]?.let {
+                                    methodDslCallCache.get(clazz).putIfAbsent(method.name + Type.getMethodDescriptor(method), it)
+                                }
+                            }
+                        }
+                        methods.addAll(found)
                     }
                     .onFailure { error ->
                         logger.debug("Failed to examine class {} for route functions: {}", typeName, error.message)

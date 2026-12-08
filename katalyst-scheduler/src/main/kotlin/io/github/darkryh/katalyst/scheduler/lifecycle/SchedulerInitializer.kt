@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.scheduler.lifecycle
 
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.di.invocation.CallableInvoker
 import io.github.darkryh.katalyst.di.invocation.ParameterResolver
 import io.github.darkryh.katalyst.di.internal.ServiceRegistry
@@ -16,6 +17,10 @@ import org.objectweb.asm.Type
 import org.slf4j.LoggerFactory
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.lang.reflect.TypeVariable
+import java.lang.reflect.Type as JavaType
+import java.lang.reflect.ParameterizedType
+import java.lang.reflect.WildcardType
 import kotlin.reflect.KFunction
 import kotlin.reflect.KParameter
 import kotlin.reflect.KVisibility
@@ -67,6 +72,9 @@ internal class SchedulerInitializer : ReadyHook {
      */
     private val delegationTargets = mutableSetOf<SchedulerMethodBytecodeValidator.MethodRef>()
 
+    /** Class files parsed during this run, so each is read once however many methods share it. */
+    private var bytecodeCache = SchedulerMethodBytecodeValidator.ClassFileCache()
+
     override suspend fun onReady() {
         try {
             val allServices = ServiceRegistry.getAll()
@@ -79,9 +87,17 @@ internal class SchedulerInitializer : ReadyHook {
             }
 
             delegationTargets.clear()
+            lastScan = null
+            bytecodeCache = SchedulerMethodBytecodeValidator.ClassFileCache()
+            val discoveryStart = System.nanoTime()
             val candidates = discoverCandidateMethods(allServices)
             val validatedMethods = validateCandidatesByBytecode(candidates)
             val rejections = collectRejections(allServices, candidates, validatedMethods)
+            StartupPhaseTimer.record(
+                StartupPhaseTimer.SCHEDULER_DISCOVERY,
+                System.nanoTime() - discoveryStart,
+                candidates.size,
+            )
 
             rejections.forEach { rejection ->
                 // A rejection is never fatal - the application keeps booting - but losing a job
@@ -155,6 +171,10 @@ internal class SchedulerInitializer : ReadyHook {
         } catch (e: Exception) {
             logger.error("Scheduler runtime-ready initialization failed: {}", e.message ?: e.toString())
             throw e
+        } finally {
+            // Boot-scoped: never keep services or class-file facts alive past this run.
+            lastScan = null
+            bytecodeCache = SchedulerMethodBytecodeValidator.ClassFileCache()
         }
     }
 
@@ -202,22 +222,47 @@ internal class SchedulerInitializer : ReadyHook {
         }
     }
 
-    private fun discoverCandidateMethods(services: List<Service>): List<SchedulerMethodCandidate> {
-        val candidates = mutableListOf<SchedulerMethodCandidate>()
+    private fun discoverCandidateMethods(services: List<Service>): List<SchedulerMethodCandidate> =
+        scan(services).publicCandidates
+
+    /**
+     * The result of walking [services] once: every function that registers scheduler jobs, split
+     * into the public candidates and the private ones reported as rejections.
+     */
+    private class ServiceScan(
+        val services: List<Service>,
+        val publicCandidates: List<SchedulerMethodCandidate>,
+        val privateCandidates: List<SchedulerMethodCandidate>,
+    )
+
+    private var lastScan: ServiceScan? = null
+
+    private fun scan(services: List<Service>): ServiceScan {
+        lastScan?.takeIf { it.services === services }?.let { return it }
+
+        val publicCandidates = mutableListOf<SchedulerMethodCandidate>()
+        val privateCandidates = mutableListOf<SchedulerMethodCandidate>()
 
         services.forEach { service ->
+            // Java-reflection pre-filter: a class whose hierarchy has no method that could
+            // register jobs (returns a SchedulerJobHandle, or suspends) skips kotlin-reflect.
+            if (!SchedulerCandidateSignatures.mayHaveCandidates(service.javaClass)) return@forEach
+
             // `functions` includes inherited members, so a scheduler method declared on a base
-            // service class is a candidate too.
+            // service class is a candidate too. It runs once per service for both lists.
             service::class.functions
-                .filter { function ->
-                    function.registersSchedulerJobs() && function.visibility != KVisibility.PRIVATE
-                }
+                .filter { function -> function.registersSchedulerJobs() }
                 .forEach { function ->
-                    candidates += SchedulerMethodCandidate(service, function)
+                    val candidate = SchedulerMethodCandidate(service, function)
+                    if (function.visibility == KVisibility.PRIVATE) {
+                        privateCandidates += candidate
+                    } else {
+                        publicCandidates += candidate
+                    }
                 }
         }
 
-        return candidates.sorted()
+        return ServiceScan(services, publicCandidates.sorted(), privateCandidates.sorted()).also { lastScan = it }
     }
 
     private fun validateCandidatesByBytecode(
@@ -231,6 +276,7 @@ internal class SchedulerInitializer : ReadyHook {
             val outcome = SchedulerMethodBytecodeValidator.validate(
                 method = javaMethod,
                 serviceClass = candidate.service::class.java,
+                cache = bytecodeCache,
             )
             if (outcome.valid) {
                 delegationTargets += outcome.visited
@@ -284,13 +330,7 @@ internal class SchedulerInitializer : ReadyHook {
     }
 
     private fun discoverPrivateCandidates(services: List<Service>): List<SchedulerMethodCandidate> =
-        services.flatMap { service ->
-            service::class.functions
-                .filter { function ->
-                    function.registersSchedulerJobs() && function.visibility == KVisibility.PRIVATE
-                }
-                .map { function -> SchedulerMethodCandidate(service, function) }
-        }.sorted()
+        scan(services).privateCandidates
 
     private fun SchedulerMethodCandidate.isDelegationTarget(): Boolean {
         val javaMethod = method.javaMethod ?: return false
@@ -319,6 +359,79 @@ internal class SchedulerInitializer : ReadyHook {
                 { it.method.name },
             ),
         )
+}
+
+/**
+ * Cheap JVM-signature pre-filter for scheduler discovery.
+ *
+ * A function can only register scheduler jobs if its Kotlin return type erases to a
+ * [SchedulerJobHandle], so some method in the class, its superclasses or its interfaces must
+ * either return a [SchedulerJobHandle] (or subtype) on the JVM, or be a `suspend` function whose
+ * continuation's generic signature (the only place its result type survives) does not rule it out. Methods with a
+ * mangled name (a value class is involved) are kept too. A class with none of those can be skipped
+ * without ever asking kotlin-reflect for its `functions`; any class with a possible match is
+ * resolved through `functions` unchanged, which keeps overrides, bridges, default-argument
+ * synthetics and visibility exactly as before.
+ */
+internal object SchedulerCandidateSignatures {
+    private val cache = object : ClassValue<Boolean>() {
+        override fun computeValue(type: Class<*>): Boolean = scan(type)
+    }
+
+    fun mayHaveCandidates(type: Class<*>): Boolean = cache.get(type)
+
+    private fun scan(root: Class<*>): Boolean {
+        val visited = HashSet<Class<*>>()
+        val pending = ArrayDeque<Class<*>>()
+        pending.add(root)
+        while (pending.isNotEmpty()) {
+            val current = pending.removeLast()
+            if (current == Any::class.java || !visited.add(current)) continue
+            val methods = try {
+                current.declaredMethods
+            } catch (_: Throwable) {
+                // Cannot be introspected: cannot be ruled out.
+                return true
+            }
+            if (methods.any(::couldRegisterJobs)) return true
+            current.superclass?.let(pending::add)
+            current.interfaces.forEach(pending::add)
+        }
+        return false
+    }
+
+    private fun couldRegisterJobs(method: Method): Boolean {
+        // Compiler-generated members (`$default`, `access$...`, bridges) are not Kotlin functions
+        // and never appear in `functions`.
+        if (method.isSynthetic || method.isBridge) return false
+        if (SchedulerJobHandle::class.java.isAssignableFrom(method.returnType)) return true
+        if (method.name.contains('-')) return true
+        val parameters = method.parameterTypes
+        if (parameters.isEmpty() || parameters.last() != kotlin.coroutines.Continuation::class.java) return false
+        return suspendResultMayBeJobHandle(method)
+    }
+
+    /**
+     * A suspend function erases its result to `Object`, but kotlinc keeps it in the generic
+     * signature of the trailing continuation (`Continuation<? super R>`). Only a result that is
+     * provably not a [SchedulerJobHandle] is ruled out; anything unusual stays a candidate.
+     */
+    private fun suspendResultMayBeJobHandle(method: Method): Boolean = try {
+        val continuation = method.genericParameterTypes.last() as? ParameterizedType ?: return true
+        val argument = continuation.actualTypeArguments.singleOrNull() as? WildcardType ?: return true
+        val lower = argument.lowerBounds.singleOrNull() ?: return true
+        erasureMayBeJobHandle(lower)
+    } catch (_: Throwable) {
+        true
+    }
+
+    private fun erasureMayBeJobHandle(type: JavaType): Boolean = when (type) {
+        is Class<*> -> SchedulerJobHandle::class.java.isAssignableFrom(type)
+        is ParameterizedType -> erasureMayBeJobHandle(type.rawType)
+        // jvmErasure of a type variable is the erasure of its first bound.
+        is TypeVariable<*> -> erasureMayBeJobHandle(type.bounds.first())
+        else -> true
+    }
 }
 
 /**
@@ -360,7 +473,29 @@ internal object SchedulerMethodBytecodeValidator {
         descriptor = Type.getMethodDescriptor(method),
     )
 
-    fun validate(method: Method, serviceClass: Class<*>): Outcome =
+    /**
+     * Facts read from one class file: its superclass and, per method, whether it calls the
+     * scheduler DSL plus every call target (filtered against the hierarchy by the walk).
+     */
+    internal class ClassFacts(val superName: String?, val methods: Map<Pair<String, String>, MethodFacts>)
+
+    internal class MethodFacts(val callsScheduler: Boolean, val calls: List<MethodRef>)
+
+    /**
+     * Parses each class file once. Create one per discovery run and discard it: it holds nothing
+     * that outlives the run, so no classloader is pinned.
+     */
+    internal class ClassFileCache {
+        private val facts = HashMap<Pair<ClassLoader, String>, ClassFacts?>()
+
+        fun factsOf(loader: ClassLoader, owner: String, parse: () -> ClassFacts?): ClassFacts? {
+            val key = loader to owner
+            if (facts.containsKey(key)) return facts[key]
+            return parse().also { facts[key] = it }
+        }
+    }
+
+    fun validate(method: Method, serviceClass: Class<*>, cache: ClassFileCache = ClassFileCache()): Outcome =
         runCatching {
             val loader = serviceClass.classLoader
                 ?: method.declaringClass.classLoader
@@ -371,7 +506,7 @@ internal object SchedulerMethodBytecodeValidator {
             // both ends of that chain are legitimate delegation targets.
             val hierarchy = hierarchyOf(serviceClass) + hierarchyOf(method.declaringClass)
             val visited = linkedSetOf<MethodRef>()
-            val valid = reachesScheduler(refOf(method), loader, hierarchy, visited, depth = 0)
+            val valid = reachesScheduler(refOf(method), loader, hierarchy, visited, cache, depth = 0)
 
             Outcome(valid = valid, visited = visited)
         }.getOrElse { error ->
@@ -384,6 +519,7 @@ internal object SchedulerMethodBytecodeValidator {
         loader: ClassLoader,
         hierarchy: Set<String>,
         visited: MutableSet<MethodRef>,
+        cache: ClassFileCache,
         depth: Int,
     ): Boolean {
         if (ref.owner !in hierarchy) return false
@@ -391,12 +527,31 @@ internal object SchedulerMethodBytecodeValidator {
         // not reach the scheduler. Either way, stop.
         if (!visited.add(ref)) return false
 
-        val stream = loader.getResourceAsStream("${ref.owner}.class") ?: return false
+        val facts = cache.factsOf(loader, ref.owner) { parseClassFacts(loader, ref.owner) } ?: return false
+        val body = facts.methods[ref.name to ref.descriptor]
 
-        var found = false
-        var bodyFound = false
+        if (body?.callsScheduler == true) return true
+
+        // A call site names the *static* receiver type, which is not necessarily where the body
+        // lives. Walking up to the declaring class is resolution, not delegation, so it does not
+        // consume depth.
+        if (body == null) {
+            val parent = facts.superName ?: return false
+            return reachesScheduler(ref.copy(owner = parent), loader, hierarchy, visited, cache, depth)
+        }
+
+        if (depth >= MAX_DELEGATION_DEPTH) return false
+        return body.calls.filter { it.owner in hierarchy }.any { delegate ->
+            reachesScheduler(delegate, loader, hierarchy, visited, cache, depth + 1)
+        }
+    }
+
+    /** Reads a class file once, recording every method's scheduler-DSL call and call targets. */
+    private fun parseClassFacts(loader: ClassLoader, owner: String): ClassFacts? {
+        val stream = loader.getResourceAsStream("$owner.class") ?: return null
+
         var superName: String? = null
-        val delegates = mutableListOf<MethodRef>()
+        val methods = HashMap<Pair<String, String>, MethodFacts>()
 
         stream.use { input ->
             ClassReader(input).accept(
@@ -418,10 +573,9 @@ internal object SchedulerMethodBytecodeValidator {
                         descriptor: String,
                         signature: String?,
                         exceptions: Array<out String>?,
-                    ): MethodVisitor? {
-                        if (name != ref.name || descriptor != ref.descriptor) return null
-                        bodyFound = true
-
+                    ): MethodVisitor {
+                        var callsScheduler = false
+                        val calls = mutableListOf<MethodRef>()
                         return object : MethodVisitor(Opcodes.ASM9) {
                             override fun visitMethodInsn(
                                 opcode: Int,
@@ -434,10 +588,14 @@ internal object SchedulerMethodBytecodeValidator {
                                     methodName in schedulerMethodNames &&
                                     (owner.contains("SchedulerService") || owner.contains("ServiceScheduler"))
                                 ) {
-                                    found = true
-                                } else if (owner in hierarchy) {
-                                    delegates += MethodRef(owner, methodName, descriptor)
+                                    callsScheduler = true
+                                } else {
+                                    calls += MethodRef(owner, methodName, descriptor)
                                 }
+                            }
+
+                            override fun visitEnd() {
+                                methods[name to descriptor] = MethodFacts(callsScheduler, calls)
                             }
                         }
                     }
@@ -446,20 +604,7 @@ internal object SchedulerMethodBytecodeValidator {
             )
         }
 
-        if (found) return true
-
-        // A call site names the *static* receiver type, which is not necessarily where the body
-        // lives. Walking up to the declaring class is resolution, not delegation, so it does not
-        // consume depth.
-        if (!bodyFound) {
-            val parent = superName ?: return false
-            return reachesScheduler(ref.copy(owner = parent), loader, hierarchy, visited, depth)
-        }
-
-        if (depth >= MAX_DELEGATION_DEPTH) return false
-        return delegates.any { delegate ->
-            reachesScheduler(delegate, loader, hierarchy, visited, depth + 1)
-        }
+        return ClassFacts(superName, methods)
     }
 
     /** Internal names of a class, its superclasses and every interface they implement. */

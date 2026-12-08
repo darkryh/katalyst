@@ -1,7 +1,9 @@
 package io.github.darkryh.katalyst.config.provider
 
+import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
+import io.github.darkryh.katalyst.scanner.index.BootClasspathIndex
 import org.reflections.Reflections
 import org.reflections.scanners.Scanners
 import org.reflections.util.ClasspathHelper
@@ -155,13 +157,41 @@ object ConfigBinder {
 
         val reflections = Reflections(config)
 
+        return collectConfigTypes(
+            annotated = reflections.getTypesAnnotatedWith(ConfigPrefix::class.java),
+            bindings = reflections.getSubTypesOf(ConfigBinding::class.java),
+        )
+    }
+
+    /**
+     * Framework-internal variant of [discoverConfigTypes] that answers from the boot-scoped
+     * [index] instead of running its own classpath scan. Same results as the scanning overload
+     * for the same packages.
+     */
+    @KatalystInternalApi
+    fun discoverConfigTypes(scanPackages: Array<String>, index: BootClasspathIndex): Set<KClass<*>> {
+        if (scanPackages.isEmpty()) {
+            return emptySet()
+        }
+        // Same root resolution as the scanning overload (a cheap resource lookup, not a scan): a
+        // classpath that cannot even be enumerated fails here exactly as it always did.
+        if (scanPackages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }.isEmpty()) {
+            return emptySet()
+        }
+        return collectConfigTypes(
+            annotated = index.typesAnnotatedWithInPackages(ConfigPrefix::class.java),
+            bindings = index.subTypesOfInPackages(ConfigBinding::class.java),
+        )
+    }
+
+    private fun collectConfigTypes(annotated: Set<Class<*>>, bindings: Set<Class<out ConfigBinding>>): Set<KClass<*>> {
         val result = mutableSetOf<KClass<*>>()
 
-        reflections.getTypesAnnotatedWith(ConfigPrefix::class.java).forEach { clazz ->
+        annotated.forEach { clazz ->
             if (isConcrete(clazz)) result += clazz.kotlin
         }
 
-        reflections.getSubTypesOf(ConfigBinding::class.java).forEach { clazz ->
+        bindings.forEach { clazz ->
             if (clazz != ConfigBinding::class.java && isConcrete(clazz)) result += clazz.kotlin
         }
 

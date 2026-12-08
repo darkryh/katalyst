@@ -5,6 +5,8 @@ import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.getOrNull
+import io.github.darkryh.katalyst.core.startup.PhaseAccumulator
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.di.analysis.ComponentOrderComputer
 import io.github.darkryh.katalyst.di.discovery.DiscoverySnapshot
 import io.github.darkryh.katalyst.di.discovery.DiscoverySnapshotBuilder
@@ -23,6 +25,7 @@ import io.github.darkryh.katalyst.di.extension.RegistrationPhase
 import io.github.darkryh.katalyst.events.bus.GlobalEventHandlerRegistry
 import io.github.darkryh.katalyst.ktor.KtorModule
 import io.github.darkryh.katalyst.migrations.KatalystMigration
+import io.github.darkryh.katalyst.scanner.index.BootClasspathIndex
 import io.github.darkryh.katalyst.repositories.CrudRepository
 import org.slf4j.LoggerFactory
 import java.lang.reflect.InvocationTargetException
@@ -63,6 +66,16 @@ class ComponentRegistrationOrchestrator(
     private var cachedConfigTypes: Set<KClass<*>>? = null
 
     /**
+     * The single classpath scan of this boot, shared by component, config, table and route
+     * discovery. Built at the start of [registerAllWithValidation] and released when it ends;
+     * null outside that window, in which case each discovery step scans on its own as before.
+     */
+    private var classpathIndex: BootClasspathIndex? = null
+
+    private fun newRegistrar(): AutoBindingRegistrar =
+        AutoBindingRegistrar(container, beanEngine, scanPackages).also { it.classpathIndex = classpathIndex }
+
+    /**
      * Executes the complete enhanced component registration process.
      *
      * Runs all phases in sequence, failing fast if validation errors are detected.
@@ -72,10 +85,26 @@ class ComponentRegistrationOrchestrator(
     fun registerAllWithValidation() = registerAllWithValidation(emptySet())
 
     internal fun registerAllWithValidation(availableTypes: Set<KClass<*>>) {
+        classpathIndex = StartupPhaseTimer.measure(StartupPhaseTimer.CLASSPATH_INDEX) {
+            BootClasspathIndex.build(scanPackages.filter { it.isNotBlank() })
+        }
+        try {
+            registerAllWithValidationInternal(availableTypes)
+        } finally {
+            // Release the scan: no discovery step runs after this point, and nothing keeps it reachable.
+            classpathIndex?.close()
+            classpathIndex = null
+        }
+    }
+
+    private fun registerAllWithValidationInternal(availableTypes: Set<KClass<*>>) {
         logger.info("Starting enhanced component registration process")
 
         // Phase 1: Discover components (using existing AutoBindingRegistrar)
-        val discovered = discoverAllComponents()
+        val discovered = StartupPhaseTimer.measure(
+            StartupPhaseTimer.COMPONENT_DISCOVERY,
+            count = { it.allTypes.size },
+        ) { discoverAllComponents() }
 
         logger.info("✓ LIFECYCLE_COMPONENT_DISCOVERY complete: found {} components",
             discovered.allTypes.size)
@@ -140,7 +169,7 @@ class ComponentRegistrationOrchestrator(
         logger.info("LIFECYCLE_COMPONENT_DISCOVERY starting")
 
         val builder = DiscoverySnapshotBuilder()
-        val registrar = AutoBindingRegistrar(container, beanEngine, scanPackages)
+        val registrar = newRegistrar()
 
         // Discover each component type (methods are now internal - no reflection needed)
         // Lifecycle hooks are discovered as first-class categories: implementing
@@ -230,8 +259,9 @@ class ComponentRegistrationOrchestrator(
 
         logger.info("LIFECYCLE_COMPONENT_INSTANTIATION starting")
 
-        val registrar = AutoBindingRegistrar(container, beanEngine, scanPackages)
+        val registrar = newRegistrar()
         val allRegisteredComponents = mutableListOf<KClass<*>>()
+        val instantiationTimer = PhaseAccumulator(StartupPhaseTimer.INSTANTIATION)
 
         // Register non-migration components in order
         logger.info("Registering {} non-migration components in topological order", order.size)
@@ -240,7 +270,8 @@ class ComponentRegistrationOrchestrator(
             registrar = registrar,
             discovered = discovered,
             label = "",
-            useDebugLogging = false
+            useDebugLogging = false,
+            instantiationTimer = instantiationTimer
         )
         allRegisteredComponents.addAll(order)
 
@@ -256,10 +287,12 @@ class ComponentRegistrationOrchestrator(
                 registrar = registrar,
                 discovered = discovered,
                 label = "migration",
-                useDebugLogging = true
+                useDebugLogging = true,
+                instantiationTimer = instantiationTimer
             )
             allRegisteredComponents.addAll(migrations)
         }
+        instantiationTimer.flush()
 
         logger.info("LIFECYCLE_DATABASE_TABLE_REGISTRATION starting")
 
@@ -348,7 +381,7 @@ class ComponentRegistrationOrchestrator(
             val configs = bindAllReflectively(configProvider, configTypes)
 
             // Register each bound instance by its type.
-            val registrar = AutoBindingRegistrar(container, beanEngine, scanPackages)
+            val registrar = newRegistrar()
             configs.forEach { (configType, instance) ->
                 try {
                     registrar.registerInstance(instance, configType, emptyList())
@@ -440,7 +473,8 @@ class ComponentRegistrationOrchestrator(
     private fun registerComponentOfType(
         registrar: AutoBindingRegistrar,
         componentType: KClass<*>,
-        discovered: DiscoverySnapshot
+        discovered: DiscoverySnapshot,
+        instantiationTimer: PhaseAccumulator? = null
     ) {
         // Determine which base class this component implements.
         // Hook categories are checked last so a type that is both a Component/Service and a
@@ -456,8 +490,13 @@ class ComponentRegistrationOrchestrator(
 
         // Call the registration methods directly (no reflection needed - methods are internal)
         try {
-            val instance = registrar.instantiate(componentType)
-            registrar.injectWellKnownProperties(instance)
+            val instance = if (instantiationTimer != null) {
+                instantiationTimer.time {
+                    registrar.instantiate(componentType).also { registrar.injectWellKnownProperties(it) }
+                }
+            } else {
+                registrar.instantiate(componentType).also { registrar.injectWellKnownProperties(it) }
+            }
             val secondaryTypes = registrar.computeSecondaryTypes(componentType, baseClass)
             registrar.registerInstance(instance, componentType, secondaryTypes)
 
@@ -487,7 +526,8 @@ class ComponentRegistrationOrchestrator(
         registrar: AutoBindingRegistrar,
         discovered: DiscoverySnapshot,
         label: String = "",
-        useDebugLogging: Boolean = false
+        useDebugLogging: Boolean = false,
+        instantiationTimer: PhaseAccumulator? = null
     ) {
         val logMessage = if (label.isEmpty()) "Registering" else "Registering $label"
         components.forEachIndexed { index, componentType ->
@@ -499,7 +539,7 @@ class ComponentRegistrationOrchestrator(
                     logger.info(progressMessage, componentType.simpleName)
                 }
 
-                registerComponentOfType(registrar, componentType, discovered)
+                registerComponentOfType(registrar, componentType, discovered, instantiationTimer)
 
                 val successMessage = "✓ $logMessage {}"
                 if (useDebugLogging) {
@@ -554,6 +594,7 @@ class ComponentRegistrationOrchestrator(
             return it
         }
 
+        val configDiscoveryStart = System.nanoTime()
         val types = try {
             val binderClass = Class.forName(
                 "io.github.darkryh.katalyst.config.provider.ConfigBinder"
@@ -563,13 +604,29 @@ class ComponentRegistrationOrchestrator(
             instanceField.isAccessible = true
             val binderInstance = instanceField.get(null)
 
-            val discoverMethod = binderClass.getDeclaredMethod(
-                "discoverConfigTypes",
-                Array<String>::class.java
-            ).apply { isAccessible = true }
+            // The shared index is only valid for the exact (non-blank) package list it was built for;
+            // ConfigBinder receives the raw array, so any blank entry keeps the self-scanning path.
+            val index = classpathIndex?.takeIf { !it.isClosed && scanPackages.all { pkg -> pkg.isNotBlank() } }
+            val indexedDiscover = index?.let {
+                runCatching {
+                    binderClass.getDeclaredMethod(
+                        "discoverConfigTypes",
+                        Array<String>::class.java,
+                        BootClasspathIndex::class.java
+                    ).apply { isAccessible = true }
+                }.getOrNull()
+            }
 
             @Suppress("UNCHECKED_CAST")
-            discoverMethod.invoke(binderInstance, scanPackages) as Set<KClass<*>>
+            if (indexedDiscover != null) {
+                indexedDiscover.invoke(binderInstance, scanPackages, index) as Set<KClass<*>>
+            } else {
+                val discoverMethod = binderClass.getDeclaredMethod(
+                    "discoverConfigTypes",
+                    Array<String>::class.java
+                ).apply { isAccessible = true }
+                discoverMethod.invoke(binderInstance, scanPackages) as Set<KClass<*>>
+            }
         } catch (_: ClassNotFoundException) {
             logger.debug("ConfigBinder not found - automatic config binding disabled")
             emptySet()
@@ -577,6 +634,12 @@ class ComponentRegistrationOrchestrator(
             logger.warn("Error discovering configuration types", e)
             throw KatalystDIException("Configuration type discovery failed", e)
         }
+
+        StartupPhaseTimer.record(
+            StartupPhaseTimer.CONFIG_DISCOVERY,
+            System.nanoTime() - configDiscoveryStart,
+            types.size,
+        )
 
         // Cache the result
         cachedConfigTypes = types
