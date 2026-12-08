@@ -68,12 +68,13 @@ class SchedulerPlanDiscoveryCheck : AotSectionDiscoveryCheck {
                 if (method.site >= 0) {
                     direct++
                     if (function.isSuspend != method.suspend) issues += "${type.name}.${method.name} suspend differs"
-                    val parameters = function.parameters.filter { it.kind == KParameter.Kind.VALUE }
+                    val parameters = function.parameters.filter { it.kind != KParameter.Kind.INSTANCE }
                     val shape = parameters.map {
-                        SchedulerSection.Parameter(it.type.jvmErasure.javaObjectType.name, it.name,
+                        val name = if (it.kind == KParameter.Kind.EXTENSION_RECEIVER) "extension receiver" else it.name
+                        SchedulerSection.Parameter(it.type.jvmErasure.javaObjectType.name, name,
                             it.findAnnotation<InjectNamed>()?.value, it.type.isMarkedNullable)
                     }
-                    if (shape != method.parameters || parameters.any { it.isOptional }) {
+                    if (shape != method.parameters) {
                         issues += "${type.name}.${method.name} parameters: runtime $shape plan ${method.parameters}"
                     }
                     if (Type.getArgumentTypes(key.second!!.descriptor).size - (if (method.suspend) 1 else 0) != parameters.size) {

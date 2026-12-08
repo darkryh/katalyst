@@ -47,6 +47,12 @@ interface AotContext {
     fun kotlinClass(name: String): KmClass?
 }
 
+/** Additional class-file coverage for manually bound services in the application's own outputs. */
+interface AotApplicationContext : AotContext {
+    /** Binary names of concrete application classes implementing the given marker. */
+    fun applicationImplementations(marker: String): List<String>
+}
+
 /**
  * What a contributor produces: the opaque [section] stored in the plan and the generated classes (internal names
  * mapped to class bytes) written next to the plan.

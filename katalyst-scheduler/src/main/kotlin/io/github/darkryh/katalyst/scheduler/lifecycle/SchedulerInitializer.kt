@@ -1,9 +1,9 @@
 package io.github.darkryh.katalyst.scheduler.lifecycle
 
 import io.github.darkryh.katalyst.core.component.Service
+import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
-import io.github.darkryh.katalyst.di.aot.AotMethodSites
 import io.github.darkryh.katalyst.di.aot.AotPlanAccess
 import io.github.darkryh.katalyst.di.invocation.CallableInvoker
 import io.github.darkryh.katalyst.di.invocation.ParameterResolver
@@ -11,11 +11,11 @@ import io.github.darkryh.katalyst.di.internal.ServiceRegistry
 import io.github.darkryh.katalyst.di.lifecycle.ReadyHook
 import io.github.darkryh.katalyst.scheduler.exception.SchedulerInvocationException
 import io.github.darkryh.katalyst.scheduler.job.SchedulerJobHandle
-import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.discovery.model.SchedulerBytecode
 import io.github.darkryh.katalyst.discovery.model.SchedulerSection
 import org.objectweb.asm.Type
 import org.slf4j.LoggerFactory
+import java.util.IdentityHashMap
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.TypeVariable
@@ -40,6 +40,7 @@ private interface Candidate {
     val service: Service
     val methodName: String
     val sortKey: String
+    val jvmOrder: String
     val signature: String
 }
 
@@ -48,6 +49,9 @@ private data class SchedulerMethodCandidate(
     val method: KFunction<*>,
 ) : Candidate {
     override val methodName: String get() = method.name
+    override val jvmOrder: String get() = method.javaMethod?.let {
+        Type.getMethodDescriptor(it) + it.declaringClass.name + it.name
+    }.orEmpty()
     override val sortKey: String get() = service::class.qualifiedName ?: service::class.simpleName ?: ""
     override val signature: String get() = "${service::class.simpleName}.${method.name}()"
 }
@@ -59,6 +63,7 @@ private class PlannedCandidate(
     private val owner: SchedulerSection.SchedulerService,
 ) : Candidate {
     override val methodName: String get() = record.name
+    override val jvmOrder: String get() = record.ref?.let { it.descriptor + it.owner.replace('/', '.') + it.name }.orEmpty()
     override val sortKey: String get() = owner.sortKey
     override val signature: String get() = "${owner.simpleName}.${record.name}()"
 }
@@ -75,7 +80,13 @@ private data class SchedulerMethodRejection(
 )
 
 /** The scheduler section of the boot plan, with the services it covers. */
-private class PlannedScheduler(val services: Map<String, SchedulerSection.SchedulerService>, val sites: AotMethodSites?)
+private class PlannedScheduler(section: SchedulerSection, val sites: SchedulerMethodSites?) {
+    val services = section.services.associateBy { it.type }
+    private val additional = section.additionalCoverage.toHashSet()
+    private val roots = section.coverageRoots
+
+    fun covers(name: String): Boolean = name in additional || roots.any { name.startsWith("$it.") }
+}
 
 /**
  * Discovers scheduler registration methods declared on Katalyst services.
@@ -88,6 +99,9 @@ private class PlannedScheduler(val services: Map<String, SchedulerSection.Schedu
  *   the same class hierarchy (see [SchedulerMethodBytecodeValidator])
  *
  * The method may be declared on a base class, and it may suspend: both are invoked normally.
+ * Registration runs in class order (qualified name, falling back to simple name), then in Kotlin
+ * method-name order. Overloads of one name run in ascending JVM descriptor order, then declaring
+ * class and JVM method-name order. Identical call sites retain the live service instance order.
  */
 internal class SchedulerInitializer : ReadyHook {
     private val logger = LoggerFactory.getLogger("SchedulerInitializer")
@@ -108,7 +122,15 @@ internal class SchedulerInitializer : ReadyHook {
 
     override suspend fun onReady() {
         try {
-            val allServices = ServiceRegistry.getAll()
+            val plan = plannedScheduler()
+            val container = KatalystContainerProvider.currentOrNull()
+            val allServices = ServiceRegistry.getAll().let { registered ->
+                if (plan == null || container == null) registered
+                else {
+                    val seen = IdentityHashMap<Service, Boolean>()
+                    (registered + container.getAll(Service::class)).filter { seen.put(it, true) == null }
+                }
+            }
             logger.info("Scheduler runtime-ready initialization started")
             logger.debug("Scheduler scanning {} service instance(s)", allServices.size)
 
@@ -121,14 +143,20 @@ internal class SchedulerInitializer : ReadyHook {
             lastScan = null
             bytecodeCache = SchedulerMethodBytecodeValidator.ClassFileCache()
             val discoveryStart = System.nanoTime()
-            // Services whose class the boot plan covers need no reflection or bytecode reading: the build did it.
-            // Anything else (no plan, or a class outside it) goes through the dynamic path below, unchanged.
-            val plan = plannedScheduler()
-            val planned = plan?.let { allServices.filter { service -> service.javaClass.name in it.services } }.orEmpty()
-            val dynamicServices = if (plan == null) allServices else allServices.filter { it !in planned }
-            if (plan != null) {
-                logger.debug("Scheduler discovery: {} service(s) from the boot plan, {} dynamic", planned.size, dynamicServices.size)
+            val planned = if (plan == null) emptyList() else {
+                val missing = allServices.map { it.javaClass.name }.distinct().filterNot(plan.services::containsKey).sorted()
+                val covered = missing.filter(plan::covers)
+                check(covered.isEmpty()) {
+                    "Scheduler plan has no service row for covered classes ${covered.joinToString()}. Rebuild the Katalyst plan."
+                }
+                if (missing.isNotEmpty()) {
+                    logger.warn("Scheduler plan does not cover manually registered services {}. " +
+                        "Include their packages in build coverage or register their jobs explicitly with the scheduler.jobs DSL.",
+                        missing.joinToString())
+                }
+                allServices.filter { it.javaClass.name in plan.services }
             }
+            val dynamicServices = if (plan == null) allServices else emptyList()
             val plannedCandidates = planned.flatMap { service ->
                 val owner = plan!!.services.getValue(service.javaClass.name)
                 owner.methods.map { PlannedCandidate(service, it, owner) }
@@ -141,7 +169,7 @@ internal class SchedulerInitializer : ReadyHook {
             val candidates: List<Candidate> = (dynamicCandidates + plannedCandidates.filter { !it.record.isPrivate }).ordered()
             val validatedMethods: List<Candidate> = (validatedDynamic +
                 plannedCandidates.filter { !it.record.isPrivate && it.record.accepted }).ordered()
-            val rejections = collectRejections(dynamicServices, dynamicCandidates, validatedDynamic, candidates, validatedMethods,
+            val rejections = collectRejections(dynamicServices, candidates, validatedMethods,
                 plannedCandidates.filter { it.record.isPrivate })
             StartupPhaseTimer.record(
                 StartupPhaseTimer.SCHEDULER_DISCOVERY,
@@ -165,7 +193,6 @@ internal class SchedulerInitializer : ReadyHook {
                 return
             }
 
-            val container = KatalystContainerProvider.currentOrNull()
             val resolver = container?.let(::ParameterResolver)
             var successCount = 0
             var failureCount = 0
@@ -310,7 +337,7 @@ internal class SchedulerInitializer : ReadyHook {
                 }
         }
 
-        return ServiceScan(services, publicCandidates.sorted(), privateCandidates.sorted()).also { lastScan = it }
+        return ServiceScan(services, publicCandidates.ordered(), privateCandidates.ordered()).also { lastScan = it }
     }
 
     private fun validateCandidatesByBytecode(
@@ -347,8 +374,6 @@ internal class SchedulerInitializer : ReadyHook {
      */
     private fun collectRejections(
         dynamicServices: List<Service>,
-        dynamicCandidates: List<SchedulerMethodCandidate>,
-        validatedDynamic: List<SchedulerMethodCandidate>,
         candidates: List<Candidate>,
         validated: List<Candidate>,
         plannedPrivate: List<PlannedCandidate>,
@@ -406,56 +431,65 @@ internal class SchedulerInitializer : ReadyHook {
     private fun KFunction<*>.registersSchedulerJobs(): Boolean =
         SchedulerJobHandle::class.java.isAssignableFrom(returnType.jvmErasure.java)
 
-    private fun List<SchedulerMethodCandidate>.sorted(): List<SchedulerMethodCandidate> =
-        sortedWith(compareBy<SchedulerMethodCandidate>({ it.sortKey }, { it.methodName }))
-
-    /** The stable global order every consumer sees: owning class, then method name. */
     private fun <T : Candidate> List<T>.ordered(): List<T> =
-        sortedWith(compareBy<T>({ it.sortKey }, { it.methodName }))
+        sortedWith(compareBy<T>({ it.sortKey }, { it.methodName }, { it.jvmOrder }))
 
-    /** The boot plan's scheduler section, or null when this boot did not select a plan (or the section cannot be read). */
     private fun plannedScheduler(): PlannedScheduler? {
-        val bytes = AotPlanAccess.section(SchedulerSection.ID) ?: return null
+        val boot = AotPlanAccess.current() ?: return null
+        val bytes = checkNotNull(boot.section(SchedulerSection.ID)) {
+            "Enabled scheduler is missing its Katalyst plan section. Rebuild with the scheduler AOT companion."
+        }
         return try {
             val section = SchedulerSection.decode(bytes)
-            val sites = section.sitesClass?.let { AotPlanAccess.generated(it, AotMethodSites::class.java) }
-            PlannedScheduler(section.services.associateBy { it.type }, sites)
+            val sites = section.sitesClass?.let { boot.generated(it, SchedulerMethodSites::class.java) }
+            val count = section.services.sumOf { service -> service.methods.count { it.accepted } }
+            check((sites?.siteCount ?: 0) == count) { "generated dispatch range does not match the scheduler section" }
+            PlannedScheduler(section, sites)
         } catch (error: Exception) {
-            logger.warn("Scheduler plan section is unusable ({}); discovering scheduler methods at runtime", error.message)
-            null
+            throw IllegalStateException("Invalid Katalyst scheduler plan section. Rebuild the Katalyst plan. ${error.message}", error)
+        } catch (error: LinkageError) {
+            throw IllegalStateException("Cannot link the Katalyst scheduler dispatch. Rebuild the Katalyst plan.", error)
         }
     }
 
     private suspend fun invokeCandidate(
         candidate: Candidate,
         plan: PlannedScheduler?,
-        container: io.github.darkryh.katalyst.core.di.KatalystContainer?,
+        container: KatalystContainer?,
         resolver: ParameterResolver?,
         signature: String,
     ): Any? = when (candidate) {
         is SchedulerMethodCandidate -> invokeSchedulerMethod(candidate.service, candidate.method, resolver, signature)
         is PlannedCandidate -> {
-            val sites = plan?.sites
-            if (candidate.record.site != PlanFormat.NO_CALL_SITE && sites != null && container != null) {
-                // Direct call generated at build time: same parameter resolution, no kotlin-reflect.
-                suspendCoroutineUninterceptedOrReturn<Any?> { continuation ->
-                    sites.invoke(candidate.record.site, candidate.service, container, continuation)
-                }
-            } else {
-                invokeSchedulerMethod(candidate.service, reflectedFunction(candidate), resolver, signature)
+            val sites = checkNotNull(plan?.sites) { "Scheduler plan has no dispatch for $signature" }
+            val activeContainer = checkNotNull(container) { "No active container for $signature" }
+            suspendCoroutineUninterceptedOrReturn<Any?> { continuation ->
+                sites.invoke(candidate.record.site, candidate.service, activeContainer, continuation)
             }
         }
         else -> error("unknown scheduler candidate ${candidate::class}")
     }
 
-    /** The KFunction behind a planned candidate that has no direct call site (found by its JVM identity). */
-    private fun reflectedFunction(candidate: PlannedCandidate): KFunction<*> {
-        val ref = candidate.record.ref
-        return candidate.service::class.functions.firstOrNull { function ->
-            function.name == candidate.record.name &&
-                function.javaMethod?.let(SchedulerMethodBytecodeValidator::refOf) == ref
-        } ?: throw IllegalStateException("Scheduler method ${candidate.signature} is not part of ${candidate.service.javaClass.name}")
+}
+
+/** Compatibility with the step-1 AOT access API while the independent boot-handle change lands. */
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
+private fun AotPlanAccess.current(): LegacySchedulerPlan? {
+    val bytes = section(SchedulerSection.ID)
+    if (bytes == null) {
+        try {
+            generated(Any::class.java.name, Any::class.java)
+        } catch (error: IllegalStateException) {
+            if (error.message == "no AOT plan is active") return null
+            throw error
+        }
     }
+    return LegacySchedulerPlan(bytes)
+}
+
+private class LegacySchedulerPlan(private val bytes: ByteArray?) {
+    fun section(id: String): ByteArray? = bytes.takeIf { id == SchedulerSection.ID }
+    fun <T : Any> generated(name: String, type: Class<T>): T = AotPlanAccess.generated(name, type)
 }
 
 /**

@@ -1,6 +1,6 @@
 package io.github.darkryh.katalyst.scheduler.lifecycle
 
-import io.github.darkryh.katalyst.aot.spi.AotContext
+import io.github.darkryh.katalyst.aot.spi.AotApplicationContext
 import io.github.darkryh.katalyst.aot.spi.KotlinFacts
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.discovery.model.SchedulerSection
@@ -31,8 +31,12 @@ internal object SchedulerPlanSupport {
         }
         .toList()
 
-    fun generate(services: List<String>): Generated {
-        val context = ClasspathContext(services)
+    fun generate(
+        services: List<String>,
+        application: List<String> = emptyList(),
+        roots: List<String> = listOf("io.github.darkryh.katalyst"),
+    ): Generated {
+        val context = ClasspathContext(services, application, roots)
         val contribution = checkNotNull(SchedulerAotContributor().contribute(context)) { "contributor produced nothing" }
         return Generated(contribution.section, contribution.classes, SchedulerSection.decode(contribution.section))
     }
@@ -56,9 +60,14 @@ internal object SchedulerPlanSupport {
         )
     }
 
-    private class ClasspathContext(services: List<String>) : AotContext {
+    private class ClasspathContext(
+        services: List<String>,
+        private val application: List<String>,
+        override val roots: List<String>,
+    ) : AotApplicationContext {
+        override fun applicationImplementations(marker: String): List<String> = application
+
         private val loader = SchedulerPlanSupport::class.java.classLoader
-        override val roots: List<String> = listOf("io.github.darkryh.katalyst")
         override val categories: Map<String, List<String>> = mapOf("services" to services)
 
         override fun classBytes(name: String): ByteArray? =
