@@ -47,6 +47,20 @@ class WorkflowRecoveryJob(
     private val undoEngine: UndoEngine,
     private val config: RecoveryJobConfig = RecoveryJobConfig()
 ) {
+    private var reclaimTimeoutMs: Long = 300_000
+
+    /** Configures how long a recovery claim is valid before another worker can reclaim it. */
+    constructor(
+        workflowStateManager: WorkflowStateManager,
+        operationLog: OperationLog,
+        undoEngine: UndoEngine,
+        config: RecoveryJobConfig = RecoveryJobConfig(),
+        reclaimTimeoutMs: Long,
+    ) : this(workflowStateManager, operationLog, undoEngine, config) {
+        require(reclaimTimeoutMs > 0) { "reclaimTimeoutMs must be positive" }
+        this.reclaimTimeoutMs = reclaimTimeoutMs
+    }
+
     private val logger = LoggerFactory.getLogger(WorkflowRecoveryJob::class.java)
 
     // Metrics tracking
@@ -71,7 +85,8 @@ class WorkflowRecoveryJob(
             totalScans.get(), config.batchSize)
 
         return try {
-            var page = workflowStateManager.getFailedWorkflowsPage(config.batchSize)
+            val reclaimBefore = scanStartTime - reclaimTimeoutMs
+            var page = workflowStateManager.getRecoverableWorkflowsPage(config.batchSize, null, reclaimBefore)
             if (page.isEmpty()) {
                 logger.debug("No failed workflows found")
                 return RecoveryScanResult(
@@ -94,12 +109,12 @@ class WorkflowRecoveryJob(
                 found += page.size
                 failedWorkflowsFound.addAndGet(page.size.toLong())
                 for (workflow in page) {
-                    if (workflow.status != WorkflowStatus.FAILED ||
-                        !workflowStateManager.claimFailedWorkflow(workflow.workflowId)
-                    ) continue
+                    if (workflow.status != WorkflowStatus.FAILED && workflow.status != WorkflowStatus.RECOVERING) continue
+                    val claimedAt = System.currentTimeMillis()
+                    if (!workflowStateManager.claimFailedWorkflow(workflow.workflowId, claimedAt, reclaimBefore)) continue
 
                     val result = attemptRecovery(workflow)
-                    if (!result.isSuccessful) workflowStateManager.markRecoveryFailed(workflow.workflowId)
+                    if (!result.isSuccessful) workflowStateManager.markRecoveryFailed(workflow.workflowId, claimedAt)
                     if (result.isSuccessful) {
                         recovered++
                         successfulRecoveries.incrementAndGet()
@@ -118,7 +133,7 @@ class WorkflowRecoveryJob(
                 }
                 val last = page.last()
                 cursor = WorkflowPageCursor(last.createdAt, last.workflowId)
-                page = workflowStateManager.getFailedWorkflowsPage(config.batchSize, cursor)
+                page = workflowStateManager.getRecoverableWorkflowsPage(config.batchSize, cursor, reclaimBefore)
             }
 
             val totalDuration = System.currentTimeMillis() - scanStartTime

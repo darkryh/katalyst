@@ -30,6 +30,15 @@ object WorkflowStateTable : Table("workflow_state") {
     val failedAtOperation = integer("failed_at_operation").nullable()
     val errorMessage = text("error_message").nullable()
     val createdAt = long("created_at")      // Timestamp in millis
+    /**
+     * Epoch milliseconds when the workflow finished, or null while it has not.
+     *
+     * While [status] is `RECOVERING` this column is reused to hold the epoch-millisecond timestamp
+     * of the current recovery claim (it is the lease used to detect and reclaim abandoned claims and
+     * the compare-and-set token for the claim's outcome). A legacy `RECOVERING` row with a null value
+     * is treated as an expired claim. Reusing the column avoids a schema change, since applications
+     * own the `workflow_state` table.
+     */
     val completedAt = long("completed_at").nullable()
 
     override val primaryKey = PrimaryKey(id)

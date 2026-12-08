@@ -1036,6 +1036,8 @@ public final class io/github/darkryh/katalyst/transactions/workflow/WorkflowPage
 public final class io/github/darkryh/katalyst/transactions/workflow/WorkflowRecoveryJob {
 	public fun <init> (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;Lio/github/darkryh/katalyst/transactions/workflow/OperationLog;Lio/github/darkryh/katalyst/transactions/workflow/UndoEngine;Lio/github/darkryh/katalyst/transactions/workflow/RecoveryJobConfig;)V
 	public synthetic fun <init> (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;Lio/github/darkryh/katalyst/transactions/workflow/OperationLog;Lio/github/darkryh/katalyst/transactions/workflow/UndoEngine;Lio/github/darkryh/katalyst/transactions/workflow/RecoveryJobConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;Lio/github/darkryh/katalyst/transactions/workflow/OperationLog;Lio/github/darkryh/katalyst/transactions/workflow/UndoEngine;Lio/github/darkryh/katalyst/transactions/workflow/RecoveryJobConfig;J)V
+	public synthetic fun <init> (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;Lio/github/darkryh/katalyst/transactions/workflow/OperationLog;Lio/github/darkryh/katalyst/transactions/workflow/UndoEngine;Lio/github/darkryh/katalyst/transactions/workflow/RecoveryJobConfig;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getMetrics ()Lio/github/darkryh/katalyst/transactions/workflow/RecoveryMetrics;
 	public final fun getTrackedRetryCount ()I
 	public final fun resetMetrics ()V
@@ -1083,6 +1085,7 @@ public final class io/github/darkryh/katalyst/transactions/workflow/WorkflowStat
 }
 
 public abstract interface class io/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager {
+	public fun claimFailedWorkflow (Ljava/lang/String;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun claimFailedWorkflow (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun commitWorkflow (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun deleteOldWorkflows (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -1090,16 +1093,21 @@ public abstract interface class io/github/darkryh/katalyst/transactions/workflow
 	public abstract fun getFailedWorkflows (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getFailedWorkflowsPage (ILio/github/darkryh/katalyst/transactions/workflow/WorkflowPageCursor;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun getFailedWorkflowsPage$default (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;ILio/github/darkryh/katalyst/transactions/workflow/WorkflowPageCursor;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun getRecoverableWorkflowsPage (ILio/github/darkryh/katalyst/transactions/workflow/WorkflowPageCursor;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getWorkflowState (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun markAsUndone (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun markRecoveryFailed (Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun markRecoveryFailed (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun startWorkflow (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager$DefaultImpls {
+	public static fun claimFailedWorkflow (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;Ljava/lang/String;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun claimFailedWorkflow (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun getFailedWorkflowsPage (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;ILio/github/darkryh/katalyst/transactions/workflow/WorkflowPageCursor;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun getFailedWorkflowsPage$default (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;ILio/github/darkryh/katalyst/transactions/workflow/WorkflowPageCursor;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun getRecoverableWorkflowsPage (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;ILio/github/darkryh/katalyst/transactions/workflow/WorkflowPageCursor;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun markRecoveryFailed (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun markRecoveryFailed (Lio/github/darkryh/katalyst/transactions/workflow/WorkflowStateManager;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
