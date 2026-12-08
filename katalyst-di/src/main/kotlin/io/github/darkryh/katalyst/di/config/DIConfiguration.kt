@@ -1,6 +1,7 @@
 package io.github.darkryh.katalyst.di.config
 
 import io.github.darkryh.katalyst.config.DatabaseConfig
+import io.github.darkryh.katalyst.scanner.scanner.ReflectionsTypeScanner
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
@@ -153,6 +154,22 @@ fun bootstrapKatalystContainer(
     schemaManagement: SchemaManagementOptions = SchemaManagementOptions(),
     beanEngine: KatalystBeanEngine? = null,
 ): KatalystContainer {
+    return bootstrapKatalystContainerInternal(
+        databaseConfig, scanPackages, features, serverConfig, additionalModules,
+        allowOverrides, schemaManagement, beanEngine,
+    )
+}
+
+internal fun bootstrapKatalystContainerInternal(
+    databaseConfig: DatabaseConfig?,
+    scanPackages: Array<String>,
+    features: List<KatalystFeature>,
+    serverConfig: ServerConfiguration,
+    additionalModules: List<KatalystBeanModule> = emptyList(),
+    allowOverrides: Boolean = false,
+    schemaManagement: SchemaManagementOptions,
+    beanEngine: KatalystBeanEngine?,
+): KatalystContainer {
     val logger = LoggerFactory.getLogger("bootstrapKatalystContainer")
 
     // Start from clean global state. stopKatalystStandalone() also resets, but a bootstrap
@@ -168,9 +185,8 @@ fun bootstrapKatalystContainer(
         )
     )
 
-    val modules = mutableListOf(
-        coreDIModule(databaseConfig)
-    )
+    val modules = mutableListOf<KatalystBeanModule>()
+    if (databaseConfig != null) modules += coreDIModule(databaseConfig)
 
 
     // Register ServerConfiguration and engine as singletons for DI injection
@@ -233,6 +249,12 @@ fun bootstrapKatalystContainer(
         throw e
     }
 
+    if (databaseConfig == null) {
+        check(TableRegistry.getAll().isEmpty()) {
+            "Database configuration is required when tables are discovered. Configure database { fromConfiguration() }."
+        }
+    }
+
     val beanContext = KatalystBeanContext(KatalystContainerProvider.current())
     // Recorded before the ready hooks run: from here on a feature is live and has to be stopped,
     // including when a later bootstrap phase throws and the entry point unwinds into teardown.
@@ -241,6 +263,8 @@ fun bootstrapKatalystContainer(
         logger.debug("Executing onReady hook for feature '{}'", feature.id)
         feature.onReady(beanContext)
     }
+
+    if (databaseConfig == null) return container
 
     val phaseLoggingEnabled = resolveTransactionPhaseLoggingEnabled(container)
     val transactionDefaultsModule = katalystBeanModule {
@@ -562,6 +586,7 @@ private fun resetBootScopedGlobals() {
     // shutdown seam for a container that is already gone.
     ApplicationShutdown.uninstall()
     activeFeatures = emptyList()
+    ReflectionsTypeScanner.resetCache()
     RegistryManager.resetAll()
     GlobalEventHandlerRegistry.consumeAll()
     BootstrapProgress.clear()

@@ -4,7 +4,16 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.github.darkryh.katalyst.telemetry.model.DescriptorStatus
 import io.github.darkryh.katalyst.telemetry.model.RunDescriptor
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.close
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.toList
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
@@ -71,6 +80,33 @@ class TelemetryClientShutdownTest {
         startedAtEpochMs = 0,
         status = DescriptorStatus.READY,
     )
+
+    @Test
+    fun `websocket close completes the snapshot stream`() = runBlocking {
+        val connected = java.util.concurrent.atomic.AtomicBoolean()
+        val websocketServer = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
+            install(WebSockets)
+            routing {
+                webSocket("/stream") {
+                    connected.set(true)
+                    close()
+                }
+            }
+        }.start(wait = false)
+        try {
+            val port = websocketServer.engine.resolvedConnectors().single().port
+            assertTrue(withTimeout(5_000) { client.streamSnapshots(descriptor(port)).toList() }.isEmpty())
+            assertTrue(connected.get(), "the connection must have upgraded before the server closed it")
+        } finally {
+            websocketServer.stop(0, 1_000)
+        }
+    }
+
+    @Test
+    fun `stream completes when websocket handshake fails`() = runBlocking {
+        val snapshots = withTimeout(5_000) { client.streamSnapshots(descriptor()).toList() }
+        assertTrue(snapshots.isEmpty())
+    }
 
     @Test
     fun `maps every status the transport can answer`() = runBlocking {

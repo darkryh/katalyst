@@ -3,7 +3,8 @@ package io.github.darkryh.katalyst.di.lifecycle
 import io.github.darkryh.katalyst.di.internal.distinctByIdentity
 
 import io.github.darkryh.katalyst.core.di.KatalystContainer
-import io.github.darkryh.katalyst.core.di.get
+import io.github.darkryh.katalyst.core.di.getOrNull
+import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
 import io.github.darkryh.katalyst.core.di.getAll
 import org.slf4j.LoggerFactory
 
@@ -13,7 +14,7 @@ import org.slf4j.LoggerFactory
  * **Ownership**: Orchestrates the complete pre-start hook flow.
  *
  * **Behavior**:
- * 1. Includes built-in hooks (StartupValidator)
+ * 1. Includes the database startup validator when persistence is configured
  * 2. Discovers feature-provided pre-start hooks from the active container
  * 3. Sorts all by order (lower numbers execute first)
  * 4. Executes in sequence with error handling
@@ -33,7 +34,7 @@ internal class StartupHookRunner(private val container: KatalystContainer) {
      * Discovers and executes all StartupHooks in order.
      *
      * **Discovery Strategy**:
-     * - Always includes built-in hooks (StartupValidator)
+     * - Includes the built-in database hook when there is a transaction manager
      * - Queries Koin for all registered StartupHook implementations
      * - Sorts by order field (ascending)
      * - Executes sequentially with fail-fast error handling
@@ -44,9 +45,8 @@ internal class StartupHookRunner(private val container: KatalystContainer) {
         try {
             logger.info("Application startup hook lifecycle starting")
 
-            // Built-in hooks (always present)
-            val builtInHooks = mutableListOf<StartupHook>(
-                StartupValidator(container.get())
+            val builtInHooks = listOfNotNull(
+                container.getOrNull<DatabaseTransactionManager>()?.let(::StartupValidator)
             )
 
             val registryHooks = StartupHookRegistry.getAll()

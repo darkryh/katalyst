@@ -6,6 +6,7 @@ import io.github.darkryh.katalyst.config.provider.intOrNull
 import io.github.darkryh.katalyst.config.provider.longOrNull
 import io.github.darkryh.katalyst.config.provider.requiredString
 import io.github.darkryh.katalyst.config.provider.stringOrNull
+import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 
 /**
@@ -63,6 +64,12 @@ class DatabaseConfigurationBuilder internal constructor(
      */
     fun fromConfiguration(prefix: String = "database") {
         val config = configuration
+        val missing = listOf("url", "driver", "username")
+            .map { "$prefix.$it" }
+            .filterNot(config::hasKey)
+        if (missing.isNotEmpty()) {
+            throw ConfigException("Missing required database configuration keys: ${missing.joinToString()}")
+        }
         url = config.requiredString("$prefix.url")
         driver = config.requiredString("$prefix.driver")
         username = config.requiredString("$prefix.username")

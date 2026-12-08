@@ -231,7 +231,8 @@ class EnvironmentVariableSubstitutorTest {
                     "APP_VERSION" -> "1.1.12 # release hint"
                     else -> null
                 }
-            }
+            },
+            normalizeEnvironmentValues = true
         )
 
         val result = substitutor.substitute("\${APP_VERSION:0.0.0}")
@@ -263,7 +264,8 @@ class EnvironmentVariableSubstitutorTest {
                     "DESC" -> "\"data # not a comment\""
                     else -> null
                 }
-            }
+            },
+            normalizeEnvironmentValues = true
         )
 
         val result = substitutor.substitute("\${DESC:default}")
@@ -279,7 +281,8 @@ class EnvironmentVariableSubstitutorTest {
                     "MODEL" -> "\"gpt-5\" # model hint"
                     else -> null
                 }
-            }
+            },
+            normalizeEnvironmentValues = true
         )
 
         val result = substitutor.substitute("\${MODEL:default}")
@@ -295,12 +298,22 @@ class EnvironmentVariableSubstitutorTest {
                     "ENABLED" -> "   true   # bool flag "
                     else -> null
                 }
-            }
+            },
+            normalizeEnvironmentValues = true
         )
 
         val result = substitutor.substitute("\${ENABLED:false}")
 
         assertEquals("true", result)
+    }
+
+    @Test
+    fun `environment values are verbatim and nested defaults are balanced`() {
+        val raw = EnvironmentVariableSubstitutor(envProvider = { if (it == "A") "  secret # value  " else null })
+        assertEquals("  secret # value  ", raw.substitute("\${A}"))
+        assertEquals("prefix{value}", substitutor.substitute("\${A:prefix{value}}"))
+        assertEquals("fallback", substitutor.substitute("\${A:\${B:fallback}}"))
+        assertFailsWith<io.github.darkryh.katalyst.core.config.ConfigException> { substitutor.substitute("x\${A") }
     }
 
     // ========== MAP SUBSTITUTION TESTS ==========

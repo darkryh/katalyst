@@ -41,7 +41,12 @@ data class TelemetryIdentity(
  *
  * Every provider is invoked inside a guard so one failing capturer can never crash a snapshot.
  */
-class TelemetryStore(private val identity: TelemetryIdentity) {
+class TelemetryStore(identity: TelemetryIdentity) {
+    @Volatile private var identity = identity
+
+    internal fun updateBinding(host: String, port: Int) {
+        identity = identity.copy(host = host, port = port)
+    }
 
     private val logger = LoggerFactory.getLogger("TelemetryStore")
 
@@ -60,29 +65,22 @@ class TelemetryStore(private val identity: TelemetryIdentity) {
     /** Optional override for the health strip; when null a conservative summary is derived. */
     @Volatile var healthProvider: (() -> HealthSummary)? = null
 
-    // --- Named bounded rings for live streams (deepen pass) ---
-    // Ring names MUST be low-cardinality constants (one per stream), NEVER per-request/event/job ids.
-    // The cap is a backstop: names beyond it fold into a single shared overflow ring, so the registry
-    // itself can never grow without bound even if a future instrument keys a ring by a hot id.
     private val rings = ConcurrentHashMap<String, RingBuffer<*>>()
-    private val maxNamedRings = 64
-    private val overflowRingName = "__overflow__"
+    private var ringLimitLogged = false
 
-    /** Obtain (or create) a named, fixed-capacity ring for a live stream. */
+    /** Obtain a named ring, or a discarding ring when all 64 names are in use. */
     @Suppress("UNCHECKED_CAST")
-    fun <T> ring(name: String, capacity: Int): RingBuffer<T> {
-        rings[name]?.let { return it as RingBuffer<T> }
-        val key = if (rings.size >= maxNamedRings && !rings.containsKey(name)) {
-            logger.warn(
-                "Telemetry ring registry hit its {}-name cap; folding '{}' into the overflow ring. " +
-                    "Ring names must be low-cardinality constants, not per-request/event ids.",
-                maxNamedRings, name,
-            )
-            overflowRingName
-        } else {
-            name
+    fun <T> ring(name: String, capacity: Int): RingBuffer<T> = synchronized(rings) {
+        rings[name]?.let { return@synchronized it as RingBuffer<T> }
+        require(capacity > 0) { "RingBuffer capacity must be positive, was $capacity" }
+        if (rings.size == 64) {
+            if (!ringLimitLogged) {
+                ringLimitLogged = true
+                logger.warn("Telemetry ring registry reached its 64-name cap; new rings discard records")
+            }
+            return@synchronized RingBuffer<T>(capacity, discard = true)
         }
-        return rings.computeIfAbsent(key) { RingBuffer<Any?>(capacity) } as RingBuffer<T>
+        RingBuffer<T>(capacity).also { rings[name] = it }
     }
 
     /** Assemble the current full snapshot. Never throws: a broken provider yields a null section. */
@@ -95,6 +93,7 @@ class TelemetryStore(private val identity: TelemetryIdentity) {
                 bootComplete = false,
                 jvm = jvm,
             )
+        val identity = this.identity
         val meta = TelemetryMeta(
             appName = identity.appName,
             pid = identity.pid,

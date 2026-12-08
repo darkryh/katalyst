@@ -76,6 +76,22 @@ class YamlConfigurationSourceTest {
     // ========== COMPONENT INTERFACE TESTS ==========
 
     @Test
+    fun `environment numbers parse strictly and an incompatible generic read names the key`() {
+        val key = "server.test-port"
+        val source = sourceFor(FULL, env = mapOf("KATALYST_TEST_NUMERIC_PORT" to "8080"))
+        assertEquals(8080, source.getInt(key))
+        val mismatch = assertFailsWith<ConfigException> { source.get<Int>(key, null) }
+        assertTrue(mismatch.message.orEmpty().contains(key))
+        assertTrue(mismatch.message.orEmpty().contains("values are strings"))
+        for (value in listOf("8.5", "abc")) {
+            val bad = sourceFor(FULL, env = mapOf("KATALYST_TEST_NUMERIC_PORT" to value))
+            val error = assertFailsWith<ConfigException> { bad.getInt(key) }
+            assertTrue(error.message.orEmpty().contains(key))
+            assertTrue(error.message.orEmpty().contains(value))
+        }
+    }
+
+    @Test
     fun `YamlConfigurationSource should implement Component interface`() {
         // Given
         val provider: Any = sourceFor(MINIMAL)
@@ -218,12 +234,12 @@ class YamlConfigurationSourceTest {
     }
 
     @Test
-    fun `getInt should return default for unparseable strings`() {
+    fun `getInt rejects unparseable strings`() {
         // Given
         val provider = sourceFor(FULL)
 
         // Then
-        assertEquals(100, provider.getInt("numbers.notANumber", 100))
+        assertFailsWith<ConfigException> { provider.getInt("numbers.notANumber", 100) }
     }
 
     @Test
@@ -269,14 +285,12 @@ class YamlConfigurationSourceTest {
     }
 
     @Test
-    fun `getInt should convert other number types`() {
+    fun `getInt rejects fractional and out of range numbers`() {
         // Given
         val provider = sourceFor(FULL)
 
-        // Then - a YAML double is truncated...
-        assertEquals(42, provider.getInt("numbers.double"))
-        // ...and a YAML long wider than Int is silently narrowed by Number.toInt().
-        assertEquals(9876543210L.toInt(), provider.getInt("numbers.long"))
+        assertFailsWith<ConfigException> { provider.getInt("numbers.double") }
+        assertFailsWith<ConfigException> { provider.getInt("numbers.long") }
     }
 
     // ========== getLong() TESTS ==========
@@ -406,13 +420,12 @@ class YamlConfigurationSourceTest {
     }
 
     @Test
-    fun `getBoolean should return default for unparseable values`() {
+    fun `getBoolean rejects unparseable values`() {
         // Given
         val provider = sourceFor(FULL)
 
         // Then
-        assertTrue(provider.getBoolean("booleans.maybe", true))
-        assertFalse(provider.getBoolean("booleans.maybe", false))
+        assertFailsWith<ConfigException> { provider.getBoolean("booleans.maybe", true) }
     }
 
     @Test
@@ -598,15 +611,8 @@ class YamlConfigurationSourceTest {
     }
 
     @Test
-    fun `empty configuration is rejected instead of yielding an empty key set`() {
-        // Given - a file that parses to nothing at all
-        val exception = assertFailsWith<ConfigException> {
-            sourceFor("application-provider-empty.yaml")
-        }
-
-        // Then - the source fails fast rather than handing back an empty configuration
-        assertTrue(exception.message?.contains("Missing required configuration keys") == true)
-        assertTrue(exception.message?.contains("database.url") == true)
+    fun `empty configuration is accepted`() {
+        assertTrue(sourceFor("application-provider-empty.yaml").getAllKeys().isEmpty())
     }
 
     // ========== TYPE CONVERSION ERROR TESTS ==========
@@ -625,15 +631,9 @@ class YamlConfigurationSourceTest {
     // ========== REQUIRED KEY VALIDATION ==========
 
     @Test
-    fun `construction fails fast when a required key is missing`() {
-        // Given - fixture deliberately omits database.url and the ktor deployment block
-        val exception = assertFailsWith<ConfigException> {
-            sourceFor("application-missing-required.yaml")
-        }
-
-        // Then
-        assertTrue(exception.message?.contains("ktor.deployment.host") == true)
-        assertTrue(exception.message?.contains("database.url") == true)
+    fun `configuration without database or deployment keys is accepted`() {
+        val provider = sourceFor("application-missing-required.yaml")
+        assertFalse(provider.hasKey("database.url"))
     }
 
     // ========== PRECEDENCE / SUBSTITUTION ==========

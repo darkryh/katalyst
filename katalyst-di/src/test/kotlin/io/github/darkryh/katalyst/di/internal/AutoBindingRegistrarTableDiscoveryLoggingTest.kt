@@ -12,15 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/**
- * Table discovery used to end in `instantiateIfPossible() ?: return@forEach`: the constructor
- * exception was already swallowed by `getOrNull()`, so the surrounding `runCatching { }.onFailure`
- * never fired and a [io.github.darkryh.katalyst.core.persistence.Table] whose constructor throws was
- * dropped with **no log at any level**. Its schema was then never created, and the application ran
- * against a table that does not exist.
- *
- * Fixtures live in `katalyst.ditest.tables` so no other test's scan can trip over them.
- */
+/** Checks fatal config and table discovery failures and their diagnostics. */
 class AutoBindingRegistrarTableDiscoveryLoggingTest {
 
     private lateinit var engine: TestBeanEngine
@@ -51,14 +43,68 @@ class AutoBindingRegistrarTableDiscoveryLoggingTest {
     }
 
     @Test
-    fun `a table whose constructor throws is reported at WARN instead of vanishing`() {
+    fun `config discovery errors abort startup and are logged with their cause`() {
+        val logger = LoggerFactory.getLogger("ComponentRegistrationOrchestrator") as Logger
+        val configEvents = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(configEvents)
+        val thread = Thread.currentThread()
+        val original = thread.contextClassLoader
+        val failure = IllegalStateException("config scan failure")
+        try {
+            thread.contextClassLoader = object : ClassLoader(original) {
+                override fun getResources(name: String): java.util.Enumeration<java.net.URL> {
+                    if (Thread.currentThread().stackTrace.any { it.className.endsWith(".ConfigBinder") }) {
+                        throw failure
+                    }
+                    return super.getResources(name)
+                }
+            }
+            val error = kotlin.test.assertFailsWith<io.github.darkryh.katalyst.di.exception.KatalystDIException> {
+                ComponentRegistrationOrchestrator(
+                    engine.container, engine, arrayOf("katalyst.ditest.confignotfound"),
+                ).registerAllWithValidation()
+            }
+            assertTrue(error.message.orEmpty().contains("Configuration type discovery failed"))
+            kotlin.test.assertSame(failure, error.cause?.cause)
+            assertTrue(configEvents.list.any { it.level == Level.WARN && it.throwableProxy != null })
+        } finally {
+            thread.contextClassLoader = original
+            logger.detachAppender(configEvents)
+            configEvents.stop()
+        }
+    }
+
+    @Test
+    fun `table registration errors abort component startup`() {
+        val failingEngine = object : io.github.darkryh.katalyst.di.feature.KatalystBeanEngine by engine {
+            override fun registerInstance(
+                instance: Any,
+                primaryType: kotlin.reflect.KClass<*>,
+                secondaryTypes: List<kotlin.reflect.KClass<*>>,
+                qualifier: String?,
+            ) {
+                error("table registration rejected")
+            }
+        }
+        val error = kotlin.test.assertFailsWith<io.github.darkryh.katalyst.di.exception.KatalystDIException> {
+            ComponentRegistrationOrchestrator(
+                engine.container, failingEngine, arrayOf("katalyst.ditest.validtable"),
+            ).registerAllWithValidation()
+        }
+        assertTrue(error.message.orEmpty().contains("table discovery and registration"))
+        kotlin.test.assertEquals("table registration rejected", error.cause?.message)
+    }
+
+    @Test
+    fun `a table whose constructor throws aborts discovery and is reported at WARN`() {
         val registrar = AutoBindingRegistrar(
             container = engine.container,
             beanEngine = engine,
             scanPackages = arrayOf("katalyst.ditest.tables"),
         )
 
-        registrar.registerTables()
+        val error = kotlin.test.assertFailsWith<IllegalStateException> { registrar.registerTables() }
+        assertTrue(error.cause?.message.orEmpty().contains("column 'name' is declared twice"))
 
         val warning = assertNotNull(
             appender.list.singleOrNull { it.level == Level.WARN },
@@ -70,7 +116,7 @@ class AutoBindingRegistrarTableDiscoveryLoggingTest {
             "the warning must name the table class: ${warning.formattedMessage}",
         )
         assertTrue(
-            warning.formattedMessage.contains("column 'name' is declared twice"),
+            warning.throwableProxy.message.contains("column 'name' is declared twice"),
             "the warning must carry the constructor's own reason, not the reflection wrapper's " +
                 "null message: ${warning.formattedMessage}",
         )
@@ -85,7 +131,7 @@ class AutoBindingRegistrarTableDiscoveryLoggingTest {
         val registrar = AutoBindingRegistrar(
             container = engine.container,
             beanEngine = engine,
-            scanPackages = arrayOf("katalyst.ditest.tables"),
+            scanPackages = arrayOf("katalyst.ditest.validtable"),
         )
 
         registrar.registerTables()
@@ -93,7 +139,7 @@ class AutoBindingRegistrarTableDiscoveryLoggingTest {
         assertTrue(
             appender.list.any {
                 it.level == Level.DEBUG &&
-                    it.formattedMessage.contains("katalyst.ditest.tables.AbstractBaseTable")
+                    it.formattedMessage.contains("katalyst.ditest.validtable.AbstractBaseTable")
             },
             "a shared abstract table base is a normal declaration shape and must not warn: " +
                 "${appender.list.map { "${it.level}: ${it.formattedMessage}" }}",
@@ -107,20 +153,4 @@ class AutoBindingRegistrarTableDiscoveryLoggingTest {
         )
     }
 
-    @Test
-    fun `a table that cannot be built is not registered for schema creation`() {
-        val registrar = AutoBindingRegistrar(
-            container = engine.container,
-            beanEngine = engine,
-            scanPackages = arrayOf("katalyst.ditest.tables"),
-        )
-
-        registrar.registerTables()
-
-        assertTrue(
-            TableRegistry.getAll().none { it.tableName == "exploding_table" },
-            "the behaviour itself is unchanged: a table that cannot be built is still skipped - " +
-                "what changed is that it is no longer skipped in silence",
-        )
-    }
 }

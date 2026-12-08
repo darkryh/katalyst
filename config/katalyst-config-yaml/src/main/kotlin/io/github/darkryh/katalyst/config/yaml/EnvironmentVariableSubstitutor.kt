@@ -1,6 +1,6 @@
 package io.github.darkryh.katalyst.config.yaml
 
-import org.slf4j.LoggerFactory
+import io.github.darkryh.katalyst.core.config.ConfigException
 
 /**
  * Substitutes environment variables in configuration values.
@@ -34,13 +34,9 @@ import org.slf4j.LoggerFactory
  */
 open class EnvironmentVariableSubstitutor(
     private val envProvider: (String) -> String? = { name -> System.getenv(name) },
-    private val normalizeEnvironmentValues: Boolean = true
+    private val normalizeEnvironmentValues: Boolean = false
 ) {
-    companion object {
-        private val log = LoggerFactory.getLogger(EnvironmentVariableSubstitutor::class.java)
-        // Regex pattern for ${VAR_NAME:defaultValue} syntax
-        private val PATTERN = """\$\{([^:}]+)(?::([^}]*))?\}""".toRegex()
-    }
+    companion object
 
     /**
      * Recursively substitute environment variables in all map values.
@@ -100,25 +96,33 @@ open class EnvironmentVariableSubstitutor(
      * @return String with all patterns substituted
      */
     fun substitute(value: String): String {
-        return PATTERN.replace(value) { matchResult ->
-            val varName = matchResult.groupValues[1]
-            val defaultValue = matchResult.groupValues[2]
-            val envValue = envProvider(varName)
-
-            when {
-                envValue != null -> {
-                    log.debug("Substituted environment variable: {}", varName)
-                    sanitizeEnvironmentValue(envValue)
-                }
-                defaultValue.isNotEmpty() -> {
-                    log.debug("Using default value for missing environment variable: {}", varName)
-                    defaultValue
-                }
-                else -> {
-                    log.debug("Using empty string for missing environment variable: {}", varName)
-                    ""
-                }
+        val result = StringBuilder()
+        var position = 0
+        while (true) {
+            val start = value.indexOf("\${", position)
+            if (start < 0) {
+                result.append(value.substring(position))
+                return result.toString()
             }
+            result.append(value.substring(position, start))
+            var depth = 1
+            var end = start + 2
+            while (end < value.length && depth > 0) {
+                when (value[end]) {
+                    '{' -> depth++
+                    '}' -> depth--
+                }
+                end++
+            }
+            if (depth != 0) throw ConfigException("Unmatched environment placeholder at character $start")
+            val expression = value.substring(start + 2, end - 1)
+            val separator = expression.indexOf(':')
+            val name = if (separator < 0) expression else expression.substring(0, separator)
+            if (name.isEmpty()) throw ConfigException("Empty environment variable name at character $start")
+            val envValue = envProvider(name)
+            val defaultValue = if (separator < 0) "" else expression.substring(separator + 1)
+            result.append(if (envValue != null) sanitizeEnvironmentValue(envValue) else substitute(defaultValue))
+            position = end
         }
     }
 

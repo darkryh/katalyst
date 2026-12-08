@@ -27,6 +27,20 @@ class KnownPlatformTypesDependencyAnalyzerTest {
     }
 
     @Test
+    fun `secondary constructor dependency is analyzed and injected`() {
+        val dependency = SecondaryDependency()
+        engine.registerInstance(dependency, SecondaryDependency::class)
+        val graph = DependencyAnalyzer(
+            mapOf("components" to setOf(SecondaryOnlyComponent::class)), engine.container, emptyArray(),
+        ).buildGraph()
+        val edge = graph.nodes.getValue(SecondaryOnlyComponent::class).dependencies.single()
+        assertEquals(SecondaryDependency::class, edge.type)
+        assertTrue(edge.isResolvable)
+        val registrar = io.github.darkryh.katalyst.di.internal.AutoBindingRegistrar(engine.container, engine, emptyArray())
+        kotlin.test.assertSame(dependency, registrar.instantiate(SecondaryOnlyComponent::class).dependency)
+    }
+
+    @Test
     fun `known platform dependencies are resolvable without explicit koin definitions`() {
         val analyzer = DependencyAnalyzer(
             discoveredTypes = mapOf(
@@ -75,3 +89,12 @@ private class NeedsConfigProvider(val configProvider: ConfigProvider)
 private class NeedsEventBus(val eventBus: EventBus)
 private interface UnknownContract
 private class NeedsUnknownContract(val unknownContract: UnknownContract)
+
+internal class SecondaryDependency
+internal class SecondaryOnlyComponent {
+    val dependency: SecondaryDependency
+
+    constructor(dependency: SecondaryDependency) {
+        this.dependency = dependency
+    }
+}

@@ -4,7 +4,10 @@ import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.getAll
 import io.github.darkryh.katalyst.di.internal.distinctByIdentity
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -64,11 +67,17 @@ internal class ShutdownHookRunner(
         val timedOut = mutableListOf<String>()
         // Not the caller's scope: a hook that never returns must not keep this scope from being
         // left behind, and cancelling at the end is the only pressure we can put on one.
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dispatcher = ThreadPoolExecutor(
+            4, 4, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(hooks.size),
+        ) { task ->
+            Thread(task, "katalyst-shutdown-hook").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
         try {
             hooks.forEach { hook -> runHook(scope, hook, failed, timedOut) }
         } finally {
             scope.cancel()
+            dispatcher.close()
         }
 
         val report = ShutdownHookReport(hooks.size, failed, timedOut)

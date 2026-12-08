@@ -33,6 +33,22 @@ class ReflectionsTypeScannerCachingTest {
     }
 
     @Test
+    fun `discovery callback failure reaches the caller`() {
+        val failure = IllegalStateException("component discovery failed")
+        var reported: Exception? = null
+        val scanner = ReflectionsTypeScanner(
+            MarkerOne::class.java,
+            DiscoveryConfig(
+                scanPackages = listOf("io.github.darkryh.katalyst.scanner.scanner"),
+                onDiscover = { throw failure },
+                onError = { reported = it },
+            ),
+        )
+        kotlin.test.assertSame(failure, kotlin.test.assertFailsWith<IllegalStateException> { scanner.discover() })
+        kotlin.test.assertSame(failure, reported)
+    }
+
+    @Test
     fun `repeated discover calls for different marker types reuse a single cached scan`() {
         val scanPackages = listOf("io.github.darkryh.katalyst.scanner.scanner")
 

@@ -23,6 +23,3 @@ class ExplodingTable : ExposedTable("exploding_table"), Table<Long, ExplodingTab
     override val mapping: EntityMapping<Long, ExplodingTableEntity>
         get() = throw UnsupportedOperationException("never reached")
 }
-
-/** A shared abstract base is a normal way to declare tables and must stay routine (DEBUG). */
-abstract class AbstractBaseTable : ExposedTable("abstract_base"), Table<Long, ExplodingTableEntity>

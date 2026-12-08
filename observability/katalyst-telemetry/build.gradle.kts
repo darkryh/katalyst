@@ -4,7 +4,7 @@ plugins {
 
 dependencies {
     // The shared wire contract.
-    implementation(projects.katalystTelemetryModel)
+    api(projects.katalystTelemetryModel)
 
     // Serialization runtime for the transport (model serializers are generated in -model).
     implementation(libs.kotlinx.serialization.json)
@@ -73,3 +73,17 @@ kover {
         }
     }
 }
+
+
+// A Java-library consumer compiles against apiElements, the outgoing API variant.
+val verifyTelemetryModelApi = tasks.register("verifyTelemetryModelApi") {
+    val modelPath = projects.katalystTelemetryModel.path
+    val exposed = configurations.apiElements.get().allDependencies
+        .filterIsInstance<ProjectDependency>()
+        .any { it.path == modelPath }
+    inputs.property("modelExposed", exposed)
+    doLast {
+        check(exposed) { "katalyst-telemetry-model must be on the consumer compile classpath" }
+    }
+}
+tasks.check { dependsOn(verifyTelemetryModelApi) }

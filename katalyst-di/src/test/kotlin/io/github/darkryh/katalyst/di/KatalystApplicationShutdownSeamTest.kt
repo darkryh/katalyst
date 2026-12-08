@@ -128,17 +128,24 @@ class KatalystApplicationShutdownSeamTest {
         )
     }
 
-    private fun boot() {
+    private fun boot(webOnly: Boolean = false) {
         val server = buildServer()
         val thread = Thread({
             runCatching {
                 katalystApplication {
-                    configuration(deploymentConfiguration())
-                    database(inMemoryDb())
+                    if (webOnly) {
+                        configuration(webOnlyYaml())
+                    } else {
+                        configuration(deploymentConfiguration())
+                        database(inMemoryDb())
+                    }
                     beanEngine(TestBeanEngine())
                     engine(server)
                 }
-            }.onFailure(bootFailure::set)
+            }.onFailure {
+                bootFailure.set(it)
+                listening.countDown()
+            }
         }, "katalyst-shutdown-seam-test").apply { isDaemon = true }
 
         applicationThread = thread
@@ -148,6 +155,25 @@ class KatalystApplicationShutdownSeamTest {
         bootFailure.get()?.let { throw it }
         assertTrue(started, "the application never reached the engine start")
     }
+
+    @Test
+    fun `web only application boots from YAML without persistence`() {
+        boot(webOnly = true)
+        val container = KatalystContainerProvider.current()
+        assertFalse(container.contains(DatabaseConfig::class))
+        val error = kotlin.test.assertFailsWith<io.github.darkryh.katalyst.core.config.ConfigException> {
+            io.github.darkryh.katalyst.di.config.DatabaseConfigurationBuilder(webOnlyYaml()).fromConfiguration()
+        }
+        for (key in listOf("database.url", "database.driver", "database.username")) {
+            assertTrue(error.message.orEmpty().contains(key))
+        }
+    }
+
+    private fun webOnlyYaml() = io.github.darkryh.katalyst.config.yaml.YamlConfigurationSource(
+        io.github.darkryh.katalyst.config.yaml.YamlProfileLoader(
+            baseConfigFile = "application-web-only.yaml", environmentReader = { null }, propertyReader = { null },
+        ),
+    )
 
     @Suppress("UNCHECKED_CAST")
     private fun buildServer(): EmbeddedServer<ApplicationEngine, ApplicationEngine.Configuration> {

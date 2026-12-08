@@ -11,14 +11,14 @@ import io.github.darkryh.katalyst.core.dsl.KatalystDslMarker
 import io.github.darkryh.katalyst.di.config.BootstrapArgs
 import io.github.darkryh.katalyst.di.config.BootstrapArgsHolder
 import io.github.darkryh.katalyst.di.config.DatabaseConfigurationBuilder
-import io.github.darkryh.katalyst.di.config.KatalystDIOptions
+import io.github.darkryh.katalyst.di.config.bootstrapKatalystContainerInternal
+import io.github.darkryh.katalyst.di.config.runPreStartInitializers
 import io.github.darkryh.katalyst.di.config.KatalystServerEngine
 import io.github.darkryh.katalyst.di.config.ServerConfiguration
 import io.github.darkryh.katalyst.di.config.ServerDeploymentConfiguration
 import io.github.darkryh.katalyst.di.config.ServerConfigurationResolver
 import io.github.darkryh.katalyst.di.config.SchemaManagementBuilder
 import io.github.darkryh.katalyst.di.config.SchemaManagementOptions
-import io.github.darkryh.katalyst.di.config.initializeKatalystStandalone
 import io.github.darkryh.katalyst.di.config.runRuntimeReadyInitializers
 import io.github.darkryh.katalyst.core.lifecycle.ApplicationShutdown
 import io.github.darkryh.katalyst.di.config.stopKatalystStandalone
@@ -314,16 +314,6 @@ class KatalystApplicationBuilder(
         }
     }
 
-    private fun resolveDatabaseConfigOrThrow(): DatabaseConfig {
-        databaseConfig?.let { return it }
-
-        throw IllegalStateException(
-            "Database configuration must be supplied before starting Katalyst. " +
-                "Use database { fromConfiguration() } after enableYamlConfiguration()/configuration(...), " +
-                "or use database(DatabaseConfig(...)) for fully programmatic configuration."
-        )
-    }
-
     private fun resolveBeanEngineOrThrow(): KatalystBeanEngine =
         beanEngine ?: throw IllegalStateException(
             "Bean engine must be explicitly selected before starting Katalyst. " +
@@ -335,8 +325,6 @@ class KatalystApplicationBuilder(
      * Initialize DI with all configured modules.
      */
     internal fun initializeDI() {
-        val config = resolveDatabaseConfigOrThrow()
-
         val scanTargets = if (componentScanPackages.isNotEmpty()) componentScanPackages else emptyArray()
 
         // Resolve server configuration (auto-detect if not explicitly set)
@@ -347,17 +335,15 @@ class KatalystApplicationBuilder(
 
         logger.info("Initializing Katalyst DI (features={})", featureSummary)
 
-        initializeKatalystStandalone(
-            KatalystDIOptions(
-                databaseConfig = config,
-                beanEngine = selectedBeanEngine,
-                scanPackages = scanTargets,
-                features = registeredFeatures(),
-                schemaManagement = schemaManagement,
-            ),
-            serverConfiguration = resolvedServerConfig,
-            activateRuntimeReadyInitializers = false
+        val container = bootstrapKatalystContainerInternal(
+            databaseConfig = databaseConfig,
+            beanEngine = selectedBeanEngine,
+            scanPackages = scanTargets,
+            features = registeredFeatures(),
+            schemaManagement = schemaManagement,
+            serverConfig = resolvedServerConfig,
         )
+        runPreStartInitializers(container)
 
         logger.info("Katalyst DI initialized successfully")
     }

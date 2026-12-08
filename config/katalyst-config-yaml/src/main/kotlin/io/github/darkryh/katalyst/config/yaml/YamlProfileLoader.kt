@@ -99,7 +99,8 @@ class YamlProfileLoader(
      * @return Parsed YAML as map, or empty map if not found
      */
     private fun loadYamlFile(filename: String, substituteEnvironment: Boolean): Map<String, Any> {
-        val resource = this::class.java.classLoader.getResource(filename)
+        val resource = Thread.currentThread().contextClassLoader?.getResource(filename)
+            ?: this::class.java.classLoader.getResource(filename)
             ?: return emptyMap()
 
         val content = resource.readText()

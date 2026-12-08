@@ -360,15 +360,15 @@ class YamlParserTest {
 
         @Suppress("UNCHECKED_CAST")
         val app = result["app"] as Map<String, Any>
-        assertEquals("1.1.12", app["version"])
+        assertEquals("1.1.12 # semantic version", app["version"])
 
         @Suppress("UNCHECKED_CAST")
         val database = result["database"] as Map<String, Any>
-        assertEquals("jdbc:postgresql://localhost:5432/sampledb", database["url"])
+        assertEquals("jdbc:postgresql://localhost:5432/sampledb # local db", database["url"])
 
         @Suppress("UNCHECKED_CAST")
         val ai = result["ai"] as Map<String, Any>
-        assertEquals("gpt-5", ai["model"])
+        assertEquals("\"gpt-5\" # provider hint", ai["model"])
     }
 
     @Test

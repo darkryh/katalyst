@@ -74,7 +74,7 @@ class ReflectionsTypeScanner<T>(
 
     private val logger = LoggerFactory.getLogger(ReflectionsTypeScanner::class.java)
 
-    internal companion object {
+    companion object {
         /**
          * Cache of built [Reflections] indexes keyed by the set of packages scanned.
          *
@@ -95,11 +95,8 @@ class ReflectionsTypeScanner<T>(
          */
         internal val scanBuildCount = java.util.concurrent.atomic.AtomicInteger(0)
 
-        /**
-         * Clears the cached indexes and resets [scanBuildCount]. Intended for test
-         * isolation only; not used by normal runtime code paths.
-         */
-        internal fun resetCache() {
+        /** Clears the cached scanning index between application boots. */
+        fun resetCache() {
             reflectionsCache.clear()
             scanBuildCount.set(0)
         }
@@ -199,7 +196,7 @@ class ReflectionsTypeScanner<T>(
         } catch (e: Exception) {
             logger.error("❌ Error scanning for {} implementations", baseType.simpleName, e)
             config.onError(e)
-            emptySet()
+            throw e
         }
     }
 

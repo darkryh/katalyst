@@ -266,6 +266,7 @@ public final class io/github/darkryh/katalyst/scanner/scanner/KotlinMethodScanne
 }
 
 public final class io/github/darkryh/katalyst/scanner/scanner/ReflectionsTypeScanner : io/github/darkryh/katalyst/scanner/core/TypeDiscovery {
+	public static final field Companion Lio/github/darkryh/katalyst/scanner/scanner/ReflectionsTypeScanner$Companion;
 	public fun <init> (Ljava/lang/Class;Lio/github/darkryh/katalyst/scanner/core/DiscoveryConfig;)V
 	public synthetic fun <init> (Ljava/lang/Class;Lio/github/darkryh/katalyst/scanner/core/DiscoveryConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/lang/Class;Ljava/util/List;Lio/github/darkryh/katalyst/scanner/core/DiscoveryPredicate;)V
@@ -276,6 +277,10 @@ public final class io/github/darkryh/katalyst/scanner/scanner/ReflectionsTypeSca
 	public final fun discoverWithEnhancedMetadata (Ljava/lang/Class;ZLkotlin/jvm/functions/Function1;)Ljava/util/Map;
 	public static synthetic fun discoverWithEnhancedMetadata$default (Lio/github/darkryh/katalyst/scanner/scanner/ReflectionsTypeScanner;Ljava/lang/Class;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/util/Map;
 	public fun discoverWithMetadata ()Ljava/util/Map;
+}
+
+public final class io/github/darkryh/katalyst/scanner/scanner/ReflectionsTypeScanner$Companion {
+	public final fun resetCache ()V
 }
 
 public final class io/github/darkryh/katalyst/scanner/util/GenericTypeExtractor {

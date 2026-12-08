@@ -22,14 +22,10 @@ class YamlConfigurationSourceIntegrationTest {
     }
 
     @Test
-    fun `provider fails fast when required keys are missing`() {
-        kotlin.test.assertFailsWith<io.github.darkryh.katalyst.core.config.ConfigException> {
-            YamlConfigurationSource(
-                profileLoader = YamlProfileLoader(
-                    baseConfigFile = "application-missing-required.yaml",
-                    environmentReader = { null }
-                )
-            )
-        }
+    fun `provider permits configuration without persistence`() {
+        val provider = YamlConfigurationSource(
+            profileLoader = YamlProfileLoader(baseConfigFile = "application-missing-required.yaml", environmentReader = { null })
+        )
+        assertTrue(!provider.hasKey("database.url"))
     }
 }
