@@ -2,7 +2,18 @@ package io.github.darkryh.katalyst.repositories.implementation
 
 import io.github.darkryh.katalyst.database.table.WorkflowStateTable
 import io.github.darkryh.katalyst.transactions.workflow.WorkflowStatus
+import io.github.darkryh.katalyst.repositories.undo.SimpleUndoEngine
+import io.github.darkryh.katalyst.transactions.workflow.RecoveryJobConfig
+import io.github.darkryh.katalyst.transactions.workflow.RecoveryJobScheduler
+import io.github.darkryh.katalyst.transactions.workflow.WorkflowPageCursor
+import io.github.darkryh.katalyst.transactions.workflow.WorkflowRecoveryJob
+import io.github.darkryh.katalyst.transactions.workflow.WorkflowStateManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import java.util.concurrent.atomic.AtomicInteger
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -52,6 +63,63 @@ class WorkflowStateRepositoryTest {
         transaction(database) {
             SchemaUtils.drop(WorkflowStateTable)
         }
+    }
+
+    @Test
+    fun `two recovery scans process the same failed workflow only once`() = runTest {
+        repository.startWorkflow("shared", "example")
+        repository.failWorkflow("shared", 0, "failed")
+        val readers = AtomicInteger()
+        val bothRead = CompletableDeferred<Unit>()
+        val stores = List(2) {
+            val backingStore = WorkflowStateRepository(database)
+            object : WorkflowStateManager by backingStore {
+                override suspend fun getFailedWorkflowsPage(limit: Int, after: WorkflowPageCursor?) =
+                    backingStore.getFailedWorkflowsPage(limit, after).also {
+                        if (after == null) {
+                            assertEquals(listOf("shared"), it.map { state -> state.workflowId })
+                            if (readers.incrementAndGet() == 2) bothRead.complete(Unit)
+                            bothRead.await()
+                        }
+                    }
+            }
+        }
+        val scans = stores.map { store ->
+            async {
+                WorkflowRecoveryJob(
+                    store, OperationLogRepository(database), SimpleUndoEngine(),
+                    RecoveryJobConfig(delayBetweenRecoveriesMs = 0),
+                ).scanAndRecover()
+            }
+        }.awaitAll()
+
+        // The current recovery strategy reports manual intervention as a failed recovery.
+        assertEquals(2, scans.sumOf { it.failedWorkflowsFound })
+        assertEquals(1, scans.sumOf { it.workflowsFailed })
+        assertEquals("Manual intervention required", scans.flatMap { it.errors }.single().reason)
+        assertEquals(WorkflowStatus.FAILED_UNDO, repository.getWorkflowState("shared")?.status)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `scheduler stops after five scan errors`() = runTest {
+        var scans = 0
+        val unavailable = object : WorkflowStateManager by repository {
+            override suspend fun getFailedWorkflowsPage(limit: Int, after: WorkflowPageCursor?): Nothing {
+                scans++
+                error("database unavailable")
+            }
+        }
+        val scheduler = RecoveryJobScheduler(
+            WorkflowRecoveryJob(unavailable, OperationLogRepository(database), SimpleUndoEngine()),
+            scanIntervalMs = 1,
+            coroutineScope = this,
+        )
+        scheduler.start()
+        advanceUntilIdle()
+        assertFalse(scheduler.isActive())
+        assertEquals(5, scans)
+        assertEquals(5, scheduler.getStatus().consecutiveErrors)
     }
 
     // ========== START WORKFLOW TESTS ==========

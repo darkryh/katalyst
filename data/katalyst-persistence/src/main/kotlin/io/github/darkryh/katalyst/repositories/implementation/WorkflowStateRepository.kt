@@ -12,7 +12,10 @@ import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.*
+import org.jetbrains.exposed.v1.jdbc.transactions.inTopLevelTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 
 /**
@@ -36,6 +39,25 @@ import org.slf4j.LoggerFactory
  * so failures are surfaced instead of hidden behind a default return value.
  */
 internal class WorkflowStateRepository(private val database: Database) : WorkflowStateManager {
+
+    override suspend fun claimFailedWorkflow(workflowId: String): Boolean =
+        updateRecoveryStatus(workflowId, WorkflowStatus.FAILED, WorkflowStatus.RECOVERING) == 1
+
+    override suspend fun markRecoveryFailed(workflowId: String) {
+        updateRecoveryStatus(workflowId, WorkflowStatus.RECOVERING, WorkflowStatus.FAILED_UNDO)
+    }
+
+    private suspend fun updateRecoveryStatus(workflowId: String, from: WorkflowStatus, to: WorkflowStatus): Int =
+        withContext(Dispatchers.IO) {
+            inTopLevelTransaction(database) {
+                maxAttempts = 1
+                WorkflowStateTable.update({
+                    (WorkflowStateTable.workflowId eq workflowId) and (WorkflowStateTable.status eq from.name)
+                }) {
+                    it[status] = to.name
+                }
+            }
+        }
 
     private val logger = LoggerFactory.getLogger(WorkflowStateRepository::class.java)
 

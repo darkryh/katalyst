@@ -1,7 +1,6 @@
 package io.github.darkryh.katalyst.transactions.config
 
-import io.github.darkryh.katalyst.transactions.exception.isTransient
-import java.sql.SQLException
+import io.github.darkryh.katalyst.transactions.manager.shouldRetryException
 import kotlin.reflect.KClass
 import kotlin.time.Duration
 import kotlin.time.DurationUnit
@@ -112,20 +111,10 @@ data class RetryPolicy(
     val jitterFactor: Double = 0.1,
 
     /**
-     * Exceptions that should trigger automatic retry.
-     *
-     * Typically transient errors that might succeed on retry:
-     * - Database deadlocks
-     * - Connection timeouts
-     * - Temporary network errors
-     *
-     * Default: SQL, Timeout, IOException, Deadlock
+     * Additional exception classes eligible for retry. By default only verified
+     * transaction aborts and transient connection acquisition failures are retried.
      */
-    val retryableExceptions: Set<KClass<out Exception>> = setOf(
-        java.sql.SQLException::class,
-        java.util.concurrent.TimeoutException::class,
-        java.io.IOException::class
-    ),
+    val retryableExceptions: Set<KClass<out Exception>> = emptySet(),
 
     /**
      * Exceptions that should NOT be retried.
@@ -208,10 +197,7 @@ object DefaultTransactionExceptionSeverityClassifier : TransactionExceptionSever
     ): TransactionExceptionSeverity {
         val retryPolicy = config.retryPolicy
 
-        if (matchesAny(exception, retryPolicy.retryableExceptions) ||
-            exception.isTransient() ||
-            hasTransientSqlState(exception)
-        ) {
+        if (shouldRetryException(exception, retryPolicy, attempt = 0, maxAttempts = 2)) {
             return TransactionExceptionSeverity.ERROR
         }
 
@@ -239,12 +225,6 @@ object DefaultTransactionExceptionSeverityClassifier : TransactionExceptionSever
             throwable.classHierarchyNames().any { className ->
                 expectedBusinessNameSuffixes.any(className::endsWith)
             }
-        }
-
-    private fun hasTransientSqlState(exception: Exception): Boolean =
-        exception.causeChain().filterIsInstance<SQLException>().any { sqlException ->
-            val state = sqlException.sqlState ?: return@any false
-            state.startsWith("08") || state.startsWith("40")
         }
 
     private fun matchesAny(

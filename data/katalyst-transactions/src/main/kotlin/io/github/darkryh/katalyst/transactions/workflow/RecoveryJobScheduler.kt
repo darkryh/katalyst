@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.transactions.workflow
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -7,6 +8,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Scheduler for running WorkflowRecoveryJob periodically.
@@ -43,7 +45,7 @@ class RecoveryJobScheduler(
 
     private val isRunning = AtomicBoolean(false)
     private var recoveryTask: Job? = null
-    private var consecutiveErrors = 0
+    private val consecutiveErrors = AtomicInteger(0)
     private val maxConsecutiveErrors = 5
 
     /**
@@ -57,6 +59,7 @@ class RecoveryJobScheduler(
             return
         }
 
+        consecutiveErrors.set(0)
         logger.info("Starting recovery job scheduler (interval={}ms)", scanIntervalMs)
 
         recoveryTask = coroutineScope.launch {
@@ -65,24 +68,28 @@ class RecoveryJobScheduler(
                     logger.debug("Running recovery job scan")
                     val result = recoveryJob.scanAndRecover()
 
+                    result.errors.firstOrNull { it.workflowId == "SCAN_ERROR" }?.let { error(it.reason) }
+
                     // Reset error counter on successful scan
-                    consecutiveErrors = 0
+                    consecutiveErrors.set(0)
 
                     logScanResult(result)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    consecutiveErrors++
+                    val errors = consecutiveErrors.incrementAndGet()
                     logger.error(
                         "Error during recovery job scan (consecutive errors: {}/{})",
-                        consecutiveErrors, maxConsecutiveErrors, e
+                        errors, maxConsecutiveErrors, e
                     )
 
                     // Stop scheduler if too many consecutive errors
-                    if (consecutiveErrors >= maxConsecutiveErrors) {
+                    if (errors >= maxConsecutiveErrors) {
                         logger.error(
-                            "Recovery scheduler stopping due to {} consecutive errors",
-                            consecutiveErrors
+                            "Recovery scheduler stopped after {} consecutive errors; restart it after resolving the scan failure",
+                            errors
                         )
-                        stop()
+                        isRunning.set(false)
                         return@launch
                     }
                 }
@@ -107,7 +114,7 @@ class RecoveryJobScheduler(
         logger.info("Stopping recovery job scheduler")
         recoveryTask?.cancel()
         recoveryTask = null
-        consecutiveErrors = 0
+        consecutiveErrors.set(0)
     }
 
     /**
@@ -139,7 +146,7 @@ class RecoveryJobScheduler(
         return RecoverySchedulerStatus(
             isRunning = isRunning.get(),
             scanIntervalMs = scanIntervalMs,
-            consecutiveErrors = consecutiveErrors,
+            consecutiveErrors = consecutiveErrors.get(),
             maxConsecutiveErrors = maxConsecutiveErrors,
             metrics = recoveryJob.getMetrics()
         )

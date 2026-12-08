@@ -3,6 +3,10 @@ package io.github.darkryh.katalyst.transactions.adapter
 import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
 import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
 import io.github.darkryh.katalyst.events.DomainEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -56,6 +60,29 @@ class TransactionAdapterRegistryTest {
     fun setup() {
         registry = TransactionAdapterRegistry()
         mockContext = TransactionEventContext()
+    }
+
+    @Test
+    fun `adapter local cancellation is recorded while caller cancellation stops the phase`() = runTest {
+        val follower = TestAdapter("follower")
+        val local = TestAdapter("local", adapterPriority = 1).apply {
+            throwException = CancellationException("adapter cancelled")
+        }
+        registry.register(local)
+        registry.register(follower)
+        registry.executeAdapters(TransactionPhase.BEFORE_COMMIT, mockContext)
+        assertEquals(1, follower.executionCount)
+
+        registry.register(object : TransactionAdapter {
+            override fun name() = "caller cancellation"
+            override fun priority() = 2
+            override suspend fun onPhase(phase: TransactionPhase, context: TransactionEventContext) {
+                currentCoroutineContext().cancel()
+                throw CancellationException("caller cancelled")
+            }
+        })
+        launch { registry.executeAdapters(TransactionPhase.BEFORE_COMMIT, mockContext) }.join()
+        assertEquals(1, follower.executionCount)
     }
 
     @Test

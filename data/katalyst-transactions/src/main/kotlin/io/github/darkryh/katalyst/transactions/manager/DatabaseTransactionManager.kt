@@ -10,26 +10,32 @@ import io.github.darkryh.katalyst.transactions.config.TransactionConfig
 import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
 import io.github.darkryh.katalyst.transactions.context.TransactionScopeContext
 import io.github.darkryh.katalyst.transactions.context.TransactionScopeState
-import io.github.darkryh.katalyst.transactions.exception.DeadlockException
-import io.github.darkryh.katalyst.transactions.exception.TransactionFailedException
 import io.github.darkryh.katalyst.transactions.exception.TransactionTimeoutException
 import io.github.darkryh.katalyst.transactions.telemetry.TransactionTelemetry
-import io.github.darkryh.katalyst.transactions.exception.isTransient
 import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
 import io.github.darkryh.katalyst.transactions.workflow.CurrentWorkflowContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import org.jetbrains.exposed.v1.core.Key
 import org.jetbrains.exposed.v1.core.Transaction
+import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
-import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
+import org.jetbrains.exposed.v1.jdbc.transactions.inTopLevelSuspendTransaction
 import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.SQLException
-import java.util.*
+import java.sql.SQLTransientConnectionException
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.reflect.KClass
 import kotlin.math.min
 import kotlin.math.pow
@@ -39,7 +45,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager as ExposedT
 /**
  * Database transaction manager for handling suspended transactions with adapter support.
  *
- * This manager wraps Exposed's `newSuspendedTransaction` to provide:
+ * This manager wraps Exposed's `inTopLevelSuspendTransaction` to provide:
  * - Clean suspend function API
  * - Automatic transaction management (commit/rollback)
  * - Adapter system for decoupled cross-cutting concerns
@@ -137,6 +143,20 @@ class DatabaseTransactionManager(
     private val defaultTransactionConfig: TransactionConfig = TransactionConfig()
 ) : TransactionManager {
 
+    private val warnedExposedRetries = AtomicBoolean(false)
+
+    private var jdbcDispatcher: CoroutineDispatcher = Dispatchers.IO
+
+    /** Creates a manager with a dispatcher for root JDBC transactions. */
+    constructor(
+        database: Database,
+        adapterRegistry: TransactionAdapterRegistry = TransactionAdapterRegistry(),
+        defaultTransactionConfig: TransactionConfig = TransactionConfig(),
+        jdbcDispatcher: CoroutineDispatcher,
+    ) : this(database, adapterRegistry, defaultTransactionConfig) {
+        this.jdbcDispatcher = jdbcDispatcher
+    }
+
     companion object {
         private val logger = LoggerFactory.getLogger(DatabaseTransactionManager::class.java)
     }
@@ -147,7 +167,7 @@ class DatabaseTransactionManager(
      * **Timeout & Retry Behavior:**
      * - Each attempt has a configurable timeout (default 30 seconds)
      * - Failed attempts are retried with exponential backoff (default 1s, 2s, 4s, 8s...)
-     * - Only retryable exceptions trigger retry (transient DB errors, timeouts, deadlocks)
+     * - Defaults retry confirmed transaction aborts and transient checkout failures
      * - Non-retryable exceptions (validation, auth, constraints) fail immediately
      *
      * **Execution Flow with Retries:**
@@ -156,7 +176,6 @@ class DatabaseTransactionManager(
      * 3. If transient error: wait backoff delay, retry
      * 4. If non-transient error: fail immediately
      * 5. If success: return result
-     * 6. If all retries exhausted: throw TransactionFailedException
      *
      * @param workflowId Optional workflow ID for operation tracking
      * @param config Transaction configuration with timeout, retry policy, isolation level
@@ -164,7 +183,6 @@ class DatabaseTransactionManager(
      * @param block The suspend function to execute within the transaction
      * @return The result of the block
      * @throws TransactionTimeoutException If transaction exceeds timeout (after all retries)
-     * @throws TransactionFailedException If all retry attempts failed
      * @throws Exception If block throws non-retryable exception
      */
     override suspend fun <T> transaction(
@@ -175,31 +193,17 @@ class DatabaseTransactionManager(
         val activeConfig = config ?: defaultTransactionConfig
         val currentScope = currentCoroutineContext()[TransactionScopeContext]
 
-        // Join only when both scope and connection are still active/valid.
         val existingTransaction = ExposedTransactionManager.currentOrNull()
-        if (existingTransaction != null && currentScope != null && currentScope.state == TransactionScopeState.ACTIVE) {
-            if (!isTransactionJoinable(existingTransaction)) {
-                currentScope.state = TransactionScopeState.CLOSED
-                logger.warn(
-                    "Existing transaction scope found but connection is invalid/closed; starting a new root transaction " +
-                        "(workflowId={}, txScopeId={})",
-                    workflowId ?: currentScope.workflowId ?: CurrentWorkflowContext.get() ?: "unknown",
-                    currentScope.transactionId
-                )
-            } else {
-                warnIfIsolationCannotBeApplied(activeConfig, existingTransaction, workflowId, currentScope)
-                currentScope.depth += 1
-                logger.debug(
-                    "Joining existing transaction context (workflowId={}, txScopeId={}, depth={})",
-                    workflowId ?: currentScope.workflowId ?: CurrentWorkflowContext.get() ?: "unknown",
-                    currentScope.transactionId,
-                    currentScope.depth
-                )
-                return try {
-                    block(existingTransaction)
-                } finally {
-                    currentScope.depth -= 1
-                }
+        if (existingTransaction != null && currentScope?.transaction === existingTransaction &&
+            currentScope.state == TransactionScopeState.ACTIVE
+        ) {
+            warnIfIsolationCannotBeApplied(activeConfig, existingTransaction, workflowId, currentScope)
+            val depth = currentScope.incrementDepth()
+            logger.debug("Joining transaction scope {} at depth {}", currentScope.transactionId, depth)
+            return try {
+                block(existingTransaction)
+            } finally {
+                currentScope.decrementDepth()
             }
         } else if (existingTransaction != null && currentScope == null) {
             logger.warn(
@@ -219,125 +223,59 @@ class DatabaseTransactionManager(
 
         val previousWorkflowId = CurrentWorkflowContext.get()
         val resolvedWorkflowId = workflowId ?: previousWorkflowId ?: UUID.randomUUID().toString()
-        CurrentWorkflowContext.set(resolvedWorkflowId)
 
-        try {
+        return withContext(CurrentWorkflowContext.asContextElement(resolvedWorkflowId)) {
             val txStart = System.currentTimeMillis()
-            // Retry loop with backoff
-            var lastException: Exception? = null
             val maxAttempts = activeConfig.retryPolicy.maxRetries + 1
-
-            repeat(maxAttempts) { attempt ->
+            for (attempt in 0 until maxAttempts) {
+                val outcomeState = AttemptState()
+                val eventContext = TransactionEventContext()
+                val scopeContext = TransactionScopeContext(UUID.randomUUID().toString(), resolvedWorkflowId)
                 try {
-                    // Create transaction contexts for this attempt.
-                    val transactionEventContext = TransactionEventContext()
-                    val transactionScopeContext = TransactionScopeContext(
-                        transactionId = UUID.randomUUID().toString(),
-                        workflowId = resolvedWorkflowId
-                    )
-
-                    // Use exception-based timeout detection so nullable transaction results
-                    // are not misclassified as timeouts.
-                    val result = withContext(CurrentWorkflowContext.asContextElement(resolvedWorkflowId)) {
-                        withTimeout(activeConfig.timeout) {
-                            executeTransactionBlock(
-                                txId = resolvedWorkflowId,
-                                config = activeConfig,
-                                transactionEventContext = transactionEventContext,
-                                transactionScopeContext = transactionScopeContext,
-                                block = block
-                            )
-                        }
-                    }
-                    TransactionTelemetry.recordCommit(System.currentTimeMillis() - txStart)
-                    return result
-                } catch (e: TimeoutCancellationException) {
-                    val timeoutException = TransactionTimeoutException(
-                        message = "Transaction timeout after ${activeConfig.timeout}",
-                        transactionId = resolvedWorkflowId,
-                        attemptNumber = attempt,
-                        timeout = activeConfig.timeout,
-                        cause = e
-                    )
-                    lastException = timeoutException
-                    val isRetryable = shouldRetry(timeoutException, activeConfig, attempt, maxAttempts)
-
-                    if (isRetryable) {
-                        logger.warn(
-                            "Attempt {} failed for transaction {} - {}: {}. Retrying...",
-                            attempt + 1,
-                            resolvedWorkflowId,
-                            timeoutException::class.simpleName,
-                            timeoutException.message
-                        )
-
-                        if (attempt < maxAttempts - 1) {
-                            val delayMs = calculateBackoffDelay(attempt, activeConfig.retryPolicy)
-                            logger.debug("Waiting {}ms before retry", delayMs)
-                            delay(delayMs.milliseconds)
-                        }
-                    } else {
-                        logNonRetryableException(
+                    val result = try {
+                        withTimeoutOrNull(activeConfig.timeout) {
+                            ResultBox(executeTransactionBlock(
+                                resolvedWorkflowId, activeConfig, eventContext, scopeContext, outcomeState, block,
+                            ))
+                        } ?: throw TransactionTimeoutException(
+                            message = "Transaction timeout after ${activeConfig.timeout}",
                             transactionId = resolvedWorkflowId,
-                            exception = timeoutException,
-                            config = activeConfig
+                            attemptNumber = attempt,
+                            timeout = activeConfig.timeout,
                         )
-                        TransactionTelemetry.recordTimeout(System.currentTimeMillis() - txStart)
-                        throw timeoutException
-                    }
-                } catch (e: Exception) {
-                    lastException = e
-                    val isRetryable = shouldRetry(e, activeConfig, attempt, maxAttempts)
-
-                    if (isRetryable) {
-                        logger.warn(
-                            "Attempt {} failed for transaction {} - {}: {}. Retrying...",
-                            attempt + 1,
-                            resolvedWorkflowId,
-                            e::class.simpleName,
-                            e.message
-                        )
-
-                        if (attempt < maxAttempts - 1) {
-                            val delayMs = calculateBackoffDelay(attempt, activeConfig.retryPolicy)
-                            logger.debug("Waiting {}ms before retry", delayMs)
-                            delay(delayMs.milliseconds)
+                    } catch (e: Exception) {
+                        val retry = !outcomeState.committed &&
+                            (!outcomeState.commitBoundary || outcomeState.isCommitAbort(e)) &&
+                            shouldRetryException(e, activeConfig.retryPolicy, attempt, maxAttempts, outcomeState.acquisitionFailed)
+                        if (!retry) {
+                            if (e !is CancellationException) logNonRetryableException(resolvedWorkflowId, e, activeConfig)
+                            val elapsed = System.currentTimeMillis() - txStart
+                            when {
+                                outcomeState.committed -> TransactionTelemetry.recordCommit(elapsed)
+                                e is TransactionTimeoutException -> TransactionTelemetry.recordTimeout(elapsed)
+                                !outcomeState.commitBoundary || outcomeState.isCommitAbort(e) -> TransactionTelemetry.recordRollback(elapsed)
+                            }
+                            throw e
                         }
-                    } else {
-                        logNonRetryableException(
-                            transactionId = resolvedWorkflowId,
-                            exception = e,
-                            config = activeConfig
-                        )
-                        TransactionTelemetry.recordRollback(System.currentTimeMillis() - txStart)
-                        throw e
+                        logger.warn("Attempt {} failed for transaction {}; retrying", attempt + 1, resolvedWorkflowId, e)
+                        null
                     }
+                    if (result != null) {
+                        TransactionTelemetry.recordCommit(System.currentTimeMillis() - txStart)
+                        adapterRegistry.executeAdapters(
+                            TransactionPhase.AFTER_COMMIT,
+                            eventContext,
+                            phaseLoggingEnabled = activeConfig.phaseLoggingEnabled,
+                        )
+                        return@withContext result.value
+                    }
+                } finally {
+                    eventContext.clear()
+                    scopeContext.state = TransactionScopeState.CLOSED
                 }
+                delay(calculateBackoffDelay(attempt, activeConfig.retryPolicy).milliseconds)
             }
-
-            // All retries exhausted
-            val exhaustedElapsed = System.currentTimeMillis() - txStart
-            if (lastException is TransactionTimeoutException) {
-                TransactionTelemetry.recordTimeout(exhaustedElapsed)
-            } else {
-                TransactionTelemetry.recordRollback(exhaustedElapsed)
-            }
-            throw when (lastException) {
-                is TransactionTimeoutException -> lastException
-                else -> TransactionFailedException(
-                    message = "Transaction failed after $maxAttempts attempts",
-                    transactionId = resolvedWorkflowId,
-                    finalAttemptNumber = maxAttempts,
-                    totalRetries = activeConfig.retryPolicy.maxRetries,
-                    cause = lastException
-                )
-            }
-        } finally {
-            if (previousWorkflowId != null) {
-                CurrentWorkflowContext.set(previousWorkflowId)
-            } else {
-                CurrentWorkflowContext.clear()
-            }
+            error("No transaction attempt was executed")
         }
     }
 
@@ -387,20 +325,6 @@ class DatabaseTransactionManager(
         )
     }
 
-    internal fun isTransactionJoinable(transaction: JdbcTransaction): Boolean {
-        return try {
-            val rawConnection = transaction.connection.connection
-            val jdbcConnection = rawConnection as? Connection ?: return false
-            if (jdbcConnection.isClosed) {
-                return false
-            }
-            // Drivers can throw for isValid; treat that as "unknown but usable".
-            runCatching { jdbcConnection.isValid(1) }.getOrElse { true }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     /**
      * Executes the actual transaction block with event context.
      */
@@ -409,6 +333,7 @@ class DatabaseTransactionManager(
         config: TransactionConfig,
         transactionEventContext: TransactionEventContext,
         transactionScopeContext: TransactionScopeContext,
+        outcomeState: AttemptState,
         block: suspend Transaction.() -> T
     ): T {
         return try {
@@ -422,24 +347,48 @@ class DatabaseTransactionManager(
                 phaseLoggingEnabled = config.phaseLoggingEnabled
             )
 
-            // Phase 2-6: Execute the transaction with contexts
-            val result = withContext(transactionEventContext + transactionScopeContext) {
-                // Phase 2: AFTER_BEGIN adapters (within context)
-                if (config.phaseLoggingEnabled) {
-                    logger.debug("Executing AFTER_BEGIN adapters")
+            withContext(jdbcDispatcher + transactionEventContext + transactionScopeContext) {
+                if (database.config.defaultMaxAttempts > 1 && warnedExposedRetries.compareAndSet(false, true)) {
+                    logger.warn(
+                        "Exposed defaultMaxAttempts is greater than one; managed statements use one attempt. " +
+                            "Set defaultMaxAttempts to 1 to also disable retries during Exposed schema setup."
+                    )
                 }
-                adapterRegistry.executeAdapters(
-                    TransactionPhase.AFTER_BEGIN,
-                    transactionEventContext,
-                    phaseLoggingEnabled = config.phaseLoggingEnabled
-                )
+                inTopLevelSuspendTransaction(db = database, transactionIsolation = config.jdbcIsolationOverride()) {
+                    maxAttempts = 1
+                    try {
+                        // Exposed checks out the JDBC connection lazily.
+                        connection.connection
+                    } catch (e: Exception) {
+                        outcomeState.acquisitionFailed = true
+                        throw e
+                    }
+                    transactionScopeContext.transaction = this
+                    registerInterceptor(object : StatementInterceptor {
+                        private val committedKey = Key<Boolean>()
 
-                // DON'T pass dispatcher to preserve coroutine context inheritance
-                // The context elements must be inherited by the transaction block
-                suspendTransaction(
-                    db = database,
-                    transactionIsolation = config.jdbcIsolationOverride()
-                ) {
+                        // Exposed restores this data after JDBC commit and before calling global interceptors.
+                        override fun keepUserDataInTransactionStoreOnCommit(
+                            userData: Map<Key<*>, Any?>,
+                        ): Map<Key<*>, Any?> = mapOf(committedKey to true)
+
+                        override fun afterCommit(transaction: Transaction) {
+                            outcomeState.committed = true
+                        }
+
+                        override fun beforeRollback(transaction: Transaction) {
+                            if (transaction.getUserData(committedKey) == true) {
+                                outcomeState.committed = true
+                            } else {
+                                outcomeState.rollbackBeforeCommitConfirmation = true
+                            }
+                        }
+                    })
+                    adapterRegistry.executeAdapters(
+                        TransactionPhase.AFTER_BEGIN,
+                        transactionEventContext,
+                        phaseLoggingEnabled = config.phaseLoggingEnabled,
+                    )
                     if (config.phaseLoggingEnabled) {
                         logger.debug(
                             "Transaction context established, executing block (workflowId={}, txScopeId={})",
@@ -473,23 +422,11 @@ class DatabaseTransactionManager(
                         phaseLoggingEnabled = config.phaseLoggingEnabled
                     )
 
+                    outcomeState.commitBoundary = true
                     outcome
                 }
             }
 
-            // Phase 5: AFTER_COMMIT adapters (after transaction commits)
-            if (config.phaseLoggingEnabled) {
-                logger.debug("Executing AFTER_COMMIT adapters")
-            }
-            adapterRegistry.executeAdapters(
-                TransactionPhase.AFTER_COMMIT,
-                transactionEventContext,
-                phaseLoggingEnabled = config.phaseLoggingEnabled
-            )
-            transactionScopeContext.state = TransactionScopeState.COMPLETED
-
-            logger.debug("Transaction succeeded for workflow: {}", txId)
-            result
         } catch (e: Exception) {
             // Avoid duplicate ERROR logs. Final severity is logged by retry/finalization flow.
             logger.debug(
@@ -499,6 +436,7 @@ class DatabaseTransactionManager(
                 e.message,
                 e
             )
+            if (outcomeState.committed || (outcomeState.commitBoundary && !outcomeState.isCommitAbort(e))) throw e
             transactionScopeContext.state = TransactionScopeState.ROLLED_BACK
 
             // Phase 5: ON_ROLLBACK adapters
@@ -506,7 +444,7 @@ class DatabaseTransactionManager(
                 logger.debug("Executing ON_ROLLBACK adapters")
             }
             try {
-                withContext(transactionEventContext) {
+                withContext(NonCancellable + transactionEventContext) {
                     adapterRegistry.executeAdapters(
                         TransactionPhase.ON_ROLLBACK,
                         transactionEventContext,
@@ -522,59 +460,19 @@ class DatabaseTransactionManager(
                 logger.debug("Executing AFTER_ROLLBACK adapters")
             }
             try {
-                adapterRegistry.executeAdapters(
-                    TransactionPhase.AFTER_ROLLBACK,
-                    transactionEventContext,
-                    phaseLoggingEnabled = config.phaseLoggingEnabled
-                )
+                withContext(NonCancellable + transactionEventContext) {
+                    adapterRegistry.executeAdapters(
+                        TransactionPhase.AFTER_ROLLBACK,
+                        transactionEventContext,
+                        phaseLoggingEnabled = config.phaseLoggingEnabled
+                    )
+                }
             } catch (adapterError: Exception) {
                 logger.warn("Error in AFTER_ROLLBACK adapter, continuing", adapterError)
             }
 
             throw e
-        } finally {
-            transactionEventContext.clear()
-            transactionScopeContext.state = TransactionScopeState.CLOSED
         }
-    }
-
-    /**
-     * Determines if an exception should trigger a retry.
-     *
-     * Retries are only attempted for transient errors (deadlocks, timeouts, connection issues).
-     * Non-retryable exceptions fail immediately.
-     */
-    private fun shouldRetry(
-        exception: Exception,
-        config: TransactionConfig,
-        attempt: Int,
-        maxAttempts: Int
-    ): Boolean {
-        val isRetryable = shouldRetryException(
-            exception = exception,
-            retryPolicy = config.retryPolicy,
-            attempt = attempt,
-            maxAttempts = maxAttempts
-        )
-        if (!isRetryable && attempt >= maxAttempts - 1) {
-            logger.debug("Maximum retry attempts (${maxAttempts}) reached")
-        }
-        if (!isRetryable && exception.matchesAny(config.retryPolicy.nonRetryableExceptions)) {
-            logger.debug("Exception ${exception::class.simpleName} is explicitly non-retryable")
-        }
-        if (isRetryable && exception.matchesAny(config.retryPolicy.retryableExceptions)) {
-            logger.debug("Exception ${exception::class.simpleName} is explicitly retryable")
-        }
-        val isTransient = isRetryable && (
-            exception.isTransient() ||
-                exception.causeChain().filterIsInstance<Exception>().any { it.isTransient() } ||
-                isDeadlockException(exception) ||
-                exception.isTransientSqlConnectionIssue()
-            )
-        if (isTransient) {
-            logger.debug("Exception ${exception::class.simpleName} detected as transient error, retrying")
-        }
-        return isRetryable
     }
 
     private fun logNonRetryableException(
@@ -613,26 +511,6 @@ class DatabaseTransactionManager(
                     transactionId,
                     exception
                 )
-            }
-        }
-    }
-
-    /**
-     * Determines if an exception is a database deadlock.
-     */
-    private fun isDeadlockException(exception: Exception): Boolean {
-        return exception.causeChain().any { cause ->
-            when (cause) {
-                is DeadlockException -> true
-                is SQLException -> {
-                    val sqlState = cause.sqlState
-                    val errorCode = cause.errorCode
-                    // MySQL deadlock: 1213, lock timeout: 1205
-                    // PostgreSQL deadlock: 40P01, serialization: 40001
-                    errorCode in setOf(1213, 1205) ||
-                        sqlState in setOf("40P01", "40001")
-                }
-                else -> false
             }
         }
     }
@@ -706,27 +584,43 @@ internal fun shouldRetryException(
     exception: Exception,
     retryPolicy: RetryPolicy,
     attempt: Int,
-    maxAttempts: Int
+    maxAttempts: Int,
+    acquisitionFailed: Boolean = false,
 ): Boolean {
     if (attempt >= maxAttempts - 1) return false
 
-    // Non-retryable explicit rules must always win.
+    if (exception.causeChain().any { it is CancellationException || (it is SQLException && it.sqlState?.startsWith("23") == true) }) return false
     if (exception.matchesAny(retryPolicy.nonRetryableExceptions)) return false
-
     if (exception.matchesAny(retryPolicy.retryableExceptions)) return true
-
-    return exception.isTransient() ||
-        exception.causeChain().filterIsInstance<Exception>().any { it.isTransient() } ||
-        exception.isTransientSqlConnectionIssue()
+    return exception.isConfirmedAbort() || (acquisitionFailed &&
+        exception.causeChain().filterIsInstance<SQLException>().any {
+            it is SQLTransientConnectionException || it.sqlState == "08001" || it.sqlState == "08004"
+        })
 }
 
-internal fun Throwable.causeChain(): Sequence<Throwable> = generateSequence(this) { it.cause }
+internal fun Throwable.causeChain(): Sequence<Throwable> = sequence {
+    val visited = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    var cause: Throwable? = this@causeChain
+    while (cause != null && visited.add(cause)) {
+        yield(cause)
+        cause = cause.cause
+    }
+}
 
 internal fun Throwable.matchesAny(types: Set<KClass<out Exception>>): Boolean =
     causeChain().any { cause -> cause is Exception && types.any { it.isInstance(cause) } }
 
-internal fun Throwable.isTransientSqlConnectionIssue(): Boolean =
-    causeChain().filterIsInstance<SQLException>().any { sqlException ->
-        val state = sqlException.sqlState ?: return@any false
-        state == "08003" || state.startsWith("08") || state.startsWith("40")
-    }
+private class ResultBox<T>(val value: T)
+
+private class AttemptState {
+    @Volatile var acquisitionFailed = false
+    @Volatile var commitBoundary = false
+    @Volatile var committed = false
+    @Volatile var rollbackBeforeCommitConfirmation = false
+
+    fun isCommitAbort(exception: Throwable): Boolean =
+        !committed && rollbackBeforeCommitConfirmation && exception.isConfirmedAbort()
+}
+
+private fun Throwable.isConfirmedAbort(): Boolean =
+    causeChain().filterIsInstance<SQLException>().any { it.sqlState == "40001" || it.sqlState == "40P01" }

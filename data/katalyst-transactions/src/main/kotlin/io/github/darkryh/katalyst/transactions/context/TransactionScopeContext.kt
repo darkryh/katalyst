@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.transactions.context
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
@@ -12,9 +13,15 @@ import kotlin.coroutines.CoroutineContext
 internal class TransactionScopeContext(
     val transactionId: String,
     val workflowId: String?,
-    var depth: Int = 1,
-    var state: TransactionScopeState = TransactionScopeState.ACTIVE
+    depth: Int = 1,
+    @Volatile var state: TransactionScopeState = TransactionScopeState.ACTIVE
 ) : AbstractCoroutineContextElement(Key) {
+    @Volatile var transaction: org.jetbrains.exposed.v1.jdbc.JdbcTransaction? = null
+    private val depthCounter = AtomicInteger(depth)
+    val depth: Int get() = depthCounter.get()
+    fun incrementDepth(): Int = depthCounter.incrementAndGet()
+    fun decrementDepth(): Int = depthCounter.decrementAndGet()
+
     companion object Key : CoroutineContext.Key<TransactionScopeContext>
 }
 
