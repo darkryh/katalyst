@@ -39,8 +39,10 @@ data class ClasspathSeal(
      * replace the linked loose application outputs with the single archive qualified by [ArchiveSeal.sealThin].
      */
     fun verify(entries: List<File>, planOrigin: File, javaVersion: Int, gradleTestWorker: Boolean = false) {
-        val origin = planOrigin.absoluteFile.normalize()
-        val raw = entries.map { it.absoluteFile.normalize() }.distinct()
+        // The JVM may report a symlinked location by its real path (macOS temp directories, container mounts).
+        fun real(file: File): File = runCatching { file.canonicalFile }.getOrElse { file.absoluteFile.normalize() }
+        val origin = real(planOrigin)
+        val raw = entries.map(::real).distinct()
             .filter { it.exists() || it.name.endsWith(".jar", ignoreCase = true) }
         val thin = raw.firstOrNull() == origin && origin.isFile &&
             applicationEntries.none { it.startsWith(JAR_PREFIX) }
