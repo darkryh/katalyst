@@ -107,6 +107,9 @@ object HttpTelemetry {
     /** (p50, p95, max) request latency in ms over a fixed-bucket histogram. */
     fun latencyStats(): Triple<Double, Double, Double> = latency.stats()
 
+    /** Requests measured by [latencyStats] (WebSocket upgrades are excluded). */
+    fun latencyCount(): Long = latency.count
+
     /** Fixed-bucket, allocation-free latency histogram — bounded memory regardless of request volume. */
     private class Buckets(
         private val n: Int = 24,

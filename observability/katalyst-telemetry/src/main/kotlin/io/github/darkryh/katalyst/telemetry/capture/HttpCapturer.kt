@@ -50,7 +50,16 @@ class HttpCapturer : SubsystemCapturer {
             val application = embedded?.application
             val installation = application?.let(KtorInstallationReport::snapshot)
             val bound = application?.let(KtorInstallationReport::boundAddresses)
-            val perRoute = HttpTelemetry.routeTimings().map {
+            // The model has no top-level latency field, so the process-wide rollup travels as one
+            // RouteStats entry tagged "(all requests)", ahead of the per-route entries.
+            val measured = HttpTelemetry.latencyCount()
+            val all = if (measured > 0) {
+                val (p50, p95, max) = HttpTelemetry.latencyStats()
+                listOf(RouteStats(ALL_REQUESTS_TEMPLATE, measured, p50, p95, max))
+            } else {
+                emptyList()
+            }
+            val perRoute = all + HttpTelemetry.routeTimings().map {
                 RouteStats(it.template, it.count, it.p50Ms, it.p95Ms, it.maxMs)
             }
 
@@ -93,3 +102,6 @@ class HttpCapturer : SubsystemCapturer {
         return "ANY"
     }
 }
+
+/** Template of the process-wide latency entry in [HttpSnapshot.perRoute]. */
+internal const val ALL_REQUESTS_TEMPLATE = "(all requests)"

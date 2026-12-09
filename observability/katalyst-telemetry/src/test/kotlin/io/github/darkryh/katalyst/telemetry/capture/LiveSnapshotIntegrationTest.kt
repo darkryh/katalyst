@@ -203,6 +203,10 @@ class LiveSnapshotIntegrationTest {
             assertEquals(1L, requests.statusClassCounts.getOrDefault("5xx", 0) - http.statusClassCounts.getOrDefault("5xx", 0))
             assertEquals(1L, requests.exceptionsHandled - http.exceptionsHandled)
             assertEquals(6, requests.perRoute.single { it.template == "/widgets/{id}" }.count.toInt())
+            // The process-wide rollup the inspector's "Latency (all)" line reads.
+            val all = requests.perRoute.first()
+            assertEquals("(all requests)", all.template)
+            assertTrue(all.count >= 6 && all.p50Ms <= all.p95Ms && all.p95Ms <= all.maxMs, "$all")
             assertTrue(requests.routes.any { it.path == "/internal/telemetry-test" })
             assertTrue(requests.perRoute.none { it.template in setOf("/widgets/1", "/missing-path", "/internal/telemetry-test") })
             val persistence = assertNotNull(after.persistence)
