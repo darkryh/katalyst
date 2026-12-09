@@ -12,6 +12,7 @@ import io.github.darkryh.dispatch.widget.TableColumnWidth
 import io.github.darkryh.dispatch.widget.Text
 import io.github.darkryh.dispatch.widget.TextOverflow
 import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.telemetry.model.BootPhase
 import io.github.darkryh.katalyst.telemetry.model.PhaseStatus
 import io.github.darkryh.katalyst.telemetry.model.StartupWarning
 import io.github.darkryh.katalyst.telemetry.model.TelemetrySnapshot
@@ -47,20 +48,7 @@ fun BootScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () ->
         theme = theme,
     ) {
         // Fixed cost: one row per phase (always 7). The warnings table gets what remains.
-        boot.phases.forEach { phase ->
-            val (glyph, style) = when (phase.status) {
-                PhaseStatus.COMPLETED -> "✓" to theme.success
-                PhaseStatus.FAILED -> "✗" to theme.error
-                PhaseStatus.RUNNING -> "▶" to theme.warning
-                PhaseStatus.SKIPPED -> "↷" to theme.muted
-                PhaseStatus.PENDING -> "◌" to theme.muted
-            }
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text("$glyph ${phase.name.padEnd(36).take(36)}", style = style)
-                Text((phase.durationMs?.let(::formatMs) ?: "—").padStart(9), style = theme.secondary)
-                Text("  ${phase.message ?: ""}", style = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        boot.phases.forEach { phase -> BootPhaseRow(phase, theme) }
 
         val body = subBodyRows()
         val remaining = body - boot.phases.size
@@ -88,6 +76,26 @@ fun BootScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () ->
                 FieldLine("hint", warning.hint ?: "no hint provided", theme, theme.secondary)
             }
         }
+    }
+}
+
+/**
+ * One phase of the timeline: status glyph and name, duration, then the phase message cut to the
+ * remaining width. The message is styled, so the cut must never split its escape sequences.
+ */
+@Composable
+internal fun BootPhaseRow(phase: BootPhase, theme: DispatchTheme) {
+    val (glyph, style) = when (phase.status) {
+        PhaseStatus.COMPLETED -> "✓" to theme.success
+        PhaseStatus.FAILED -> "✗" to theme.error
+        PhaseStatus.RUNNING -> "▶" to theme.warning
+        PhaseStatus.SKIPPED -> "↷" to theme.muted
+        PhaseStatus.PENDING -> "◌" to theme.muted
+    }
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text("$glyph ${phase.name.padEnd(36).take(36)}", style = style)
+        Text((phase.durationMs?.let(::formatMs) ?: "—").padStart(9), style = theme.secondary)
+        Text("  ${phase.message ?: ""}", style = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
