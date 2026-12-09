@@ -14,6 +14,8 @@ learning or task-oriented help, see the [tutorial](../getting-started.md) and
 - [Dependency injection & auto-wiring](di-auto-wiring.md) — the discovery interfaces and
   the parameter-injection rules.
 
+- [Gradle plugin](gradle-plugin.md) — build-time linking, test plans, packaging, launches.
+
 ## Configuration
 
 - [Configuration](configuration.md) — `ConfigProvider`, the typed configuration binding

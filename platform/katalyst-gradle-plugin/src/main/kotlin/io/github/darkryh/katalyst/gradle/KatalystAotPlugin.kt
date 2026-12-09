@@ -292,7 +292,6 @@ private fun attachTestPlan(target: Project, state: SharedState, sourceSets: Sour
     }).builtBy(original)
     val classpath = target.files(plan.flatMap { it.planDirectory }) + ownEntries + others
     testTask.classpath = classpath
-    testTask.systemProperty("katalyst.aot.test.plans", "true")
     testTask.doFirst(RequireTestLayout(classpath))
 }
 

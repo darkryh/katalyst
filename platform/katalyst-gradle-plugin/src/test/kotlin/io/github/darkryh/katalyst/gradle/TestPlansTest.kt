@@ -97,16 +97,16 @@ class TestPlansTest {
             class Other : Component
         """)
         assertEquals(TaskOutcome.SUCCESS, narrow.build("test").task(":test")?.outcome)
+        val graph = narrow.file("build/katalyst/katalyst-test-graph.json")
+        assertContains(graph.readText(), "fixture.app.Greeter")
+        assertFalse("fixture.other.Other" in graph.readText(), "the declared coverage leaves fixture.other out")
 
-        // A scan outside the declared coverage is a clear error rather than a silent fallback.
-        narrow.write("src/test/kotlin/fixture/app/AppTest.kt", Sources.suiteTest("fixture.app", "AppTest", "fixture.other", "fixture.other.Other"))
-        val failed = narrow.fail("test")
-        assertContains(failed.output, "outside test plan coverage")
-
-        // Widening the declaration brings the package back into coverage.
+        // Widening the declaration brings the package into the plan's coverage.
         narrow.write("build.gradle.kts", narrow.file("build.gradle.kts").readText()
             .replace("""listOf("fixture.app")""", """listOf("fixture.app", "fixture.other")"""))
+        narrow.write("src/test/kotlin/fixture/app/AppTest.kt", Sources.suiteTest("fixture.app", "AppTest", "fixture.other", "fixture.other.Other"))
         assertEquals(TaskOutcome.SUCCESS, narrow.build("test").task(":test")?.outcome)
+        assertContains(graph.readText(), "fixture.other.Other")
     }
 
     @Test
