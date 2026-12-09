@@ -123,7 +123,7 @@ fun SubFooter(
     // reads as one model (Enter descends, ← ascends). Esc keeps working, unadvertised. Length is
     // deliberate — at 80 columns the footer leaves ~46 cells beside the heap gauge, and this string
     // puts "← back" exactly inside that budget, where the old "Esc back" was clipped mid-token.
-    hint: String = "Type to filter · ↑↓ move · Enter open · ← back · Ctrl+C quit",
+    hint: String = SUB_FOOTER_HINT,
 ) {
     Row(modifier = Modifier.fillMaxWidth()) {
         val hibernating = LocalHibernation.current?.isHibernating == true
@@ -132,9 +132,12 @@ fun SubFooter(
         } else {
             Text(hint, style = theme.muted, modifier = Modifier.weight(1f), maxLines = 1)
         }
-        Text(heapGauge(state), style = theme.muted)
+        Text(heapGauge(state, showBar = requireDispatchScope().terminalWidth >= HEAP_BAR_MIN_WIDTH), style = theme.muted)
     }
 }
+
+/** Sub-screen footer hint; with the bar-less heap gauge it fits an 80-column terminal. */
+internal const val SUB_FOOTER_HINT = "Type to filter · ↑↓ move · ← back · Ctrl+C quit"
 
 /**
  * Footer bar shown while Dispatch hibernates the idle inspector: the poll is paused, the frame is
@@ -145,18 +148,39 @@ fun SubFooter(
 internal const val HIBERNATION_HINT = "⏾ Idle — refreshing every 5 s · any key wakes"
 
 /**
- * Compact heap gauge: `Heap ███░░░░░ 45M of 59M`. Measured against the heap the JVM has actually
- * committed, not its far-off maximum (6 GB on a laptop), which kept the bar at 0% forever.
+ * Heap gauge: `Heap ███░░░░░ 45 MB of 59 MB`, or without the bar ([showBar] false) where the footer
+ * is short of room. Measured against the heap the JVM has actually committed, not its far-off
+ * maximum (6 GB on a laptop), which kept the bar at 0% forever.
  */
-internal fun heapGauge(state: InspectorUiState): String {
+internal fun heapGauge(state: InspectorUiState, showBar: Boolean = true): String {
     val jvm = state.snapshot?.health?.jvm ?: return "Heap —"
     val committed = jvm.heapCommittedBytes.takeIf { it > 0 } ?: jvm.heapMaxBytes
     if (committed <= 0L) return "Heap —"
+    val sizes = "${formatBytes(jvm.heapUsedBytes)} of ${formatBytes(committed)}"
+    if (!showBar) return "Heap $sizes"
     val ratio = (jvm.heapUsedBytes.toDouble() / committed.toDouble()).coerceIn(0.0, 1.0)
     val filled = (ratio * HEAP_BAR_CELLS).toInt().coerceIn(0, HEAP_BAR_CELLS)
-    val bar = "█".repeat(filled) + "░".repeat(HEAP_BAR_CELLS - filled)
-    val mb = 1024L * 1024L
-    return "Heap $bar ${jvm.heapUsedBytes / mb}M of ${committed / mb}M"
+    return "Heap ${"█".repeat(filled)}${"░".repeat(HEAP_BAR_CELLS - filled)} $sizes"
+}
+
+/** Terminals narrower than this drop the heap bar so the footer hint is never cut. */
+internal const val HEAP_BAR_MIN_WIDTH = 100
+
+/**
+ * A byte count as people read it: `512 B`, `1.2 KB`, `34 MB`, `1.5 GB` (binary multiples, the way
+ * the JVM counts memory). One decimal below 10 of a unit, whole numbers above.
+ */
+internal fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes / 1024.0
+    var unit = 0
+    while (value >= 1024 && unit < units.lastIndex) {
+        value /= 1024
+        unit++
+    }
+    val number = if (value < 10) "%.1f".format(java.util.Locale.ROOT, value).removeSuffix(".0") else value.toLong().toString()
+    return "$number ${units[unit]}"
 }
 
 private const val HEAP_BAR_CELLS = 8

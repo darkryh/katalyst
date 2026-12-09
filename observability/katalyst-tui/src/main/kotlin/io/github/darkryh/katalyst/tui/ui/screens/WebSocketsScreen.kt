@@ -14,6 +14,7 @@ import io.github.darkryh.katalyst.tui.ui.ContextPanel
 import io.github.darkryh.katalyst.tui.ui.FieldLine
 import io.github.darkryh.katalyst.tui.ui.SubScreen
 import io.github.darkryh.katalyst.tui.ui.formatAgo
+import io.github.darkryh.katalyst.tui.ui.formatBytes
 import io.github.darkryh.katalyst.tui.ui.formatMs
 import io.github.darkryh.katalyst.tui.ui.subBodyRows
 
@@ -58,7 +59,7 @@ fun WebSocketsScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack:
             FieldLine(
                 "frame size",
                 if (ws.frameSizeUnbounded) "UNBOUNDED — one huge frame can take the heap down"
-                else "max ${ws.maxFrameSizeBytes ?: 0} bytes",
+                else "max ${formatBytes(ws.maxFrameSizeBytes ?: 0)} per frame",
                 theme,
                 if (ws.frameSizeUnbounded) theme.error else null,
             )
@@ -139,14 +140,9 @@ private fun sessionColumns(now: Long): List<TableColumn<WebSocketSession>> = lis
     },
     TableColumn("In", TableColumnWidth.Fixed(6), TextAlign.RIGHT) { it.framesIn.toString() },
     TableColumn("Out", TableColumnWidth.Fixed(6), TextAlign.RIGHT) { it.framesOut.toString() },
-    TableColumn("Bytes", TableColumnWidth.Fixed(14), TextAlign.RIGHT) {
+    TableColumn("Traffic", TableColumnWidth.Fixed(20), TextAlign.RIGHT) {
         "↓${formatBytes(it.bytesIn)} ↑${formatBytes(it.bytesOut)}"
     },
 )
 
 /** `512B`, `1.4K`, `2.1M` — session traffic fits a narrow column. */
-private fun formatBytes(bytes: Long): String = when {
-    bytes < 1_024 -> "${bytes}B"
-    bytes < 1_048_576 -> "%.1fK".format(bytes / 1024.0)
-    else -> "%.1fM".format(bytes / 1_048_576.0)
-}

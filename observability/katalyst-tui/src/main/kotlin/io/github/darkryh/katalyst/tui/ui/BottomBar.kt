@@ -179,12 +179,12 @@ fun BottomBar(
                 )
                 message != null -> Text(message, style = theme.warning, modifier = Modifier.weight(1f))
                 else -> Text(
-                    "Tab or / commands · ↑↓←→ move · Enter open · Esc back · Ctrl+C quit",
+                    HOME_FOOTER_HINT,
                     style = theme.muted,
                     modifier = Modifier.weight(1f),
                 )
             }
-            Text(heapGauge(state), style = theme.muted)
+            Text(heapGauge(state, showBar = scope.terminalWidth >= HEAP_BAR_MIN_WIDTH), style = theme.muted)
         }
     }
 }
@@ -215,6 +215,9 @@ private fun refusalMessage(refused: ShutdownResult.Refused): String {
 
 private const val NO_BACKEND_MESSAGE =
     "No backend attached — nothing to stop. Use /exit to close the inspector"
+
+/** Main-menu footer hint; with the bar-less heap gauge it fits an 80-column terminal. */
+internal const val HOME_FOOTER_HINT = "Tab or / commands · ↑↓←→ move · Enter open · Ctrl+C quit"
 
 private val COMMANDS = listOf(
     CommandOption(label = "exit", description = "Close the inspector — the server keeps running", data = "exit"),
