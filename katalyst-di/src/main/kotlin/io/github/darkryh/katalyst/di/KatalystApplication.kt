@@ -234,16 +234,16 @@ class KatalystApplicationBuilder(
      * fun main(args: Array<String>) = katalystApplication(args) {
      *     enableYamlConfiguration()
      *     scanPackages("com.example.app")
-     *     engine(NettyEngine)  // Explicit engine selection - REQUIRED
+     *     engine(NettyServer)  // Explicit engine selection - REQUIRED
      * }
      * ```
      *
      * Available engines:
-     * - NettyEngine (high performance, asynchronous)
-     * - JettyEngine (mature, thread-pool based)
-     * - CioEngine (pure Kotlin coroutines, lightweight)
+     * - NettyServer (high performance, asynchronous)
+     * - JettyServer (mature, thread-pool based)
+     * - CioServer (pure Kotlin coroutines, lightweight)
      *
-     * @param engine The engine to use (NettyEngine, JettyEngine, or CioEngine)
+     * @param engine The engine to use (NettyServer, JettyServer, or CioServer)
      * @return This builder for method chaining
      * @throws IllegalStateException if initializeDI() is called without setting an engine
      */
@@ -287,7 +287,7 @@ class KatalystApplicationBuilder(
      * For custom YAML loading behavior, call enableServerTuning() in the feature scope:
      * ```kotlin
      * fun main() = katalystApplication {
-     *     engine(NettyEngine)
+     *     engine(NettyServer)
      *     database(...)
      *     scanPackages(...)
      *     features {
@@ -304,8 +304,8 @@ class KatalystApplicationBuilder(
             ?: throw IllegalStateException(
                 "Engine must be explicitly selected before initializing Katalyst DI. " +
                 "Call engine(YourEngine) in the katalystApplication block. " +
-                "Available engines: NettyEngine, JettyEngine, CioEngine. " +
-                "Example: engine(NettyEngine)"
+                "Available engines: NettyServer, JettyServer, CioServer. " +
+                "Example: engine(NettyServer)"
             )
 
         val deployment = cachedDeploymentConfiguration ?: serverConfigurationResolver
@@ -461,7 +461,7 @@ class KatalystFeaturesBuilder internal constructor(
  * fun main(args: Array<String>) = katalystApplication(args) {
  *     enableYamlConfiguration()
  *     scanPackages("com.example.app")
- *     engine(JettyEngine)  // Explicitly select Jetty engine
+ *     engine(JettyServer)  // Explicitly select Jetty engine
  *     features {
  *         enableScheduler()
  *     }
