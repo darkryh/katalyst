@@ -46,8 +46,8 @@ object EmbeddedTuiFeature : KatalystFeature {
         // which runs right after the banner prints and BEFORE any boot logging. Deciding takeover
         // here means a TTY run shows exactly: the Katalyst banner, then the TUI's bootstrap
         // progress view — no sequential log preamble at all. WARN/ERROR are held rather than
-        // printed over the inspector, and released when it hands the terminal back — including
-        // at JVM exit, so a failed boot stays fully visible. The inspector's poll loop tolerates starting before the
+        // printed over the inspector (it shows them itself); when it hands the terminal back only
+        // errors are printed — including at JVM exit, so a failed boot stays visible. The inspector's poll loop tolerates starting before the
         // telemetry transport is up (it just retries), so launching this early is safe.
         runCatching {
             takeover = enabled() && isInteractiveTerminal()
@@ -57,13 +57,13 @@ object EmbeddedTuiFeature : KatalystFeature {
                 runCatching { System.setProperty("katalyst.console.banner", "false") }
                 restoreLogLevel = ConsoleHold.engage()?.let { hold ->
                     // Quit, Ctrl+C and a failed boot all end the JVM without passing through the
-                    // restore calls below; release the held output after the inspector is gone.
+                    // detach calls below: keep the console quiet through shutdown, errors only.
                     runCatching {
                         Runtime.getRuntime().addShutdownHook(
-                            Thread({ hold.release() }, "katalyst-tui-console-release"),
+                            Thread({ hold.shutdown() }, "katalyst-tui-console-release"),
                         )
                     }
-                    hold::release
+                    hold::detach
                 }
                 launchTui()
             }
