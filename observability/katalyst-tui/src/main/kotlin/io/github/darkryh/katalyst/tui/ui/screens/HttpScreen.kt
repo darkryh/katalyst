@@ -5,7 +5,7 @@ import io.github.darkryh.dispatch.theme.DispatchTheme
 import io.github.darkryh.dispatch.widget.FilterableTable
 import io.github.darkryh.dispatch.widget.TableColumn
 import io.github.darkryh.dispatch.widget.TableColumnWidth
-import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.tui.ui.rememberFilterTableState
 import io.github.darkryh.katalyst.telemetry.model.RouteEntry
 import io.github.darkryh.katalyst.telemetry.model.TelemetrySnapshot
 import io.github.darkryh.katalyst.tui.ui.ContextPanel
@@ -52,14 +52,14 @@ fun HttpScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () ->
         val showContext = body >= 15
         val visible = (body - 2 - (if (showContext) CONTEXT_ROWS else 0)).coerceIn(3, 14)
 
-        val tableState = rememberTableState<RouteEntry>()
+        val tableState = rememberFilterTableState<RouteEntry>()
         FilterableTable(
             items = http.routes.sortedWith(compareBy({ it.path }, { it.method })),
             columns = routeColumns(),
             onRowSelected = { /* aggregate traffic context below; no per-route stats yet */ },
             onExit = onBack,
             visibleCount = visible,
-            noResultsText = "no route matches the filter",
+            noResultsText = "No route matches the filter",
             state = tableState,
         )
 
@@ -91,7 +91,7 @@ fun HttpScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () ->
                     "latency (all)",
                     all?.let {
                         "p50 ${formatMs(it.p50Ms.toLong())} · p95 ${formatMs(it.p95Ms.toLong())} · max ${formatMs(it.maxMs.toLong())} over ${it.count} requests"
-                    } ?: "no requests measured yet",
+                    } ?: "No requests measured yet",
                     theme,
                 )
                 NotInstrumentedNote("per-route latency split", theme)

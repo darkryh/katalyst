@@ -42,7 +42,7 @@ fun TransactionsScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBac
             val ok = if (total > 0) (tx.committed.toDouble() / total * cells).toInt().coerceIn(0, cells) else 0
             FieldLine(
                 "commit rate",
-                if (total == 0L) "no transactions yet"
+                if (total == 0L) "No transactions yet"
                 else "█".repeat(ok) + "░".repeat(cells - ok) + "  ${tx.committed} of $total committed",
                 theme,
                 if (total > 0 && tx.committed < total) theme.warning else theme.success,
@@ -76,7 +76,7 @@ fun TransactionsScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBac
             FieldLine("retries", tx.maxRetries?.let { "up to $it" } ?: "none configured", theme)
             FieldLine(
                 "metrics",
-                if (tx.metricsCollectorAttached) "collector attached" else "no metrics collector attached",
+                if (tx.metricsCollectorAttached) "Collector attached" else "No metrics collector attached",
                 theme,
             )
         }

@@ -6,7 +6,7 @@ import io.github.darkryh.dispatch.widget.FilterableTable
 import io.github.darkryh.dispatch.widget.TableColumn
 import io.github.darkryh.dispatch.widget.TableColumnWidth
 import io.github.darkryh.dispatch.widget.Text
-import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.tui.ui.rememberFilterTableState
 import io.github.darkryh.katalyst.telemetry.model.ConfigEntry
 import io.github.darkryh.katalyst.telemetry.model.EnvOutcome
 import io.github.darkryh.katalyst.telemetry.model.TelemetrySnapshot
@@ -74,14 +74,14 @@ fun ConfigScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () 
         val showContext = body >= 15
         val visible = (body - 2 - (if (showContext) CONTEXT_ROWS else 0)).coerceIn(3, 14)
 
-        val tableState = rememberTableState<ConfigEntry>()
+        val tableState = rememberFilterTableState<ConfigEntry>()
         FilterableTable(
             items = config.entries.sortedBy { it.key },
             columns = configColumns(),
             onRowSelected = { /* provenance detail follows in the context card */ },
             onExit = onBack,
             visibleCount = visible,
-            noResultsText = "no key matches the filter",
+            noResultsText = "No key matches the filter",
             state = tableState,
         )
 
@@ -98,7 +98,7 @@ fun ConfigScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () 
                 FieldLine(
                     "files",
                     config.filesLoaded.entries.joinToString(" · ") { "${it.key} ${if (it.value) "✓" else "✗"}" }
-                        .ifEmpty { "no config files" },
+                        .ifEmpty { "No config files" },
                     theme,
                 )
                 FieldLine(

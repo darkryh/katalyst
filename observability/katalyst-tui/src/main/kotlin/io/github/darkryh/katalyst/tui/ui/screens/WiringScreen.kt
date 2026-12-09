@@ -7,7 +7,7 @@ import io.github.darkryh.dispatch.widget.FilterableTable
 import io.github.darkryh.dispatch.widget.TableColumn
 import io.github.darkryh.dispatch.widget.TableColumnWidth
 import io.github.darkryh.dispatch.widget.Text
-import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.tui.ui.rememberFilterTableState
 import io.github.darkryh.katalyst.telemetry.model.TelemetrySnapshot
 import io.github.darkryh.katalyst.telemetry.model.ValidationErrorEntry
 import io.github.darkryh.katalyst.tui.ui.ContextPanel
@@ -47,14 +47,14 @@ fun WiringScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () 
         val visible = (body - 2 - (if (showContext) CONTEXT_ROWS else 0)).coerceIn(3, 14)
 
         if (broken) {
-            val tableState = rememberTableState<ValidationErrorEntry>()
+            val tableState = rememberFilterTableState<ValidationErrorEntry>()
             FilterableTable(
                 items = wiring.validationErrors,
                 columns = errorColumns(),
                 onRowSelected = { /* fix guidance follows in the context card */ },
                 onExit = onBack,
                 visibleCount = visible,
-                noResultsText = "no error matches the filter",
+                noResultsText = "No error matches the filter",
                 state = tableState,
             )
             if (showContext) {
@@ -63,7 +63,7 @@ fun WiringScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () 
                     FieldLine("component", error.component, theme)
                     FieldLine("needs", error.requiredType ?: "—", theme)
                     FieldLine("message", error.message, theme, theme.error)
-                    FieldLine("fix", error.suggestion ?: "no suggestion available", theme, theme.success)
+                    FieldLine("fix", error.suggestion ?: "No suggestion available", theme, theme.success)
                     FieldLine(
                         "cycle",
                         if (error.cyclePath.isEmpty()) "—" else error.cyclePath.joinToString(" → "),
@@ -101,8 +101,8 @@ fun WiringScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () 
             onRowSelected = { /* order + name is the whole story for a healthy bean */ },
             onExit = onBack,
             visibleCount = visible,
-            noResultsText = "no bean matches the filter",
-            state = rememberTableState<BeanRow>(),
+            noResultsText = "No bean matches the filter",
+            state = rememberFilterTableState<BeanRow>(),
         )
         if (showContext) {
             val discovery = wiring.discovery

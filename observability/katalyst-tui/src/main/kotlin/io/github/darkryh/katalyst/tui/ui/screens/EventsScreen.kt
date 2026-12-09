@@ -7,7 +7,7 @@ import io.github.darkryh.dispatch.widget.FilterableTable
 import io.github.darkryh.dispatch.widget.TableColumn
 import io.github.darkryh.dispatch.widget.TableColumnWidth
 import io.github.darkryh.dispatch.widget.Text
-import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.tui.ui.rememberFilterTableState
 import io.github.darkryh.katalyst.telemetry.model.TelemetrySnapshot
 import io.github.darkryh.katalyst.tui.ui.ContextPanel
 import io.github.darkryh.katalyst.tui.ui.FieldLine
@@ -74,14 +74,14 @@ fun EventsScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () 
         val showContext = body >= 15
         val visible = (body - 2 - (if (showContext) CONTEXT_ROWS else 0)).coerceIn(3, 14)
 
-        val tableState = rememberTableState<EventRow>()
+        val tableState = rememberFilterTableState<EventRow>()
         FilterableTable(
             items = rows,
             columns = eventColumns(),
             onRowSelected = { /* handler list follows in the context card */ },
             onExit = onBack,
             visibleCount = visible,
-            noResultsText = "no event type matches the filter",
+            noResultsText = "No event type matches the filter",
             state = tableState,
         )
 

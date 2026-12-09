@@ -7,7 +7,7 @@ import io.github.darkryh.dispatch.widget.FilterableTable
 import io.github.darkryh.dispatch.widget.TableColumn
 import io.github.darkryh.dispatch.widget.TableColumnWidth
 import io.github.darkryh.dispatch.widget.Text
-import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.tui.ui.rememberFilterTableState
 import io.github.darkryh.katalyst.telemetry.model.MigrationEntry
 import io.github.darkryh.katalyst.telemetry.model.MigrationFailure
 import io.github.darkryh.katalyst.telemetry.model.MigrationSnapshot
@@ -125,14 +125,14 @@ fun MigrationsScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack:
         val showContext = body >= 15
         val visible = (body - 2 - (if (showContext) CONTEXT_ROWS else 0)).coerceIn(3, 14)
 
-        val tableState = rememberTableState<MigrationEntry>()
+        val tableState = rememberFilterTableState<MigrationEntry>()
         FilterableTable(
             items = migrations.entries,
             columns = migrationColumns(failedIds),
             onRowSelected = { /* checksum detail follows in the context card */ },
             onExit = onBack,
             visibleCount = visible,
-            noResultsText = "no migration matches the filter",
+            noResultsText = "No migration matches the filter",
             state = tableState,
         )
 

@@ -55,6 +55,8 @@ fun BottomBar(
     state: InspectorUiState,
     theme: DispatchTheme,
     shutdownCoordinator: ShutdownCoordinator,
+    // Opens a section. Passed in: the bar lives outside NavDisplay, where LocalNavigator is absent.
+    onOpen: (Section) -> Unit = {},
 ) {
     val scope = requireDispatchScope()
     var value by remember { mutableStateOf("") }
@@ -113,11 +115,16 @@ fun BottomBar(
                 } else {
                     requestBackendShutdown(state.selected)
                 }
-            "help", "" -> PaletteState.message =
-                "/exit — close the inspector, keep the server running   " +
-                    "/shutdown — stop the server and quit"
-            else -> PaletteState.message =
-                "unknown command \"/$command\" — try /exit, /shutdown, or /help"
+            "help", "" -> PaletteState.message = "/http, /events… open a section · /exit closes the inspector · /shutdown stops the server"
+            else -> {
+                val section = Section.forCommand(command)
+                if (section != null) {
+                    HomeSelection.index = section.ordinal
+                    onOpen(section)
+                } else {
+                    PaletteState.message = "Unknown command \"/$command\" — try /help"
+                }
+            }
         }
     }
 
@@ -149,12 +156,14 @@ fun BottomBar(
 
         if (PaletteState.active) {
             CommandPalette(
-                options = COMMANDS,
+                options = rankCommands(value.removePrefix("/")),
                 // A focused prompt is ALWAYS in command mode: an empty field shows the full list,
                 // and plain typed text ("ex") filters it exactly like "/ex" — the widget itself
                 // only triggers on a leading '/', so it is prepended here.
                 inputValue = "/" + value.removePrefix("/"),
                 onOptionSelected = { option -> run(option.data) },
+                // Fixed height: the dashboard budgets exactly this many rows for the open list.
+                visibleCount = PALETTE_ROWS,
                 onInputTransform = { value = it },
                 modifier = Modifier.fillMaxWidth(),
                 selectionIndicator = SELECTION_INDICATOR,
@@ -179,7 +188,7 @@ fun BottomBar(
                 )
                 message != null -> Text(message, style = theme.warning, modifier = Modifier.weight(1f))
                 else -> Text(
-                    "Tab or / commands · ↑↓←→ move · Enter open · Esc back · Ctrl+C quit",
+                    "/ commands · ↑↓←→ move · Enter open · 1-0 jump · Ctrl+C quit",
                     style = theme.muted,
                     modifier = Modifier.weight(1f),
                 )
@@ -216,11 +225,34 @@ private fun refusalMessage(refused: ShutdownResult.Refused): String {
 private const val NO_BACKEND_MESSAGE =
     "no backend attached — nothing to stop. Use /exit to close the inspector"
 
-private val COMMANDS = listOf(
+private val COMMANDS = Section.entries.map {
+    CommandOption(label = it.command, description = "Open ${it.title} — ${it.description.replaceFirstChar(Char::lowercaseChar)}", data = it.command)
+} + listOf(
     CommandOption(label = "exit", description = "Close the inspector — the server keeps running", data = "exit"),
     CommandOption(label = "shutdown", description = "Stop the server and quit", data = "shutdown"),
     CommandOption(label = "help", description = "Show what each command does", data = "help"),
 )
+
+/**
+ * The command list ordered for what was typed: names starting with it first, then names
+ * containing it, then the rest (which the palette keeps only if their description matches).
+ * The palette itself keeps list order, so without this `ev` would select `/boot` ("…every…")
+ * ahead of `/events`.
+ */
+internal fun rankCommands(typed: String): List<CommandOption<String>> {
+    val query = typed.trim().lowercase()
+    if (query.isEmpty()) return COMMANDS
+    return COMMANDS.sortedBy {
+        when {
+            it.label.startsWith(query) -> 0
+            it.label.contains(query) -> 1
+            else -> 2
+        }
+    }
+}
+
+/** Rows the open command list takes; the dashboard's height budget reserves exactly this many. */
+internal const val PALETTE_ROWS = 3
 
 /**
  * Marks the row Enter will run. Two columns wide, and the widget reserves the same two columns on

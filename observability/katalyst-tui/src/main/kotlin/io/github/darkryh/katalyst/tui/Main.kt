@@ -11,6 +11,7 @@ import io.github.darkryh.dispatch.modifier.weight
 import io.github.darkryh.dispatch.navigation.NavDisplay
 import io.github.darkryh.dispatch.navigation.entryProvider
 import io.github.darkryh.dispatch.navigation.popBackStack
+import io.github.darkryh.dispatch.navigation.navigate
 import io.github.darkryh.dispatch.navigation.rememberNavBackStack
 import io.github.darkryh.dispatch.runtime.DispatchApplication
 import io.github.darkryh.dispatch.runtime.ExitKeyBinding
@@ -153,7 +154,7 @@ fun App(preferredPid: Long? = null) {
     // with zero snapshot allocation for a screen nobody is watching. Never paused during the
     // bootstrap splash: boot must finish visibly even if the user doesn't touch a key.
     val hibernating = LocalHibernation.current?.isHibernating == true
-    LaunchedEffect(hibernating, showMenu) { inspector.paused = hibernating && showMenu }
+    LaunchedEffect(hibernating, showMenu) { inspector.idle = hibernating && showMenu }
     if (showBootstrap) {
         BootstrapScreen(state, theme, countdown, shownDone)
         return
@@ -165,7 +166,12 @@ fun App(preferredPid: Long? = null) {
     // region-less full-height Column + a large activeAreaHeight keeps the whole viewport in the
     // in-place repaint area, which is what a live dashboard needs.
     Column(modifier = Modifier.fillMaxSize()) {
-        KatalystBanner(theme)
+        // The six-row logo greets you on the dashboard; every other screen gets the one-line form
+        // and spends those rows on data (subBodyRows counts on it).
+        KatalystBanner(
+            theme,
+            minRowsForFullArt = if (backStack.lastOrNull() is HomeRoute) DASHBOARD_FULL_BANNER_MIN_ROWS else Int.MAX_VALUE,
+        )
         Chrome(state, theme)
         HorizontalDivider()
 
@@ -179,7 +185,13 @@ fun App(preferredPid: Long? = null) {
         val onHome = backStack.lastOrNull() is HomeRoute
         KeyBindings(priority = 10) {
             on(Key.Escape, "back") {
-                if (PaletteState.active) PaletteState.active = false else backStack.popBackStack()
+                // Escape undoes the most local thing first: the palette, then a typed table filter,
+                // and only then the screen itself.
+                when {
+                    PaletteState.active -> PaletteState.active = false
+                    TableFilters.clearIfAny() -> Unit
+                    else -> backStack.popBackStack()
+                }
             }
         }
 
@@ -214,6 +226,14 @@ fun App(preferredPid: Long? = null) {
                         PaletteState.message = null
                         PaletteState.active = true
                     }
+                    // Digits jump straight to a section. Dashboard only: on a section screen a
+                    // digit is filter input (migration ids start with one).
+                    Section.entries.forEach { section ->
+                        on(Key.char(section.key), section.command) {
+                            HomeSelection.index = section.ordinal
+                            backStack.navigate(section.route)
+                        }
+                    }
                 }
             }
         }
@@ -223,7 +243,7 @@ fun App(preferredPid: Long? = null) {
             NavDisplay(
                 backStack = backStack,
                 entryProvider = entryProvider {
-                    entry<HomeRoute> { HomeScreen() }
+                    entry<HomeRoute> { HomeScreen(snapshot) }
                     entry<BootRoute> { BootScreen(snapshot, theme) { backStack.popBackStack() } }
                     entry<WiringRoute> { WiringScreen(snapshot, theme) { backStack.popBackStack() } }
                     entry<HttpRoute> { HttpScreen(snapshot, theme) { backStack.popBackStack() } }
@@ -244,7 +264,7 @@ fun App(preferredPid: Long? = null) {
         HorizontalDivider()
         // The command prompt is a dashboard-only affordance; subsystem screens get the one-line
         // hint footer so their tables keep every key and the extra rows.
-        if (onHome) BottomBar(state, theme, inspector.shutdownCoordinator) else SubFooter(state, theme)
+        if (onHome) BottomBar(state, theme, inspector.shutdownCoordinator) { backStack.navigate(it.route) } else SubFooter(state, theme)
     }
 }
 

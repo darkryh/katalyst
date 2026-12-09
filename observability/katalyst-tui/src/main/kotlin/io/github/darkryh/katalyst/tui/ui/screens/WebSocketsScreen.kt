@@ -7,7 +7,7 @@ import io.github.darkryh.dispatch.widget.FilterableTable
 import io.github.darkryh.dispatch.widget.TableColumn
 import io.github.darkryh.dispatch.widget.TableColumnWidth
 import io.github.darkryh.dispatch.widget.Text
-import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.tui.ui.rememberFilterTableState
 import io.github.darkryh.katalyst.telemetry.model.TelemetrySnapshot
 import io.github.darkryh.katalyst.telemetry.model.WebSocketSession
 import io.github.darkryh.katalyst.tui.ui.ContextPanel
@@ -85,8 +85,8 @@ fun WebSocketsScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack:
                     onRowSelected = { /* the row already carries the whole session story */ },
                     onExit = onBack,
                     visibleCount = visible,
-                    noResultsText = "no session matches the filter",
-                    state = rememberTableState<WebSocketSession>(),
+                    noResultsText = "No session matches the filter",
+                    state = rememberFilterTableState<WebSocketSession>(),
                 )
                 if (ws.sessions.size < ws.activeSessions) {
                     Text(
@@ -95,7 +95,7 @@ fun WebSocketsScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack:
                         maxLines = 1,
                     )
                 } else {
-                    Text("live: every open session above updates each poll", style = theme.muted, maxLines = 1)
+                    Text("Live: every open session above updates each poll", style = theme.muted, maxLines = 1)
                 }
             }
 
@@ -106,14 +106,14 @@ fun WebSocketsScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack:
                     onRowSelected = { /* sessions appear here the moment a client connects */ },
                     onExit = onBack,
                     visibleCount = visible,
-                    noResultsText = "no route matches the filter",
-                    state = rememberTableState<WsRoute>(),
+                    noResultsText = "No route matches the filter",
+                    state = rememberFilterTableState<WsRoute>(),
                 )
-                Text("no sessions open right now — connect a client and this table goes live", style = theme.muted, maxLines = 1)
+                Text("No sessions open right now — connect a client and this table goes live", style = theme.muted, maxLines = 1)
             }
 
             else -> Text(
-                "no WebSocket routes registered through katalystWebSockets { }",
+                "No WebSocket routes registered through katalystWebSockets { }",
                 style = theme.muted,
                 maxLines = 1,
             )

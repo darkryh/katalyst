@@ -66,7 +66,7 @@ fun BootstrapScreen(
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1)) {
         KatalystBanner(theme, minRowsForFullArt = 30)
         Row(modifier = Modifier.fillMaxWidth()) {
-            Text("starting ${descriptor?.appName ?: "backend"}", style = theme.secondary)
+            Text("Starting ${descriptor?.appName ?: "backend"}", style = theme.secondary)
             descriptor?.let { Text("  pid ${it.pid}", style = theme.muted) }
         }
 

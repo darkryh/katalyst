@@ -8,7 +8,7 @@ import io.github.darkryh.dispatch.widget.FilterableTable
 import io.github.darkryh.dispatch.widget.TableColumn
 import io.github.darkryh.dispatch.widget.TableColumnWidth
 import io.github.darkryh.dispatch.widget.Text
-import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.tui.ui.rememberFilterTableState
 import io.github.darkryh.katalyst.telemetry.model.JobRunEntry
 import io.github.darkryh.katalyst.telemetry.model.TelemetrySnapshot
 import io.github.darkryh.katalyst.tui.ui.ContextPanel
@@ -75,25 +75,25 @@ fun SchedulerJobScreen(
         val visible = (body - 2 - MIN_DETAIL_ROWS).coerceIn(3, 10)
         val errorLines = (body - 2 - visible - 2 - 3).coerceIn(1, 12)
 
-        val tableState = rememberTableState<JobRunEntry>()
+        val tableState = rememberFilterTableState<JobRunEntry>()
         FilterableTable(
             items = runs,
             columns = runColumns(now),
             onRowSelected = { /* the context card below already shows the full run */ },
             onExit = onBack,
             visibleCount = visible,
-            noResultsText = "no run matches the filter",
+            noResultsText = "No run matches the filter",
             state = tableState,
         )
 
         val run = tableState.selectedItem ?: runs.first()
-        ContextPanel("run · ${formatClock(run.startedAtEpochMs)}", theme) {
+        ContextPanel("Run · ${formatClock(run.startedAtEpochMs)}", theme) {
             FieldLine("started", "${formatClock(run.startedAtEpochMs)} · ${formatAgo(now, run.startedAtEpochMs)}", theme)
             FieldLine("duration", formatMs(run.durationMs), theme)
             FieldLine("outcome", "${outcomeGlyph(run.outcome)} ${run.outcome}", theme, outcomeStyle(run.outcome, theme))
             val error = run.error
             if (error == null) {
-                Text("completed cleanly — no error captured", style = theme.muted)
+                Text("Completed cleanly — no error captured", style = theme.muted)
             } else {
                 val width = (requireDispatchScope().terminalWidth - 6).coerceAtLeast(20)
                 wrapText(error, width, errorLines).forEach { line -> Text(line, style = theme.error) }

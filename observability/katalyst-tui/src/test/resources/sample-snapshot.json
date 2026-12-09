@@ -1,0 +1,492 @@
+{
+ "schemaVersion": 1,
+ "capturedAtEpochMs": 1796820416431,
+ "meta": {
+  "appName": "katalyst-example",
+  "pid": 4242,
+  "katalystVersion": "1.0.0-beta06",
+  "startedAtEpochMs": 1796820411864,
+  "telemetryHost": "127.0.0.1",
+  "telemetryPort": 50000,
+  "memoryBudgetBytes": 12582912,
+  "droppedRecords": {},
+  "ringOccupancy": {}
+ },
+ "health": {
+  "level": "OK",
+  "containerReady": true,
+  "activeEngineId": "koin",
+  "bootComplete": true,
+  "criticalCount": 0,
+  "warningCount": 0,
+  "jvm": {
+   "heapUsedBytes": 43512192,
+   "heapMaxBytes": 6442450944,
+   "heapCommittedBytes": 58720256,
+   "nonHeapUsedBytes": 61061608,
+   "gcCount": 9,
+   "gcTimeMs": 13
+  },
+  "notes": []
+ },
+ "boot": {
+  "phases": [
+   {
+    "ref": "LIFECYCLE_BEAN_CONTAINER_BOOTSTRAP",
+    "name": "Bean Container Bootstrap",
+    "status": "COMPLETED",
+    "durationMs": 9,
+    "message": "Bean container ready with 9 module(s)"
+   },
+   {
+    "ref": "LIFECYCLE_COMPONENT_DISCOVERY_REGISTRATION",
+    "name": "Component Discovery & Registration",
+    "status": "COMPLETED",
+    "durationMs": 52,
+    "message": "Discovered repositories, services, components, and validators with dependency validation"
+   },
+   {
+    "ref": "LIFECYCLE_DATABASE_SCHEMA_INITIALIZATION",
+    "name": "Database Schema Initialization",
+    "status": "COMPLETED",
+    "durationMs": 12,
+    "message": "Database schema policy CREATE_MISSING applied to 2 tables"
+   },
+   {
+    "ref": "LIFECYCLE_TRANSACTION_ADAPTER_REGISTRATION",
+    "name": "Transaction Adapter Registration",
+    "status": "COMPLETED",
+    "durationMs": 2,
+    "message": "Registered 2 transaction adapter(s)"
+   },
+   {
+    "ref": "LIFECYCLE_PRE_START_INITIALIZERS",
+    "name": "Pre-Start Initializers",
+    "status": "COMPLETED",
+    "durationMs": 2,
+    "message": "All application startup hooks completed"
+   },
+   {
+    "ref": "LIFECYCLE_HTTP_SERVER_STARTUP",
+    "name": "HTTP Server Startup",
+    "status": "COMPLETED",
+    "durationMs": 214,
+    "message": "HTTP server is listening"
+   },
+   {
+    "ref": "LIFECYCLE_RUNTIME_READY_INITIALIZERS",
+    "name": "Runtime-Ready Initializers",
+    "status": "COMPLETED",
+    "durationMs": 11,
+    "message": "Runtime-ready initializers executed"
+   }
+  ],
+  "totalBootstrapTimeMs": 348,
+  "warnings": [],
+  "criticalCount": 0,
+  "warningCount": 0,
+  "infoCount": 0
+ },
+ "wiring": {
+  "nodeCount": 0,
+  "edgeCount": 0,
+  "secondaryBindings": 0,
+  "koinProvidedTypes": 0,
+  "isValid": true,
+  "totalErrors": 0,
+  "errorsByKind": {},
+  "validationErrors": [],
+  "instantiationOrder": [],
+  "registries": {
+   "containerReady": true,
+   "activeEngineId": "koin",
+   "beanCount": 0,
+   "serviceCount": 3,
+   "tableCount": 0,
+   "ktorModuleCount": 0,
+   "startupHooks": 0,
+   "readyHooks": 0,
+   "features": []
+  }
+ },
+ "http": {
+  "engineId": "netty",
+  "host": "0.0.0.0",
+  "port": 8201,
+  "webSocketsPluginInstalled": false,
+  "statusPagesInstalled": false,
+  "exceptionHandlerCount": 0,
+  "routes": [
+   {
+    "method": "GET",
+    "path": "/api/users"
+   },
+   {
+    "method": "GET",
+    "path": "/api/users/{id}"
+   },
+   {
+    "method": "GET",
+    "path": "/api/users/me"
+   },
+   {
+    "method": "GET",
+    "path": "/health"
+   },
+   {
+    "method": "GET",
+    "path": "/health/detailed"
+   },
+   {
+    "method": "GET",
+    "path": "/ws/users"
+   },
+   {
+    "method": "GET",
+    "path": "/internal/memory-validation/telemetry"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/register"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/login"
+   }
+  ],
+  "installPlan": [],
+  "droppedDuplicateModules": [],
+  "inFlight": 0,
+  "totalRequests": 10,
+  "statusClassCounts": {
+   "2xx": 8,
+   "other": 2
+  },
+  "abortedByMiddleware": 0,
+  "exceptionsHandled": 1,
+  "perRoute": [
+   {
+    "template": "(all requests)",
+    "count": 10,
+    "p50Ms": 2.994135244551527,
+    "p95Ms": 720.4908681448323,
+    "maxMs": 524.0
+   }
+  ]
+ },
+ "webSockets": {
+  "enabledFlag": true,
+  "pluginInstalled": true,
+  "pingPeriodMs": 0,
+  "timeoutMs": 15000,
+  "maxFrameSizeBytes": 9223372036854775807,
+  "masking": false,
+  "keepaliveDisabled": true,
+  "frameSizeUnbounded": true,
+  "routePaths": [
+   "/ws/users"
+  ],
+  "activeSessions": 0,
+  "sessionsPerRoute": {},
+  "opened": 1,
+  "closed": 1,
+  "handlerErrors": 0,
+  "closeCodeCounts": {
+   "normal": 1
+  },
+  "sessions": []
+ },
+ "persistence": {
+  "pool": {
+   "active": 0,
+   "idle": 2,
+   "pending": 0,
+   "total": 2,
+   "maxPoolSize": 10,
+   "minIdle": 1,
+   "closed": false,
+   "liveDataSourceCount": 1,
+   "connectionTimeouts": 0,
+   "leakAlarms": 0
+  },
+  "databaseConfigured": true,
+  "saveCount": 0,
+  "insertBranch": 0,
+  "updateBranch": 0,
+  "updateToInsertFallback": 0,
+  "findByIdHits": 0,
+  "findByIdMisses": 0,
+  "deleteCount": 0,
+  "mappingValidationFailures": 0,
+  "sqlFailures": 0,
+  "audit": []
+ },
+ "transactions": {
+  "adapters": [],
+  "metricsCollectorAttached": true,
+  "isolationConfigured": "READ_COMMITTED",
+  "timeoutMs": 30000,
+  "maxRetries": 3,
+  "committed": 6,
+  "rolledBack": 0,
+  "timedOut": 0,
+  "failed": 0,
+  "p50Ms": 1.0,
+  "p95Ms": 26.0,
+  "p99Ms": 26.0,
+  "inFlight": []
+ },
+ "migrations": {
+  "entries": [
+   {
+    "id": "1_normalize_auth_account_status",
+    "state": "APPLIED",
+    "versionKey": "1",
+    "durationMs": 2,
+    "executedAtEpochMs": 1796739589821,
+    "checksumDb": "1_normalize_auth_account_status",
+    "checksumCode": "1_normalize_auth_account_status",
+    "transactional": true,
+    "checksumDrift": false
+   }
+  ],
+  "tallies": {
+   "pending": 0,
+   "applied": 1,
+   "baselined": 0,
+   "filtered": 0,
+   "unknownApplied": 0
+  },
+  "validationErrors": [],
+  "schemaDriftStatements": 0,
+  "historyReadable": true,
+  "runAtStartup": true,
+  "statusReady": true,
+  "recentFailures": []
+ },
+ "events": {
+  "subscriptions": [
+   {
+    "eventType": "io.github.darkryh.katalyst.example.domain.events.UserRegisteredEvent",
+    "handlers": [
+     "io.github.darkryh.katalyst.example.domain.events.handlers.UserRegistrationHandler"
+    ]
+   }
+  ],
+  "handlerCount": 1,
+  "deduplicationDisabled": true,
+  "totalPublished": 1,
+  "perType": [
+   {
+    "eventType": "UserRegisteredEvent",
+    "published": 1,
+    "p50Ms": 3.0,
+    "p95Ms": 3.0
+   }
+  ],
+  "handlersInvoked": 1,
+  "handlersSucceeded": 1,
+  "handlersFailed": 0,
+  "deadEvents": 0,
+  "droppedEmits": 0,
+  "asyncFailures": 0,
+  "subscriberCount": 0
+ },
+ "scheduler": {
+  "jobs": [
+   {
+    "name": "profiles.broadcast",
+    "kind": "CRON",
+    "scheduleDescriptor": "0 0/1 * * * ?",
+    "tags": [
+     "demo"
+    ],
+    "timeZone": "UTC",
+    "nextFireEpochMs": 1796820420000,
+    "liveness": "ACTIVE",
+    "runCount": 0,
+    "successCount": 0,
+    "failureCount": 0,
+    "timeoutCount": 0,
+    "consecutiveFailures": 0,
+    "p50Ms": 0.0,
+    "p95Ms": 0.0,
+    "maxMs": 0.0,
+    "currentlyRunning": false,
+    "recentRuns": []
+   },
+   {
+    "name": "authentication.broadcast",
+    "kind": "CRON",
+    "scheduleDescriptor": "0 0/1 * * * ?",
+    "tags": [
+     "demo"
+    ],
+    "timeZone": "UTC",
+    "nextFireEpochMs": 1796820420000,
+    "liveness": "ACTIVE",
+    "runCount": 0,
+    "successCount": 0,
+    "failureCount": 0,
+    "timeoutCount": 0,
+    "consecutiveFailures": 0,
+    "p50Ms": 0.0,
+    "p95Ms": 0.0,
+    "maxMs": 0.0,
+    "currentlyRunning": false,
+    "recentRuns": []
+   }
+  ],
+  "discoveredCount": 0,
+  "registeredCount": 2,
+  "rejectedCandidates": {},
+  "dispatcherInFlight": 0,
+  "dispatcherParallelism": 10
+ },
+ "config": {
+  "filesLoaded": {},
+  "totalKeys": 27,
+  "entries": [
+   {
+    "key": "app.debug",
+    "maskedValue": "true",
+    "masked": false
+   },
+   {
+    "key": "app.environment",
+    "maskedValue": "development",
+    "masked": false
+   },
+   {
+    "key": "database.driver",
+    "maskedValue": "org.postgresql.Driver",
+    "masked": false
+   },
+   {
+    "key": "database.pool.connectionTimeout",
+    "maskedValue": "30000",
+    "masked": false
+   },
+   {
+    "key": "database.pool.idleTimeout",
+    "maskedValue": "600000",
+    "masked": false
+   },
+   {
+    "key": "database.pool.maxLifetime",
+    "maskedValue": "1800000",
+    "masked": false
+   },
+   {
+    "key": "database.pool.maxSize",
+    "maskedValue": "10",
+    "masked": false
+   },
+   {
+    "key": "database.pool.minIdle",
+    "maskedValue": "1",
+    "masked": false
+   },
+   {
+    "key": "database.url",
+    "maskedValue": "jdbc:postgresql://localhost:5432/postgres",
+    "masked": false
+   },
+   {
+    "key": "database.username",
+    "maskedValue": "postgres",
+    "masked": false
+   },
+   {
+    "key": "jwt.audience",
+    "maskedValue": "katalyst-users",
+    "masked": false
+   },
+   {
+    "key": "jwt.expirationSeconds",
+    "maskedValue": "3600",
+    "masked": false
+   },
+   {
+    "key": "jwt.issuer",
+    "maskedValue": "katalyst-example",
+    "masked": false
+   },
+   {
+    "key": "jwt.realm",
+    "maskedValue": "KatalystExample",
+    "masked": false
+   },
+   {
+    "key": "jwt.secret",
+    "maskedValue": "****",
+    "masked": true
+   },
+   {
+    "key": "ktor.deployment.callGroupSize",
+    "maskedValue": "8",
+    "masked": false
+   },
+   {
+    "key": "ktor.deployment.connectionGroupSize",
+    "maskedValue": "8",
+    "masked": false
+   },
+   {
+    "key": "ktor.deployment.connectionIdleTimeoutMs",
+    "maskedValue": "180000",
+    "masked": false
+   },
+   {
+    "key": "ktor.deployment.host",
+    "maskedValue": "0.0.0.0",
+    "masked": false
+   },
+   {
+    "key": "ktor.deployment.maxChunkSize",
+    "maskedValue": "8192",
+    "masked": false
+   },
+   {
+    "key": "ktor.deployment.maxHeaderSize",
+    "maskedValue": "8192",
+    "masked": false
+   },
+   {
+    "key": "ktor.deployment.maxInitialLineLength",
+    "maskedValue": "4096",
+    "masked": false
+   },
+   {
+    "key": "ktor.deployment.port",
+    "maskedValue": "8201",
+    "masked": false
+   },
+   {
+    "key": "ktor.deployment.shutdownGracePeriod",
+    "maskedValue": "1000",
+    "masked": false
+   },
+   {
+    "key": "ktor.deployment.shutdownTimeout",
+    "maskedValue": "5000",
+    "masked": false
+   },
+   {
+    "key": "ktor.deployment.workerGroupSize",
+    "maskedValue": "8",
+    "masked": false
+   },
+   {
+    "key": "transaction.logging.enabled",
+    "maskedValue": "true",
+    "masked": false
+   }
+  ],
+  "requiredKeys": [],
+  "envLedger": [],
+  "unresolvedEnvVars": [],
+  "bindingActive": false,
+  "bindingErrors": []
+ }
+}

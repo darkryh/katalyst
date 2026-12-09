@@ -11,7 +11,7 @@ import io.github.darkryh.dispatch.widget.TableColumn
 import io.github.darkryh.dispatch.widget.TableColumnWidth
 import io.github.darkryh.dispatch.widget.Text
 import io.github.darkryh.dispatch.widget.TextOverflow
-import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.tui.ui.rememberFilterTableState
 import io.github.darkryh.katalyst.telemetry.model.BootPhase
 import io.github.darkryh.katalyst.telemetry.model.PhaseStatus
 import io.github.darkryh.katalyst.telemetry.model.StartupWarning
@@ -53,27 +53,27 @@ fun BootScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () ->
         val body = subBodyRows()
         val remaining = body - boot.phases.size
         if (boot.warnings.isEmpty()) {
-            Text("no startup warnings — clean boot", style = theme.muted, maxLines = 1)
+            Text("No startup warnings — clean boot", style = theme.muted, maxLines = 1)
             return@SubScreen
         }
 
         val showContext = remaining >= 11
         val visible = (remaining - 2 - (if (showContext) WARNING_CONTEXT_ROWS else 0)).coerceIn(2, 8)
-        val tableState = rememberTableState<StartupWarning>()
+        val tableState = rememberFilterTableState<StartupWarning>()
         FilterableTable(
             items = boot.warnings,
             columns = warningColumns(),
             onRowSelected = { /* full detail follows in the context card */ },
             onExit = onBack,
             visibleCount = visible,
-            noResultsText = "no warning matches the filter",
+            noResultsText = "No warning matches the filter",
             state = tableState,
         )
         if (showContext) {
             val warning = tableState.selectedItem ?: boot.warnings.first()
             ContextPanel("${warning.severity.name.lowercase()} · ${warning.category}", theme) {
                 FieldLine("message", warning.message, theme)
-                FieldLine("hint", warning.hint ?: "no hint provided", theme, theme.secondary)
+                FieldLine("hint", warning.hint ?: "No hint provided", theme, theme.secondary)
             }
         }
     }

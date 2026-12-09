@@ -75,7 +75,7 @@ fun PersistenceScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack
             FieldLine(
                 "leaks",
                 if (pool.leakAlarms > 0) "${pool.leakAlarms} leak alarms — a connection was held past the threshold"
-                else "no leak alarms",
+                else "No leak alarms",
                 theme,
                 if (pool.leakAlarms > 0) theme.error else null,
             )
@@ -117,7 +117,7 @@ fun PersistenceScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack
                 )
             }
         } else {
-            Text("audit backlog: none reported", style = theme.muted, maxLines = 1)
+            Text("Audit backlog: none reported", style = theme.muted, maxLines = 1)
         }
     }
 }

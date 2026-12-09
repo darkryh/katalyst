@@ -71,19 +71,16 @@ class InspectorViewModel(
     }
 
     /**
-     * While true the loop idles without discovering, fetching, or publishing state — the UI sets
-     * this when Dispatch hibernates, so an unwatched inspector allocates no snapshots and (with
-     * nothing changing) paints no frames. Volatile: written by the UI, read by the poll coroutine.
+     * While true the loop slows to one poll every [IDLE_POLL_MS] — the UI sets this when Dispatch
+     * hibernates. An unwatched inspector stays cheap, but a monitor left open still updates (a cron
+     * run, a new request): it used to freeze completely. Volatile: written by the UI, read by the
+     * poll coroutine.
      */
     @Volatile
-    var paused: Boolean = false
+    var idle: Boolean = false
 
     private suspend fun runLoop() {
         while (true) {
-            if (paused) {
-                delay(250.milliseconds)
-                continue
-            }
             val found = liveDescriptors(runCatching { RunDiscovery.discover() }.getOrDefault(emptyList()))
             val ordered = attachCandidates(found, preferredPid, currentState.selected?.pid)
 
@@ -114,7 +111,13 @@ class InspectorViewModel(
             // boot phases scroll past unseen. Settle to the dashboard cadence once boot completes.
             val settled = currentState.attach is AttachStatus.Attached &&
                 currentState.snapshot?.health?.bootComplete == true
-            delay((if (settled) 1_500 else 250).milliseconds)
+            delay(
+                when {
+                    !settled -> 250
+                    idle -> IDLE_POLL_MS
+                    else -> 1_500
+                }.milliseconds,
+            )
         }
     }
 
@@ -158,3 +161,6 @@ internal fun attachCandidates(
         addAll(found.filter { it.pid != previousPid })
     }
 }
+
+/** Poll interval while the inspector is idle (hibernated): slow, but never frozen. */
+internal const val IDLE_POLL_MS: Long = 5_000

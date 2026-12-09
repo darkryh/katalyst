@@ -8,7 +8,7 @@ import io.github.darkryh.dispatch.widget.FilterableTable
 import io.github.darkryh.dispatch.widget.TableColumn
 import io.github.darkryh.dispatch.widget.TableColumnWidth
 import io.github.darkryh.dispatch.widget.Text
-import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.tui.ui.rememberFilterTableState
 import io.github.darkryh.katalyst.telemetry.model.JobEntry
 import io.github.darkryh.katalyst.telemetry.model.JobKind
 import io.github.darkryh.katalyst.telemetry.model.JobLiveness
@@ -81,14 +81,14 @@ fun SchedulerScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: 
             )
         }
 
-        val tableState = rememberTableState<JobEntry>()
+        val tableState = rememberFilterTableState<JobEntry>()
         FilterableTable(
             items = jobs,
             columns = jobColumns(now),
             onRowSelected = { job -> navigator.navigate(SchedulerJobRoute(job.name)) },
             onExit = onBack,
             visibleCount = visible,
-            noResultsText = "no job matches the filter",
+            noResultsText = "No job matches the filter",
             state = tableState,
         )
 

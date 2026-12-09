@@ -8,67 +8,100 @@ import io.github.darkryh.dispatch.modifier.Modifier
 import io.github.darkryh.dispatch.modifier.fillMaxWidth
 import io.github.darkryh.dispatch.modifier.weight
 import io.github.darkryh.dispatch.theme.DispatchTheme
-import io.github.darkryh.dispatch.widget.ChipRow
-import io.github.darkryh.dispatch.widget.LinearProgressIndicator
 import io.github.darkryh.dispatch.widget.Text
 import io.github.darkryh.katalyst.telemetry.model.HealthLevel
 import io.github.darkryh.katalyst.tui.viewmodel.AttachStatus
 import io.github.darkryh.katalyst.tui.viewmodel.InspectorUiState
 
 /**
- * Cross-cutting top chrome shown above every screen (below the banner). Pure function of the
- * inspector state + theme:
- *  - an attach indicator (Discovering / Attached / Detached),
- *  - a health strip of chips (container/engine, boot phase, health level, host:port).
- * The JVM heap gauge deliberately lives in the [BottomBar], not here.
+ * Top chrome shown above every screen (below the banner):
+ *
+ * ```
+ * Katalyst Inspector  ● Attached  katalyst-example  pid 1234              http://localhost:8080
+ *  ✓ Container ready   DI Koin   ✓ Boot complete   ✓ Health OK
+ * ```
+ *
+ * The first line says who you are looking at and where it serves; the second is the health strip,
+ * each chip coloured by its [Tone]. Both are pure functions of the state ([attachLine],
+ * [headerChips], [serverUrl]) so their wording and colours are unit-tested.
  */
 @Composable
 fun Chrome(state: InspectorUiState, theme: DispatchTheme) {
-    val health = state.snapshot?.health
-
-    val attachText = when (val attach = state.attach) {
-        AttachStatus.Discovering -> "Discovering…"
-        is AttachStatus.Attached -> "Attached  ${attach.descriptor.appName}  pid ${attach.descriptor.pid}"
-        AttachStatus.Detached -> state.lastError ?: "Detached — no backend"
-    }
-    val attachStyle = when (state.attach) {
-        AttachStatus.Discovering -> theme.warning
-        is AttachStatus.Attached -> theme.success
-        AttachStatus.Detached -> theme.error
-    }
-
-    val chips = buildList {
-        add(if (health?.containerReady == true) "container ready" else "container down")
-        health?.activeEngineId?.let { add("engine $it") }
-        add(
-            when {
-                health == null -> "boot ?"
-                health.bootComplete -> "boot complete"
-                health.bootFailedPhase != null -> "boot failed: ${health.bootFailedPhase}"
-                else -> "boot in progress"
-            },
-        )
-        add("health ${health?.level?.name ?: "?"}")
-        if (health != null && (health.criticalCount > 0 || health.warningCount > 0)) {
-            add("crit ${health.criticalCount} / warn ${health.warningCount}")
-        }
-        state.selected?.let { add("${it.host}:${it.telemetryPort}") }
-    }
-
+    val attach = attachLine(state)
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(0)) {
         Row(modifier = Modifier.fillMaxWidth()) {
-            Text("Katalyst Inspector", style = theme.primary)
-            Text("   ", style = theme.muted)
-            Text(attachText, style = attachStyle, modifier = Modifier.weight(1f))
-            Text(healthGlyph(health?.level), style = attachStyle)
+            Text("Katalyst Inspector", style = theme.accent)
+            Text("  ", style = theme.muted)
+            Text(attach.status, style = theme.toneStyle(attach.tone))
+            attach.app?.let { Text("  $it", style = theme.primary) }
+            attach.pid?.let { Text("  pid $it", style = theme.muted) }
+            Text("", modifier = Modifier.weight(1f))
+            serverUrl(state)?.let { Text(it, style = theme.link) }
         }
-        ChipRow(tags = chips)
+        StatusChips(headerChips(state))
     }
 }
 
-private fun healthGlyph(level: HealthLevel?): String = when (level) {
-    HealthLevel.OK -> "●"
-    HealthLevel.DEGRADED -> "◐"
-    HealthLevel.ERROR -> "○"
-    null -> "·"
+/** The attach part of the title line: a coloured status, then the application and its pid. */
+data class AttachLine(val status: String, val tone: Tone, val app: String? = null, val pid: Long? = null)
+
+fun attachLine(state: InspectorUiState): AttachLine = when (val attach = state.attach) {
+    AttachStatus.Discovering -> AttachLine("◌ Looking for a backend…", Tone.WARN)
+    is AttachStatus.Attached -> AttachLine(
+        "● Attached",
+        Tone.OK,
+        app = displayAppName(state.snapshot?.meta?.appName ?: attach.descriptor.appName),
+        pid = attach.descriptor.pid,
+    )
+    AttachStatus.Detached -> AttachLine("✗ ${sentenceCase(state.lastError ?: "Detached — no backend")}", Tone.BAD)
 }
+
+/**
+ * The health strip under the title, in reading order: container, DI engine, boot, health, and the
+ * warning tally only when there is one.
+ */
+fun headerChips(state: InspectorUiState): List<StatusChip> {
+    val health = state.snapshot?.health ?: return listOf(StatusChip("Waiting for the first snapshot…", Tone.NEUTRAL))
+    return buildList {
+        add(if (health.containerReady) StatusChip("Container ready", Tone.OK) else StatusChip("Container not ready", Tone.BAD))
+        health.activeEngineId?.let { add(StatusChip("DI ${it.replaceFirstChar(Char::uppercaseChar)}")) }
+        add(
+            when {
+                health.bootComplete -> StatusChip("Boot complete", Tone.OK)
+                health.bootFailedPhase != null -> StatusChip("Boot failed: ${health.bootFailedPhase}", Tone.BAD)
+                else -> StatusChip("Booting…", Tone.INFO)
+            },
+        )
+        add(
+            when (health.level) {
+                HealthLevel.OK -> StatusChip("Health OK", Tone.OK)
+                HealthLevel.DEGRADED -> StatusChip("Health degraded", Tone.WARN)
+                HealthLevel.ERROR -> StatusChip("Health error", Tone.BAD)
+            },
+        )
+        if (health.criticalCount > 0) add(StatusChip(plural(health.criticalCount, "critical issue"), Tone.BAD))
+        if (health.warningCount > 0) add(StatusChip(plural(health.warningCount, "warning"), Tone.WARN))
+    }
+}
+
+/**
+ * Where the application serves HTTP, as a user would type it: a wildcard bind (`0.0.0.0`, `::`)
+ * becomes `localhost`. Null until the HTTP section reports a port. (The telemetry port, which
+ * changes every run, is deliberately not shown: it is plumbing, not the app.)
+ */
+fun serverUrl(state: InspectorUiState): String? {
+    val http = state.snapshot?.http ?: return null
+    if (http.port <= 0) return null
+    val host = when (val raw = http.host?.trim().orEmpty()) {
+        "", "0.0.0.0", "::", "[::]", "0:0:0:0:0:0:0:0" -> "localhost"
+        else -> raw
+    }
+    return "http://$host:${http.port}"
+}
+
+/**
+ * A readable application name. Older backends report the main class's file facade
+ * (`ApplicationKt`); that is a compiler artefact, so it is shown without the `Kt` suffix.
+ */
+fun displayAppName(raw: String): String =
+    if (raw.length > 2 && raw.endsWith("Kt") && raw.none { it == '-' || it == '.' || it == ' ' }) raw.dropLast(2) else raw
