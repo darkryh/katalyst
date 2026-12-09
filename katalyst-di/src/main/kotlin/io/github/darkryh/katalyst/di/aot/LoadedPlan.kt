@@ -141,9 +141,6 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
     companion object {
         private val logger = LoggerFactory.getLogger("KatalystAot")
 
-        /** Set to `true` by the Gradle plugin on a test task whose plan was generated (opt-in). */
-        const val TEST_PLANS_PROPERTY = "katalyst.aot.test.plans"
-
         /** The plan for the scan packages actually requested: the plan itself, or its re-link from the indexed facts. */
         private fun relinked(data: PlanData, roots: List<String>?, view: ViewIndex?): PlanData {
             if (!data.testPlan) return data
@@ -161,23 +158,22 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             }
         }
 
-        fun select(packages: Array<String>, testing: Boolean): LoadedPlan? {
+        /**
+         * The plan of this launch. Which kind of plan it is comes from the plan itself: a production plan is the one
+         * exact view of its entry point, a test plan covers a suite and serves each boot's own (narrower) roots.
+         */
+        fun select(packages: Array<String>): LoadedPlan? {
             AotPlanAccess.use(null)
-            return selectPlan(packages, testing).also(AotPlanAccess::use)
+            return selectPlan(packages).also(AotPlanAccess::use)
         }
 
-        private fun selectPlan(packages: Array<String>, testing: Boolean): LoadedPlan? {
-            // Test bootstraps use runtime discovery unless the build generated a test plan and the run opted in.
-            if (testing && !System.getProperty(TEST_PLANS_PROPERTY).equals("true", true)) {
-                logger.info("Katalyst discovery path: runtime (test bootstrap)")
-                return null
-            }
+        private fun selectPlan(packages: Array<String>): LoadedPlan? {
             val strict = System.getProperty("katalyst.aot.strict").equals("true", true) ||
                 System.getenv("KATALYST_AOT_STRICT").equals("true", true)
             val result = StartupPhaseTimer.measure("aot-plan-load") {
                 runCatching {
                     check(!System.getProperty("katalyst.aot.enabled").equals("false", true)) { "disabled" }
-                    load(packages.asList(), testing, verifyMain = !testing)
+                    load(packages.asList(), verifyMain = true)
                 }
             }
             val plan = result.getOrElse { failure ->
@@ -195,7 +191,7 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             return plan
         }
 
-        fun load(packages: List<String>? = null, testing: Boolean = false, verifyMain: Boolean = false): LoadedPlan {
+        fun load(packages: List<String>? = null, verifyMain: Boolean = false): LoadedPlan {
             val loader = Thread.currentThread().contextClassLoader
             check(loader == ClassLoader.getSystemClassLoader() && loader == LoadedPlan::class.java.classLoader) {
                 "unsupported launch classloader"
@@ -205,8 +201,8 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             val resource = checkNotNull(loader.getResource(PlanFormat.RESOURCE)) { "no plan found" }
             val generation = GenerationManifest.load(loader, resource)
             val data = generation.data
+            val testing = data.testPlan
             fun selectedView(): LoadedPlan {
-                check(data.testPlan == testing) { "expected a ${if (testing) "test" else "production"} plan" }
                 val roots = if (testing) {
                     packages?.let(DiscoveryRules::roots)?.also {
                         check(PlanRelink.covers(data.roots, it)) {
