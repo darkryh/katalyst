@@ -16,11 +16,11 @@ import kotlin.system.exitProcess
  *
  * Behavior, decided at boot start:
  *  - **Real TTY** (`java -jar` in a terminal, installDist binary, ssh, IDE with terminal emulation):
- *    console logging is raised to WARN and the Dispatch inspector takes over the screen
+ *    console logging is held (see [ConsoleHold]) and the Dispatch inspector takes over the screen
  *    immediately — the bootstrap progress view renders the 7 phases as 0→100% while they run,
  *    then flips to the dashboard once boot completes. Quitting the inspector (double Ctrl+C)
- *    shuts the backend down; if boot fails, the process exits and the error prints below the
- *    final frame.
+ *    shuts the backend down; if boot fails, the process exits and the held warnings and errors
+ *    print below the final frame.
  *  - **No TTY** (IDE Run window, piped output, systemd/nohup service): normal sequential logs,
  *    plus a one-time WARN at the end of boot explaining how to get the TUI.
  *
@@ -45,8 +45,9 @@ object EmbeddedTuiFeature : KatalystFeature {
         // This object is instantiated by KatalystApplicationBuilder's init block (Class.forName),
         // which runs right after the banner prints and BEFORE any boot logging. Deciding takeover
         // here means a TTY run shows exactly: the Katalyst banner, then the TUI's bootstrap
-        // progress view — no sequential log preamble at all. WARN/ERROR still print, so a failed
-        // boot stays fully visible. The inspector's poll loop tolerates starting before the
+        // progress view — no sequential log preamble at all. WARN/ERROR are held rather than
+        // printed over the inspector, and released when it hands the terminal back — including
+        // at JVM exit, so a failed boot stays fully visible. The inspector's poll loop tolerates starting before the
         // telemetry transport is up (it just retries), so launching this early is safe.
         runCatching {
             takeover = enabled() && isInteractiveTerminal()
@@ -54,7 +55,16 @@ object EmbeddedTuiFeature : KatalystFeature {
                 // The splash renders the Katalyst banner itself; tell the framework not to
                 // println it (katalystApplication checks this property before printing).
                 runCatching { System.setProperty("katalyst.console.banner", "false") }
-                restoreLogLevel = applyQuietMode()
+                restoreLogLevel = ConsoleHold.engage()?.let { hold ->
+                    // Quit, Ctrl+C and a failed boot all end the JVM without passing through the
+                    // restore calls below; release the held output after the inspector is gone.
+                    runCatching {
+                        Runtime.getRuntime().addShutdownHook(
+                            Thread({ hold.release() }, "katalyst-tui-console-release"),
+                        )
+                    }
+                    hold::release
+                }
                 launchTui()
             }
         }.onFailure { logger.debug("Embedded TUI activation failed: {}", it.message) }
@@ -124,22 +134,4 @@ object EmbeddedTuiFeature : KatalystFeature {
             ?: runCatching { System.getenv("KATALYST_TUI_ENABLED") }.getOrNull()
         return !(raw?.equals("false", ignoreCase = true) ?: false)
     }
-
-    /**
-     * Same reflective logback raise as telemetry's opt-in quiet mode, but forced here: once this
-     * run is committed to the TUI, INFO chatter on stdout belongs to the inspector's Boot tile,
-     * not the terminal. Warnings/errors still print; non-logback SLF4J bindings are left
-     * untouched. Returns a restore action (back to the previous level) for the failure path.
-     */
-    private fun applyQuietMode(): (() -> Unit)? = runCatching {
-        val root = LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)
-        val levelClass = Class.forName("ch.qos.logback.classic.Level")
-        val warn = levelClass.getField("WARN").get(null)
-        val getLevel = root.javaClass.getMethod("getLevel")
-        val setLevel = root.javaClass.getMethod("setLevel", levelClass)
-        val previous = getLevel.invoke(root)
-        setLevel.invoke(root, warn)
-        return@runCatching { runCatching { setLevel.invoke(root, previous) }.let { } }
-    }.onFailure { logger.debug("Quiet mode unavailable (non-logback SLF4J binding?): {}", it.message) }
-        .getOrNull()
 }

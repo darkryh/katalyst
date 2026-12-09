@@ -78,6 +78,9 @@ dependencies {
     // compile edge back to this module, so there is no cycle.
     implementation(projects.katalystDi)
     implementation(libs.slf4j.api)
+    // Compile-only: ConsoleHold swaps logback's console appenders while the inspector owns the
+    // terminal. It is only touched after a runtime check, so other SLF4J bindings keep working.
+    compileOnly(libs.logback)
 
     // Dispatch terminal UI (io.github.darkryh:dispatch-*, consumed from mavenLocal).
     // dispatch-core holds the DispatchApplication entry point; widgets pulls dispatch-runtime.
