@@ -9,9 +9,12 @@ import io.github.darkryh.katalyst.discovery.model.GenerationManifest
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.discovery.model.ViewIndex
 import org.junit.jupiter.api.io.TempDir
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.net.URLClassLoader
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import java.util.jar.Attributes
 import java.util.jar.JarEntry
@@ -75,6 +78,27 @@ class SealTest {
         assertContains(assertFailsWith<IllegalStateException> {
             before.seal.verify(listOf(app, parent, sibling), app, feature)
         }.message.orEmpty(), "differs from the linked application")
+    }
+
+    @Test
+    fun `prepared launch checks the manifest closure without changing its explicit inputs`() {
+        val app = work.resolve("app").apply { mkdirs() }
+        val parent = jar(work.resolve("parent.jar"), links = "transitive.jar")
+        val transitive = jar(work.resolve("transitive.jar"))
+        val linked = ClasspathSeal.link(listOf(app), listOf(parent), feature)
+        val alias = work.resolve("alias.jar")
+        Files.createSymbolicLink(alias.toPath(), parent.toPath())
+        val inputs = listOf(app, work.resolve("absent-output"), alias, parent)
+        val prepared = ClasspathSeal.prepareLaunch(inputs)
+        linked.seal.verify(prepared, app, feature)
+
+        jar(transitive, mapOf("app/Extra.class" to byteArrayOf(1)))
+        assertContains(assertFailsWith<IllegalStateException> {
+            linked.seal.verify(prepared, app, feature)
+        }.message.orEmpty(), "transitive.jar")
+        assertContains(assertFailsWith<IllegalStateException> {
+            ClasspathSeal.prepareLaunch(inputs + work.resolve("missing.jar"))
+        }.message.orEmpty(), "classpath input is missing")
     }
 
     @Test
@@ -200,6 +224,25 @@ class SealTest {
             assertContains(assertFailsWith<IllegalStateException> { verify() }.message.orEmpty(), "$name differs from its manifest")
             resource.writeBytes(bytes)
         }
+    }
+
+    @Test
+    fun `parallel decode still reports a plan digest mismatch before a structural error`() {
+        val output = link("large")
+        val resource = output.resolve(PlanFormat.RESOURCE)
+        val plan = DataInputStream(resource.inputStream().buffered()).use(PlanFormat::read)
+        DataOutputStream(resource.outputStream().buffered()).use {
+            PlanFormat.write(it, plan.copy(sections = plan.sections + ("large" to ByteArray(128 * 1024))))
+        }
+        output.resolve(GenerationManifest.RESOURCE).delete()
+        GenerationManifest.write(output)
+        fun verify() = URLClassLoader(arrayOf(output.toURI().toURL()), null).use { loader ->
+            GenerationManifest.load(loader, checkNotNull(loader.getResource(PlanFormat.RESOURCE)), parallel = true)
+        }
+        assertEquals(128 * 1024, verify().data.sections.getValue("large").size)
+
+        resource.writeBytes(resource.readBytes().also { ByteBuffer.wrap(it).putInt(0, -1) })
+        assertContains(assertFailsWith<IllegalStateException> { verify() }.message.orEmpty(), "differs from its manifest")
     }
 
     @Test

@@ -39,24 +39,36 @@ data class ClasspathSeal(
      * replace the linked loose application outputs with the single archive qualified by [ArchiveSeal.sealThin].
      */
     fun verify(entries: List<File>, planOrigin: File, javaVersion: Int, gradleTestWorker: Boolean = false) {
-        // The JVM may report a symlinked location by its real path (macOS temp directories, container mounts).
-        fun real(file: File): File = runCatching { file.canonicalFile }.getOrElse { file.absoluteFile.normalize() }
+        val prepared = if (gradleTestWorker) {
+            val raw = entries.map(::real).distinct().filter(::isLaunchInput)
+            // Gradle's worker bootstrap is test infrastructure. Its manifest supplies the test JVM's explicit inputs.
+            val worker = raw.firstOrNull()?.takeIf { it.name == "gradle-worker.jar" }
+            val inputs = if (worker == null) raw else manifestLinks(worker).map { manifestTarget(worker, it) } + raw.drop(1)
+            PreparedClasspath(signatures(inputs))
+        } else prepareLaunch(entries)
+        verify(prepared, planOrigin, javaVersion)
+    }
+
+    /** Checks the prepared explicit inputs and resolves the qualified manifest closure. */
+    fun verify(prepared: PreparedClasspath, planOrigin: File, javaVersion: Int) {
         val origin = real(planOrigin)
-        val raw = entries.map(::real).distinct()
-            .filter { it.exists() || it.name.endsWith(".jar", ignoreCase = true) }
-        val thin = raw.firstOrNull() == origin && origin.isFile &&
+        val inputs = prepared.signatures.keys.toList()
+        val thin = inputs.firstOrNull() == origin && prepared.signatures.getValue(origin).startsWith(JAR_PREFIX) &&
             applicationEntries.none { it.startsWith(JAR_PREFIX) }
         val packageEdges = if (thin) ArchiveSeal.thinEdges(origin, application, javaVersion) else emptyList()
-        val inputs = if (gradleTestWorker && raw.firstOrNull()?.name == "gradle-worker.jar") {
-            // Gradle's worker bootstrap is test infrastructure. Its manifest supplies the test JVM's explicit inputs.
-            manifestLinks(raw.first()).map { manifestTarget(raw.first(), it) } + raw.drop(1)
-        } else raw
-        val signatures = signatures(inputs).toMutableMap()
-        val reader = ZipDirectoryReader()
-        val effective = expand(inputs) { file ->
-            val signature = signatures.getOrPut(file) { signature(file, reader) }
-            if (thin && file == origin) packageEdges else manifestEdges[signature].orEmpty()
-        }.filter { signatures.getValue(it) != EMPTY_DIRECTORY || EMPTY_DIRECTORY in dependencies }
+        val expanded = if (manifestEdges.isNotEmpty() || packageEdges.isNotEmpty()) prepared.signatures.toMutableMap() else null
+        val signatures = expanded ?: prepared.signatures
+        val effective = if (expanded == null) {
+            inputs
+        } else {
+            val reader = ZipDirectoryReader()
+            expand(inputs) { file ->
+                val identity = expanded.getOrPut(file) { signature(file, reader) }
+                if (thin && file == origin) packageEdges else manifestEdges[identity].orEmpty()
+            }
+        }.let { files ->
+            if (EMPTY_DIRECTORY in dependencies) files else files.filter { signatures.getValue(it) != EMPTY_DIRECTORY }
+        }
 
         val appCount = if (thin) 1 else applicationEntries.size
         val app = effective.take(appCount)
@@ -76,11 +88,22 @@ data class ClasspathSeal(
         }
     }
 
+    /** Explicit inputs sealed independently of plan decoding for one launch. */
+    class PreparedClasspath internal constructor(internal val signatures: Map<File, String>)
+
     companion object {
         private const val PARALLEL_THRESHOLD = 32
         private const val MAX_WORKERS = 4
         private const val JAR_PREFIX = "jar:"
         private const val EMPTY_DIRECTORY = "dir:empty"
+
+        /** Resolves aliases and seals the JVM's explicit launch entries in parallel. */
+        fun prepareLaunch(entries: List<File>): PreparedClasspath = PreparedClasspath(signatures(entries, launch = true))
+
+        private fun real(file: File): File =
+            runCatching { file.canonicalFile }.getOrElse { file.absoluteFile.normalize() }
+
+        private fun isLaunchInput(file: File): Boolean = file.name.endsWith(".jar", ignoreCase = true) || file.exists()
 
         fun compute(app: List<File>, dependencies: List<File>, javaVersion: Int): ClasspathSeal =
             link(app, dependencies, javaVersion).seal
@@ -149,7 +172,8 @@ data class ClasspathSeal(
             return seen.toList()
         }
 
-        private fun signatures(files: List<File>): Map<File, String> {
+        private fun signatures(files: List<File>, launch: Boolean = false): Map<File, String> {
+            val paths = arrayOfNulls<File>(files.size)
             val result = arrayOfNulls<String>(files.size)
             val failures = arrayOfNulls<Exception>(files.size)
             val workers = if (files.size < PARALLEL_THRESHOLD) 1 else
@@ -158,7 +182,10 @@ data class ClasspathSeal(
                 val reader = ZipDirectoryReader()
                 for (index in worker until files.size step workers) {
                     try {
-                        result[index] = signature(files[index], reader)
+                        val file = if (launch) real(files[index]) else files[index]
+                        if (launch && !isLaunchInput(file)) continue
+                        paths[index] = file
+                        result[index] = signature(file, reader)
                     } catch (failure: Exception) {
                         failures[index] = failure
                         return
@@ -171,7 +198,12 @@ data class ClasspathSeal(
             share(0)
             threads.forEach(Thread::join)
             failures.firstNotNullOfOrNull { it }?.let { throw it }
-            return files.indices.associate { files[it] to checkNotNull(result[it]) }
+            val signatures = LinkedHashMap<File, String>(paths.size)
+            for (index in paths.indices) {
+                val path = paths[index] ?: continue
+                signatures.putIfAbsent(path, checkNotNull(result[index]))
+            }
+            return signatures
         }
 
         private fun signature(file: File, reader: ZipDirectoryReader): String = when {

@@ -35,6 +35,12 @@ abstract class KatalystAotExtension @Inject constructor(objects: ObjectFactory) 
     /** Configures [launches]. */
     fun launches(action: Action<NamedDomainObjectContainer<KatalystLaunch>>) = action.execute(launches)
 
+    /** Optional JDK application class-data sharing for the installed application. */
+    val appCds: KatalystAppCds = objects.newInstance(KatalystAppCds::class.java)
+
+    /** Configures [appCds]. */
+    fun appCds(action: Action<KatalystAppCds>) = action.execute(appCds)
+
     internal val fatArchives = mutableListOf<TaskProvider<out AbstractArchiveTask>>()
 
     /**

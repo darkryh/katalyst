@@ -42,6 +42,8 @@ import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.EmbeddedServer
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -582,6 +584,10 @@ fun katalystApplication(
             logger.info(
                 "Application startup complete: ready for traffic (server + runtime-ready lifecycle initialized)"
             )
+            System.getProperty("katalyst.app-cds.ready-file")?.let { file ->
+                Files.createFile(Path.of(file))
+                ApplicationShutdown.request("AppCDS training")
+            }
         }
 
         // ApplicationStopped, NOT ApplicationStopping. Ktor's destroyApplication() runs

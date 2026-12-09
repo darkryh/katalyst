@@ -7,6 +7,8 @@ import java.io.InputStream
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 
 /** Binds the exact plan and every generated output to one loader origin before application activation. */
 object GenerationManifest {
@@ -35,13 +37,15 @@ object GenerationManifest {
             manifest.writeInt(PlanFormat.GENERATED_ABI)
             manifest.writeInt(entries.size)
             var remaining = MAX_GENERATION_BYTES
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(8192)
             entries.forEach { (name, file) ->
                 val size = file.length()
                 check(size in 0..minOf(MAX_ENTRY_BYTES, remaining).toLong()) { "Generated entry $name exceeds the size budget" }
                 remaining -= size.toInt()
                 manifest.writeUTF(name)
                 manifest.writeInt(size.toInt())
-                manifest.write(file.inputStream().use { digest(it, size.toInt()) })
+                manifest.write(file.inputStream().use { digest(it, size.toInt(), digest, buffer) })
             }
         }
     }
@@ -50,7 +54,10 @@ object GenerationManifest {
     class Verified internal constructor(val data: PlanData, val classes: Set<String>, val index: ViewIndex?)
 
     /** Reads the plan and checks the loader-visible resource for each listed output. */
-    fun load(loader: ClassLoader, planUrl: URL): Verified {
+    fun load(loader: ClassLoader, planUrl: URL): Verified = load(loader, planUrl, parallel = false)
+
+    /** Optionally overlaps the bounded plan decode with its SHA-256 verification. */
+    fun load(loader: ClassLoader, planUrl: URL, parallel: Boolean): Verified {
         val prefix = planUrl.toExternalForm().removeSuffix(PlanFormat.RESOURCE)
         fun resource(name: String): URL {
             val url = checkNotNull(loader.getResource(name)) { "generation entry $name is missing" }
@@ -59,26 +66,39 @@ object GenerationManifest {
         }
         val entries = resource(RESOURCE).openStream().buffered().use(::read)
         val planEntry = checkNotNull(entries[PlanFormat.RESOURCE]) { "generation manifest has no plan entry" }
-        val plan = planUrl.openStream().buffered().use { input ->
-            val bytes = input.readNBytes(planEntry.size + 1)
-            check(bytes.size == planEntry.size && MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(planEntry.digest)) {
-                "generation entry ${PlanFormat.RESOURCE} differs from its manifest"
+        val bytes = planUrl.openStream().use { input -> entryBytes(input, PlanFormat.RESOURCE, planEntry) }
+        fun verifyPlan(): MessageDigest = MessageDigest.getInstance("SHA-256").also {
+            verifyDigest(bytes, PlanFormat.RESOURCE, planEntry, it)
+        }
+        fun decodePlan() = DataInputStream(bytes.inputStream()).use(PlanFormat::read)
+        val digest: MessageDigest
+        val plan: PlanData
+        if (parallel && bytes.size >= 128 * 1024) {
+            val verification = FutureTask(::verifyPlan)
+            Thread(verification, "katalyst-plan-digest").apply { isDaemon = true }.start()
+            val decoded = runCatching(::decodePlan)
+            digest = try {
+                verification.get()
+            } catch (failure: ExecutionException) {
+                throw checkNotNull(failure.cause)
             }
-            DataInputStream(bytes.inputStream()).use(PlanFormat::read)
+            plan = decoded.getOrThrow()
+        } else {
+            digest = verifyPlan()
+            plan = decodePlan()
         }
         validateEntries(plan, entries.keys)
+        val buffer = ByteArray(8192)
         var index: ViewIndex? = null
         for ((name, entry) in entries) {
             if (name == PlanFormat.RESOURCE) continue
             resource(name).openStream().use { input ->
                 if (name == ViewIndex.RESOURCE) {
-                    val bytes = input.readNBytes(entry.size + 1)
-                    check(bytes.size == entry.size && MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(entry.digest)) {
-                        "generation entry $name differs from its manifest"
-                    }
-                    index = DataInputStream(bytes.inputStream()).use(ViewIndex::read)
+                    val indexBytes = entryBytes(input, name, entry)
+                    verifyDigest(indexBytes, name, entry, digest)
+                    index = DataInputStream(indexBytes.inputStream()).use(ViewIndex::read)
                 } else {
-                    check(digest(input, entry.size).contentEquals(entry.digest)) {
+                    check(digest(input, entry.size, digest, buffer).contentEquals(entry.digest)) {
                         "generation entry $name differs from its manifest"
                     }
                 }
@@ -129,9 +149,19 @@ object GenerationManifest {
                 part.isNotEmpty() && Character.isJavaIdentifierStart(part.first()) && part.all(Character::isJavaIdentifierPart)
             })
 
-    private fun digest(input: InputStream, size: Int): ByteArray {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(minOf(8192, size + 1))
+    private fun entryBytes(input: InputStream, name: String, entry: Entry): ByteArray {
+        val bytes = input.readNBytes(entry.size)
+        check(bytes.size == entry.size && input.read() == -1) {
+            "generation entry $name differs from its manifest"
+        }
+        return bytes
+    }
+
+    private fun verifyDigest(bytes: ByteArray, name: String, entry: Entry, digest: MessageDigest) {
+        check(digest.digest(bytes).contentEquals(entry.digest)) { "generation entry $name differs from its manifest" }
+    }
+
+    private fun digest(input: InputStream, size: Int, digest: MessageDigest, buffer: ByteArray): ByteArray {
         var remaining = size
         while (remaining > 0) {
             val count = input.read(buffer, 0, minOf(buffer.size, remaining))

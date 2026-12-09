@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.di.aot
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
+import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.discovery.model.GenerationManifest
 import io.github.darkryh.katalyst.discovery.model.PlanComponent
@@ -13,6 +14,8 @@ import io.github.darkryh.katalyst.discovery.model.PlanRelink
 import io.github.darkryh.katalyst.discovery.model.ViewIndex
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import kotlin.reflect.KClass
 
 internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated: Set<String>? = null) {
@@ -118,7 +121,27 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             // The first plan on the search path wins; it must live in the application part of the sealed
             // classpath (checked below), so a plan packaged inside a dependency can never be selected.
             val resource = checkNotNull(loader.getResource(PlanFormat.RESOURCE)) { "no plan found" }
-            val generation = GenerationManifest.load(loader, resource)
+            val entries = System.getProperty("java.class.path").split(File.pathSeparatorChar)
+            val processors = Runtime.getRuntime().availableProcessors()
+            // Explicit classpath fingerprints do not depend on the plan. Overlap them with generation
+            // verification on larger launches when there are spare CPUs.
+            val generationTask = if (entries.size >= 32 && processors > 1) {
+                FutureTask {
+                    GenerationManifest.load(loader, resource, parallel = processors > 5)
+                }.also { task ->
+                    Thread(task, "katalyst-generation").apply { isDaemon = true }.start()
+                }
+            } else null
+            val launch = entries.map { File(it.ifEmpty { "." }).toPath().toAbsolutePath().normalize().toFile() }.distinct()
+            val planOrigin = GenerationManifest.origin(resource)
+            val preparationStart = System.nanoTime()
+            val prepared = generationTask?.let { runCatching { ClasspathSeal.prepareLaunch(launch) } }
+            val preparationNanos = System.nanoTime() - preparationStart
+            val generation = if (generationTask == null) GenerationManifest.load(loader, resource) else try {
+                generationTask.get()
+            } catch (failure: ExecutionException) {
+                throw checkNotNull(failure.cause)
+            }
             val data = generation.data
             val testing = data.testPlan
             fun selectedView(): LoadedPlan {
@@ -137,9 +160,6 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             check(Runtime.version().feature() == data.javaVersion) {
                 "JVM feature version ${Runtime.version().feature()} differs from plan version ${data.javaVersion}"
             }
-            val planOrigin = GenerationManifest.origin(resource)
-            val launch = System.getProperty("java.class.path").split(File.pathSeparatorChar)
-                .map { File(it.ifEmpty { "." }).absoluteFile.normalize() }.distinct()
             val sealStart = System.nanoTime()
             // The JVM reports the path it was started with; the plan origin is the real location of the archive.
             fun real(file: File): File = runCatching { file.canonicalFile }.getOrElse { file }
@@ -147,10 +167,15 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             val fatFailure = singleArchive?.let(ArchiveSeal::verify)
             if (fatFailure != null && !fatFailure.startsWith("archive carries no Katalyst seal")) error(fatFailure)
             if (singleArchive == null || fatFailure != null) {
-                data.classpath.verify(launch, planOrigin, data.javaVersion, testing)
+                if (prepared != null && !testing) {
+                    data.classpath.verify(prepared.getOrThrow(), planOrigin, data.javaVersion)
+                } else {
+                    data.classpath.verify(launch, planOrigin, data.javaVersion, testing)
+                }
             }
+            val sealNanos = System.nanoTime() - sealStart + if (prepared != null && !testing) preparationNanos else 0
             logger.debug("Katalyst AOT seal of {} dependencies checked in {} ms", data.classpath.dependencies.size,
-                (System.nanoTime() - sealStart) / 1_000_000.0)
+                sealNanos / 1_000_000.0)
             return selectedView()
         }
 

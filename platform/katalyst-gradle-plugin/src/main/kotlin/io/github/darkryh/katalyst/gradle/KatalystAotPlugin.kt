@@ -122,7 +122,10 @@ private fun wireApplication(target: Project, extension: KatalystAotExtension, st
         run.doFirst(RejectAmbiguousPlans(state.knownPlans, "run"))
     }
     qualifyFatArchives(target, extension, planFile)
-    target.afterEvaluate { wireLaunches(target, extension, state, main, runtimeFiles, launcher, plan) }
+    target.afterEvaluate {
+        wireLaunches(target, extension, state, main, runtimeFiles, launcher, plan)
+        if (extension.appCds.enabled.get()) wireAppCds(target, extension.appCds, launcher)
+    }
 }
 
 /** Shadow archives are recognised by type; any other single-archive task is declared with `fatArchive(...)`. */

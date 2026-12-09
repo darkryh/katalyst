@@ -78,6 +78,37 @@ A scan outside the coverage fails with a message naming the coverage.
 - **`run`** keeps its classpath, which must equal the linked layout; entries added by other
   plugins are rejected with their paths. It must launch on the toolchain the plan was linked for.
 
+## Application class-data sharing
+
+On JDK 21, enable AppCDS for the default installed application with this Gradle configuration.
+
+```kotlin
+katalyst {
+    appCds {
+        enabled.set(true)
+    }
+}
+```
+
+Run `./gradlew trainKatalystAppCds` with the environment of an isolated training deployment.
+Training runs the qualified application through runtime-ready hooks and then requests its normal
+shutdown so HotSpot can write the archive. It runs only when you request the training task.
+Use `trainingEnvironment`, `trainingArgs`, or `trainingJvmArgs` to supply overrides. The
+default `timeoutSeconds` covers startup, shutdown and the archive dump.
+
+Deploy the trained `installDist` directory with `app-cds/application.jsa`. The start scripts
+resolve it relative to the installation and continue to accept `JAVA_OPTS`. They start normally if
+the archive is missing or HotSpot rejects it. Train at the deployment's final installation path.
+JDK 21 can reject a moved archive when the recorded absolute classpath no longer exists. Retrain
+when the install location, JDK build, VM options, ordered classpath, or artifacts change.
+`app-cds/application.key` records those training inputs. Use `-Xlog:cds=info,class+load=info`
+to confirm the VM maps the archive and loads application classes from it.
+
+An independently qualified fat JAR can use its own archive. Train with
+`-XX:ArchiveClassesAtExit=/path/to/application.jsa` before `-jar`, wait through readiness,
+and stop the application normally. For subsequent launches use
+`java -Xshare:auto -XX:SharedArchiveFile=/path/to/application.jsa -jar app.jar` with the same JDK and VM options.
+
 ## Several launches
 
 ```kotlin
