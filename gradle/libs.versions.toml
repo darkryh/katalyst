@@ -5,7 +5,7 @@ kotlinx-coroutines = "1.11.0"
 kover = "0.9.11"
 ktor = "3.6.2"
 # Dispatch terminal-UI framework (io.github.darkryh.dispatch:dispatch-*), consumed by katalyst-tui.
-dispatch = "1.0.0-beta06"
+dispatch = "1.0.0-beta07"
 koin = "4.2.2"
 exposed = "1.6.1"
 logback = "1.6.8"
