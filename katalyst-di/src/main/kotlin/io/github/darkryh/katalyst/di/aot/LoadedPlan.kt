@@ -123,7 +123,7 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             // The first plan on the search path wins; it must live in the application part of the sealed
             // classpath (checked below), so a plan packaged inside a dependency can never be selected.
             val resource = checkNotNull(loader.getResource(PlanFormat.RESOURCE)) { "no plan found" }
-            rejectCompetingProductionPlans(loader, resource)
+            StartupPhaseTimer.measure("aot-plan-unique") { rejectCompetingProductionPlans(loader, resource) }
             val entries = System.getProperty("java.class.path").split(File.pathSeparatorChar)
             val processors = Runtime.getRuntime().availableProcessors()
             // Explicit classpath fingerprints do not depend on the plan. Overlap them with generation
