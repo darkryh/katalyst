@@ -13,6 +13,8 @@ import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.discovery.model.PlanRelink
 import io.github.darkryh.katalyst.discovery.model.ViewIndex
 import org.slf4j.LoggerFactory
+import java.io.BufferedInputStream
+import java.io.DataInputStream
 import java.io.File
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
@@ -121,6 +123,7 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             // The first plan on the search path wins; it must live in the application part of the sealed
             // classpath (checked below), so a plan packaged inside a dependency can never be selected.
             val resource = checkNotNull(loader.getResource(PlanFormat.RESOURCE)) { "no plan found" }
+            rejectCompetingProductionPlans(loader, resource)
             val entries = System.getProperty("java.class.path").split(File.pathSeparatorChar)
             val processors = Runtime.getRuntime().availableProcessors()
             // Explicit classpath fingerprints do not depend on the plan. Overlap them with generation
@@ -177,6 +180,33 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             logger.debug("Katalyst AOT seal of {} dependencies checked in {} ms", data.classpath.dependencies.size,
                 sealNanos / 1_000_000.0)
             return selectedView()
+        }
+
+        /**
+         * A launch has exactly one production plan. Plans ahead of it on the search path may be test plans, but a
+         * second production plan anywhere on the path would make the winner depend on classpath order, so the launch
+         * stops here, before any container activation, naming both origins. The common case, a single plan resource,
+         * costs one enumeration and no decoding.
+         */
+        internal fun rejectCompetingProductionPlans(loader: ClassLoader, first: java.net.URL) {
+            val urls = loader.getResources(PlanFormat.RESOURCE).toList()
+            if (urls.size < 2) return
+            val production = urls.filter { url ->
+                try {
+                    val plan = url.openStream().use { DataInputStream(BufferedInputStream(it)).use(PlanFormat::read) }
+                    !plan.testPlan
+                } catch (failure: Exception) {
+                    logger.warn("Katalyst ignoring unreadable additional plan at {}: {}", url, failure.message)
+                    false
+                }
+            }
+            if (production.size > 1) {
+                throw ProductionPlanMismatch(
+                    "Katalyst found more than one production plan: ${production.joinToString(" and ") { GenerationManifest.origin(it).path }}. " +
+                        "Exactly one production plan may be on the classpath (selected plan: ${GenerationManifest.origin(first).path}). " +
+                        "Remove the stale or duplicate archive and rebuild the launch.",
+                )
+            }
         }
 
         private fun productionRoots(data: PlanData, packages: List<String>?, verifyMain: Boolean): List<String>? {
