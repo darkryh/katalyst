@@ -2,7 +2,7 @@ package io.github.darkryh.katalyst.aotchecks
 
 import io.github.darkryh.katalyst.aot.KatalystAotCompiler
 import io.github.darkryh.katalyst.aot.RootsMode
-import io.github.darkryh.katalyst.di.aot.AotDiscoveryCheck
+import io.github.darkryh.katalyst.di.aot.PlannedDiscoverySnapshot
 import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
 import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
 import io.github.darkryh.katalyst.discovery.model.GenerationManifest
@@ -223,7 +223,7 @@ class SealTest {
         val java = File(System.getProperty("java.home")).resolve("bin/java")
         val log = File.createTempFile("launch-", ".log", work)
         val process = ProcessBuilder(java.path, "-cp", classpath.joinToString(File.pathSeparator),
-            AotDiscoveryCheck::class.java.name).redirectErrorStream(true).redirectOutput(log).start()
+            PlannedDiscoverySnapshot::class.java.name, "-").redirectErrorStream(true).redirectOutput(log).start()
         if (!process.waitFor(20, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             error("launch timed out, see $log")

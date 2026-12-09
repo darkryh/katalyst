@@ -7,19 +7,19 @@ package io.github.darkryh.katalyst.conventions
  * Katalyst is annotation-free: a class or function is "managed" because it implements
  * one of a small set of marker interfaces, or because a top-level function calls one of
  * a small set of routing DSL functions, or because a member function returns
- * [SCHEDULER_JOB_HANDLE]. Those rules are enforced at runtime by `katalyst-di`
- * (`AutoBindingRegistrar` / `ComponentRegistrationOrchestrator`).
+ * [SCHEDULER_JOB_HANDLE]. Those rules are enforced at build time by the linker
+ * (`katalyst-aot`) and replayed at boot by `katalyst-di` from the plan.
  *
  * Historically the constants encoding those rules were duplicated as `private` values
  * inside the runtime. Three different layers need the *same* rules:
  *
- *  - the **runtime** ([katalyst-di]) — the ultimate source of truth, what actually boots,
- *  - the **static analysis** layer ([katalyst-analysis]) — mirrors the runtime without
- *    booting an application, for Gradle tasks, CLIs, tests and reports,
+ *  - the **runtime** ([katalyst-di]) — replays the plan, what actually boots,
+ *  - the **linker** ([katalyst-aot]) — decides the plan at build time and exports
+ *    `katalyst-graph.json` for tools and reports,
  *  - the **IntelliJ plugin** — recognises the same entrypoints in the editor (PSI) so it
  *    can suppress false "unused" warnings and render gutter icons.
  *
- * Centralising the rules here means the runtime, analysis and IDE cannot disagree about
+ * Centralising the rules here means the runtime, linker and IDE cannot disagree about
  * what a Katalyst entrypoint is. This object is pure data — no Ktor, Exposed, Koin or
  * reflection — so any module can depend on it freely.
  */

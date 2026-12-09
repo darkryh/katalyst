@@ -33,7 +33,7 @@ internal enum class EntrypointKind(val label: String) {
 
 /**
  * Recognises Katalyst entrypoints from Kotlin PSI, applying the same closed rule-set the runtime
- * and `katalyst-analysis` use (sourced from [PluginConventions]).
+ * and the linker use (sourced from [PluginConventions]).
  *
  * All checks are resolve-light and defensive: marker membership uses light classes + the platform's
  * inheritance index; route functions are matched by their DSL call; scheduler methods by their

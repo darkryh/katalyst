@@ -10,7 +10,7 @@ package io.github.darkryh.katalyst.idea.convention
  *
  * Keep this in sync with `katalyst-conventions`. The surface is intentionally tiny — four DSL
  * function names and a handful of marker FQNs — so drift is easy to spot and cheap to fix; the
- * canonical module remains the single source of truth, and `katalyst-analysis` carries a contract
+ * canonical module remains the single source of truth, and the linker carries a contract
  * test that fails if any of these FQNs stop resolving.
  */
 internal object PluginConventions {

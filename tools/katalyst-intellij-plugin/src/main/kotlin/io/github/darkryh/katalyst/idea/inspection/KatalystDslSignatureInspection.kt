@@ -17,7 +17,7 @@ import org.jetbrains.kotlin.psi.KtVisitorVoid
  *  1. The function calls a `katalyst*` DSL but is `private`/`protected` — Katalyst only discovers
  *     public top-level functions, so it would be silently ignored.
  *  2. The function has a Ktor receiver and a route-ish name but calls no `katalyst*` DSL — almost
- *     certainly a forgotten DSL call (mirrors katalyst-analysis' INVALID_DSL_SIGNATURE check).
+ *     certainly a forgotten DSL call (mirrors the linker's route-signature check).
  */
 class KatalystDslSignatureInspection : LocalInspectionTool() {
 

@@ -6,7 +6,9 @@ import io.github.darkryh.katalyst.aot.RootsMode
 import io.github.darkryh.katalyst.aot.internalName
 import io.github.darkryh.katalyst.conventions.KatalystConventions
 import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
+import io.github.darkryh.katalyst.discovery.model.PlanComponent
 import io.github.darkryh.katalyst.discovery.model.PlanData
+import io.github.darkryh.katalyst.discovery.model.PlanDependency
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.discovery.model.PlanRelink
 import io.github.darkryh.katalyst.discovery.model.PlanRoute
@@ -168,6 +170,25 @@ class PackageInventoryTest {
         val nodes = Json.parseToJsonElement(graph.readText()).jsonObject.getValue("nodes").jsonArray
         assertEquals(listOf("direct", "reflective"), nodes.map {
             it.jsonObject.getValue("attributes").jsonObject.getValue("invocation").jsonPrimitive.content
+        })
+    }
+
+    @Test
+    fun `the graph carries duplicate binding and missing dependency diagnostics`() {
+        fun row(name: String, aliases: List<String>, dependencies: List<PlanDependency> = emptyList()) = PlanComponent(
+            name, aliases, emptyList(), emptyList(), true, true, dependencies, null, PlanFormat.NO_CALL_SITE, null, false,
+        )
+        val needs = PlanDependency("a.b.Absent", "absent", null, optional = false, nullable = false, open = true)
+        val plan = PlanData(
+            listOf("a.b"), 21, ClasspathSeal("", emptyList()), emptyMap(),
+            listOf(row("a.b.One", listOf("a.b.Port")), row("a.b.Two", listOf("a.b.Port"), listOf(needs))),
+            emptyList(), emptyList(), emptyList(), emptyList(),
+        )
+        val graph = work.resolve("diagnostics.json")
+        GraphExport.write(graph, plan)
+        val diagnostics = Json.parseToJsonElement(graph.readText()).jsonObject.getValue("diagnostics").jsonArray
+        assertEquals(listOf("DUPLICATE_BINDING", "MISSING_DEPENDENCY"), diagnostics.map {
+            it.jsonObject.getValue("kind").jsonPrimitive.content
         })
     }
 }

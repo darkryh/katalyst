@@ -84,13 +84,13 @@ class ProductionRootsTest {
     }
 
     @Test
-    fun `a production boot rejects different or empty roots before DI even without strict mode`() {
+    fun `a production boot rejects different or empty roots before DI`() {
         val output = generate("BootProbe", listOf("example", "example.app"))
         fun boot(vararg roots: String, main: String = "BootProbe"): String {
             val classpath = (listOf(classes, output) + jars).joinToString(File.pathSeparator)
             val process = ProcessBuilder(
                 File(System.getProperty("java.home"), "bin/java").path,
-                "-Dkatalyst.aot.strict=false", "-cp", classpath, "$fixtures.$main", *roots,
+                "-cp", classpath, "$fixtures.$main", *roots,
             ).redirectErrorStream(true).start()
             val log = process.inputStream.bufferedReader().use { it.readText() }
             assertEquals(1, process.waitFor(), log)

@@ -7,7 +7,7 @@ import com.intellij.openapi.project.Project
 import java.io.File
 
 /**
- * Loads and caches the `katalyst-graph.json` produced by `katalyst-analysis` for this project.
+ * Loads and caches the `katalyst-graph.json` written by the build-time linker (`katalystAot`) for this project.
  *
  * This is the metadata half of the plugin's hybrid architecture: instant editor features (implicit
  * usage, gutters, signature inspection) are pure PSI and need no build; the deeper, whole-app
@@ -15,8 +15,7 @@ import java.io.File
  * simply stay dormant when it is not. It is never a substitute for the live PSI rules — only an
  * enrichment.
  *
- * Generate the file from a build with `katalyst-analysis` (e.g. a Gradle task writing
- * `build/katalyst/katalyst-graph.json`); the service picks up changes by file modification time.
+ * The file is produced by the `katalystAot` task alongside the boot plan; the service picks up changes by file modification time.
  */
 @Service(Service.Level.PROJECT)
 class KatalystGraphService(private val project: Project) {

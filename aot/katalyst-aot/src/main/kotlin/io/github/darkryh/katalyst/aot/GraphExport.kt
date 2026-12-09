@@ -64,12 +64,47 @@ internal object GraphExport {
                     })
                 }
             })
-            put("diagnostics", buildJsonArray {})
+            put("diagnostics", buildJsonArray { diagnostics(plan).forEach { add(it) } })
             put("registrationOrder", buildJsonArray { plan.order.forEach { add(it) } })
         }
         file.parentFile.mkdirs()
         file.writeText(json.encodeToString(JsonObject.serializer(), graph) + "\n")
     }
+
+    /**
+     * What the linker could not fail the build for but a reader should see: a binding key claimed by several components,
+     * a constructor parameter with no binding in the linked classes, and a type that is bound reflectively because no
+     * direct constructor call was generated. Cycles and uninstantiable required types fail the link instead.
+     */
+    private fun diagnostics(plan: PlanData): List<JsonObject> = buildList {
+        val claims = plan.components.flatMap { row -> row.aliases.map { it to row.name } }.groupBy({ it.first }, { it.second })
+        for ((key, owners) in claims.toSortedMap()) {
+            val distinct = owners.distinct()
+            if (distinct.size > 1) add(diagnostic(
+                "WARNING", "DUPLICATE_BINDING", "Binding $key is claimed by ${distinct.sorted().joinToString()}",
+                key, "Qualify one of the bindings or remove the shared supertype from one component.",
+            ))
+        }
+        for (row in plan.components) for (dependency in row.dependencies) {
+            if (dependency.open && !dependency.optional && !dependency.nullable) add(diagnostic(
+                "WARNING", "MISSING_DEPENDENCY",
+                "${row.name} needs ${dependency.type}, which no linked class binds; it must be supplied at boot",
+                row.name, "Add the binding to a scanned package or register it from a feature.",
+            ))
+        }
+        for (row in plan.components) if (!row.instantiable) add(diagnostic(
+            "WARNING", "UNINSTANTIABLE_TYPE", "${row.name} has no constructor the container can call", row.name, null,
+        ))
+    }
+
+    private fun diagnostic(severity: String, kind: String, message: String, symbol: String, suggestion: String?): JsonObject =
+        buildJsonObject {
+            put("severity", severity)
+            put("kind", kind)
+            put("message", message)
+            put("symbolFqName", symbol)
+            suggestion?.let { put("suggestion", it) }
+        }
 
     private fun node(
         name: String, kind: String, rule: String, detail: String, attributes: Map<String, String> = emptyMap(),

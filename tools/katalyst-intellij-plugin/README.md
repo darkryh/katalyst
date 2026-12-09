@@ -21,15 +21,15 @@ can't see those reflective usages, so it reports framework code as *unused* and 
 
 - **PSI** ([`psi/KatalystPsi.kt`](src/main/kotlin/io/github/darkryh/katalyst/idea/psi/KatalystPsi.kt))
   powers the instant features above. They need no build and update on every keystroke. Recognition
-  uses the same closed rule-set as the runtime and `katalyst-analysis`, vendored in
+  uses the same closed rule-set as the runtime and the linker, vendored in
   [`PluginConventions`](src/main/kotlin/io/github/darkryh/katalyst/idea/convention/PluginConventions.kt).
 - **Metadata** ([`graph/KatalystGraphService.kt`](src/main/kotlin/io/github/darkryh/katalyst/idea/graph/KatalystGraphService.kt))
-  reads `katalyst-graph.json` produced by `katalyst-analysis` for whole-app features (cross-node
+  reads `katalyst-graph.json`, written by the build-time linker next to the plan, for whole-app features (cross-node
   navigation, dependency diagnostics). It stays dormant until the file exists, and never replaces the
   live PSI rules — it only enriches them. Wiring these into editor features is the post-1.0 work.
 
-This split keeps a single source of truth: the runtime is authoritative, `katalyst-analysis` mirrors
-it from the classpath, and the plugin mirrors the same tiny rule-set in PSI while deferring deep
+This split keeps a single source of truth: the linker is authoritative (the runtime replays its plan) and exports
+the graph, and the plugin mirrors the same tiny rule-set in PSI while deferring deep
 analysis to the shared `katalyst-graph.json`.
 
 ## Building

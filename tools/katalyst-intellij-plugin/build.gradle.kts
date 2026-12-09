@@ -32,7 +32,7 @@ val katalystVersion = "1.0.0-alpha02"
 val katalystConventions: Configuration by configurations.creating { isTransitive = false }
 
 // The plugin recognises Katalyst entrypoints in the editor (PSI) and consumes the
-// katalyst-graph.json produced by katalyst-analysis for deeper, whole-app features. It targets
+// katalyst-graph.json written by the build-time linker for deeper, whole-app features. It targets
 // IntelliJ IDEA Community and (because Android Studio ships the same platform + Kotlin plugin)
 // Android Studio.
 dependencies {
