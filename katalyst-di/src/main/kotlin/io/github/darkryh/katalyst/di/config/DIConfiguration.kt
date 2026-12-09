@@ -6,6 +6,7 @@ import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.core.di.get
 import io.github.darkryh.katalyst.core.di.getOrNull
 import io.github.darkryh.katalyst.core.lifecycle.ApplicationShutdown
@@ -353,7 +354,9 @@ internal fun bootstrapKatalystContainerInternal(
                             }
 
                             if (exposedTables.isNotEmpty()) {
-                                databaseFactory.createTable(*exposedTables, inBatch = exposedTables.size > 1)
+                                StartupPhaseTimer.measure("schema-create-tables") {
+                                    databaseFactory.createTable(*exposedTables, inBatch = exposedTables.size > 1)
+                                }
                                 logger.info("Created {} table(s)", exposedTables.size)
 
                                 // "Missing" has to mean the same thing for a column as it does for
@@ -364,7 +367,9 @@ internal fun bootstrapKatalystContainerInternal(
                                 // DatabaseFactory.addMissingColumns — and switchable for schemas
                                 // whose columns are owned by migrations.
                                 if (schemaManagement.createMissingColumns) {
-                                    addMissingColumns(databaseFactory, exposedTables)
+                                    StartupPhaseTimer.measure("schema-add-columns") {
+                                        addMissingColumns(databaseFactory, exposedTables)
+                                    }
                                 } else {
                                     logger.debug(
                                         "createMissingColumns = false - leaving columns of existing tables alone"
