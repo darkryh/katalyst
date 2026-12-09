@@ -90,11 +90,12 @@ Keep injection type-only and annotation-free everywhere else.
 
 ## Resolving inside Ktor handlers
 
-Inside a route, middleware, or WebSocket block, resolve dependencies with `ktInject`:
+Inside a route, middleware, or WebSocket block, resolve dependencies with `ktInject`. It returns
+`Lazy<T>`, so declare it with `by`:
 
 ```kotlin
-val service = call.ktInject<AuthService>()    // direct
-val settings by ktInject<JwtSettingsService>() // delegate
+val service by call.ktInject<AuthService>()    // on an ApplicationCall
+val settings by ktInject<JwtSettingsService>() // on a Route, Application or middleware
 ```
 
 See [Ktor integration](ktor.md).

@@ -93,28 +93,31 @@ src/main/resources/
 └── application-prod.yaml     # production overrides (mostly ${ENV} references)
 ```
 
-## Load the server deployment block
+## The server deployment block
 
-To configure the Ktor engine (host, port, thread pools, timeouts, TLS) from YAML, enable
-server tuning and add a `ktor.deployment` block:
-
-```kotlin
-features { enableServerTuning() }
-```
+Every application needs a `ktor.deployment` block: the engine reads it on every boot, and
+startup stops with the name of any required key that is missing. These are all the required
+keys:
 
 ```yaml
 ktor:
   deployment:
     host: ${SERVER_HOST:0.0.0.0}
     port: ${SERVER_PORT:8080}
-    shutdownGracePeriod: ${SHUTDOWN_GRACE_PERIOD:1000}
+    shutdownGracePeriod: ${SHUTDOWN_GRACE_PERIOD:1000}    # ms
+    shutdownTimeout: ${SHUTDOWN_TIMEOUT:5000}             # ms
     connectionGroupSize: ${CONNECTION_GROUP_SIZE:8}
     workerGroupSize: ${WORKER_GROUP_SIZE:8}
     callGroupSize: ${CALL_GROUP_SIZE:8}
+    maxInitialLineLength: ${MAX_INITIAL_LINE_LENGTH:4096} # bytes
+    maxHeaderSize: ${MAX_HEADER_SIZE:8192}                # bytes
+    maxChunkSize: ${MAX_CHUNK_SIZE:8192}                  # bytes
+    connectionIdleTimeoutMs: ${CONNECTION_IDLE_TIMEOUT:180000}
 ```
 
-See the [server deployment keys](../reference/configuration.md#server-deployment-keys) for the
-complete set, including TLS.
+`features { enableServerTuning() }` additionally makes these settings available to engine
+modules as a bean. See the [server deployment keys](../reference/configuration.md#server-deployment-keys)
+for the optional ones, including TLS.
 
 ## Read config values directly
 

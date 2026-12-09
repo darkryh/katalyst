@@ -21,11 +21,11 @@ import io.ktor.server.routing.*
 fun Route.authRoutes() = katalystRouting {
     route("/api/auth") {
         post("/register") {
-            val service = call.ktInject<AuthenticationService>()
+            val service by call.ktInject<AuthenticationService>()
             call.respond(HttpStatusCode.Created, service.register(call.receive()))
         }
         post("/login") {
-            val service = call.ktInject<AuthenticationService>()
+            val service by call.ktInject<AuthenticationService>()
             call.respond(service.login(call.receive()))
         }
     }

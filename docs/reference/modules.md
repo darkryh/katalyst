@@ -16,7 +16,7 @@ implementation("io.github.darkryh.katalyst:katalyst-starter-engine-netty")
 
 | Starter | Includes |
 |---------|----------|
-| `katalyst-starter-core` | Bootstrap, DI, scanning, YAML configuration, and events |
+| `katalyst-starter-core` | Bootstrap, DI, YAML configuration, and events |
 | `katalyst-starter-web` | Core starter and Ktor integration. Engine-agnostic — pair it with exactly one `katalyst-starter-engine-*` below |
 | `katalyst-starter-engine-netty` | The Netty engine module (`NettyServer`) plus the Ktor Netty engine artifact |
 | `katalyst-starter-engine-jetty` | The Jetty engine module (`JettyServer`) plus the Ktor Jetty engine artifact |

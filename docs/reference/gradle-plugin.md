@@ -34,9 +34,12 @@ missing or stale plan is a boot error.
   so the plan is on the classpath.
 - Shadow `relocate(...)` and `minimize()` are unsupported: they change the linked classes and fail
   the task.
-- Unsupported configuration or scheduler shapes (for example a `@ConfigPrefix` class the linker
-  cannot construct, or a scheduler method the bytecode proof rejects) are build errors that name
-  the class, not boot-time surprises.
+- Dependency cycles (`Katalyst dependency cycle: A -> B -> A`), types that cannot be constructed,
+  and `@ConfigPrefix` classes the linker cannot build are build errors that name the class.
+- A missing dependency (no component provides a constructor parameter's type) fails at boot,
+  before the server accepts traffic: `Missing dependency: X requires Y (param 'y')`. A scheduler
+  method that breaks the contract (for example a private one) is skipped at boot with a `WARN`;
+  see [Scheduler](scheduler.md).
 - Diagnostics for the whole graph (duplicate bindings, uninstantiable types, missing dependencies)
   are written to `katalyst-graph.json`.
 

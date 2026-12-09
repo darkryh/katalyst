@@ -170,8 +170,9 @@ through the `database { … }` block.
 
 ## Server deployment keys
 
-Read when `enableServerTuning()` is set. All live under `ktor.deployment`. A missing required
-key fails bootstrap with a `ConfigException` naming it.
+Read on every boot — the engine needs them — whether or not `enableServerTuning()` is set
+(that toggle additionally exposes them to engine modules as a bean). All live under
+`ktor.deployment`. A missing required key fails bootstrap with a `ConfigException` naming it.
 
 | Key | Type | Notes |
 |-----|------|-------|
@@ -212,9 +213,9 @@ classpath.
 | System property | Environment variable | Default | Effect |
 |-----|-----|-----|-----|
 | `katalyst.telemetry.enabled` | `KATALYST_TELEMETRY_ENABLED` | `true` | `false` turns telemetry off entirely. |
-| `katalyst.telemetry.host` | `KATALYST_TELEMETRY_HOST` | `127.0.0.1` | Interface the telemetry transport binds. |
+| `katalyst.telemetry.host` | `KATALYST_TELEMETRY_HOST` | `127.0.0.1` | Loopback address the transport binds; a non-loopback value is replaced with `127.0.0.1`. |
 | `katalyst.telemetry.port` | `KATALYST_TELEMETRY_PORT` | `0` | Fixed transport port; `0` lets the OS pick one. |
-| `katalyst.telemetry.memoryBudgetBytes` | `KATALYST_TELEMETRY_MEMORY_BUDGET_BYTES` | `12582912` (12 MB) | Upper bound for the in-memory telemetry store. |
+| `katalyst.telemetry.memoryBudgetBytes` | `KATALYST_TELEMETRY_MEMORY_BUDGET_BYTES` | `12582912` (12 MB) | Reported in the telemetry snapshot; not enforced yet. |
 | `katalyst.telemetry.quiet` | `KATALYST_TELEMETRY_QUIET` | `false` | `true` raises the root logger to WARN once telemetry attaches. |
 | `katalyst.telemetry.shutdownControl` | `KATALYST_TELEMETRY_SHUTDOWN_CONTROL` | `true` | `false` stops the inspector's `/shutdown` from stopping the backend. |
 | `katalyst.telemetry.spill` | `KATALYST_TELEMETRY_SPILL` | `false` | Read but currently has no effect. |

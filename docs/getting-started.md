@@ -26,21 +26,29 @@ mkdir bookmarks && cd bookmarks
 gradle init --type kotlin-application --dsl kotlin --package com.example --project-name bookmarks
 ```
 
-Replace the generated `app/build.gradle.kts` with this:
+Add this block at the top of the generated `settings.gradle.kts`, so Gradle can find the Katalyst
+plugin on Maven Central:
+
+```kotlin
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+```
+
+Then replace the generated `app/build.gradle.kts` with this:
 
 ```kotlin
 plugins {
-    kotlin("jvm") version "2.5.0"
-    id("io.ktor.plugin") version "3.6.2"
-    id("org.jetbrains.kotlin.plugin.serialization") version "2.5.0"
-    application
+    id("io.github.darkryh.katalyst") version "1.0.0-beta06"
 }
 
 repositories { mavenCentral() }
 
 dependencies {
-    val katalyst = "1.0.0-beta06"
-    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:$katalyst"))
+    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta06"))
     implementation("io.github.darkryh.katalyst:katalyst-starter-web")
     implementation("io.github.darkryh.katalyst:katalyst-starter-engine-netty")
     implementation("io.github.darkryh.katalyst:katalyst-starter-persistence")
@@ -51,7 +59,19 @@ application {
 }
 ```
 
-You declare three things: the **BOM** and the **starters** you need. The BOM
+The **Katalyst plugin** applies Kotlin, serialization and `application`, sets the JDK 25 toolchain,
+and links your app's boot plan at build time: it finds your services, repositories and routes while
+compiling, so the app starts without scanning the classpath. It is required — an app built without
+it cannot start.
+
+Delete the placeholder sources `gradle init` created — this tutorial writes its own, and the
+generated test would no longer compile:
+
+```bash
+rm app/src/main/kotlin/com/example/App.kt app/src/test/kotlin/com/example/AppTest.kt
+```
+
+Next come the **BOM** and the **starters** you need. The BOM
 (`platform(...)`) pins every Katalyst artifact to one version, so the starter coordinates
 below carry no version of their own. Each starter then brings its external dependencies
 transitively — you never list Ktor, Exposed, HikariCP, or a JDBC driver yourself:
@@ -75,6 +95,15 @@ ktor:
   deployment:
     host: 0.0.0.0
     port: 8080
+    shutdownGracePeriod: 1000      # ms
+    shutdownTimeout: 5000          # ms
+    connectionGroupSize: 2
+    workerGroupSize: 4
+    callGroupSize: 8
+    maxInitialLineLength: 4096     # bytes
+    maxHeaderSize: 8192            # bytes
+    maxChunkSize: 8192             # bytes
+    connectionIdleTimeoutMs: 45000
 
 database:
   url: jdbc:h2:mem:bookmarks;DB_CLOSE_DELAY=-1
@@ -83,7 +112,20 @@ database:
   driver: org.h2.Driver
 ```
 
-The `${VAR:default}` syntax is available for environment overrides; you will see it in the
+Add `app/src/main/resources/logback.xml` too, so the console shows `INFO` and above (without it,
+Logback prints every `DEBUG` line):
+
+```xml
+<configuration>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder><pattern>%d{HH:mm:ss.SSS} %-5level %logger{20} - %msg%n</pattern></encoder>
+    </appender>
+    <root level="INFO"><appender-ref ref="CONSOLE"/></root>
+</configuration>
+```
+
+Every `ktor.deployment` key in `application.yaml` is required — Katalyst stops at startup and names any that is
+missing. The `${VAR:default}` syntax is available for environment overrides; you will see it in the
 [configuration how-to](how-to/configure-yaml.md). For now, plain values are fine.
 
 ## Step 3: Write the bootstrap
@@ -126,8 +168,10 @@ package com.example
 import io.github.darkryh.katalyst.core.persistence.Table
 import io.github.darkryh.katalyst.core.persistence.mapping
 import io.github.darkryh.katalyst.repositories.Identifiable
+import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
 
+@Serializable
 data class Bookmark(
     override val id: Long? = null,
     val url: String,
@@ -154,7 +198,8 @@ object BookmarksTable : LongIdTable("bookmarks"), Table<Long, Bookmark> {
 }
 ```
 
-The entity is a plain data class that implements `Identifiable<Long>` — `Table` and
+The entity is a plain data class that implements `Identifiable<Long>` and is `@Serializable`, so
+the routes can send it as JSON — `Table` and
 `CrudRepository` both require it, so the framework knows where the primary key lives. Keep `id`
 nullable with a `null` default: it is `null` before the row is inserted, and `save` uses that to
 decide between insert and update.
@@ -179,7 +224,7 @@ class BookmarkRepository : CrudRepository<Long, Bookmark> {
 ```
 
 Implementing `CrudRepository<Id, Entity>` gives you `save`, `findById`, `findAll`,
-`deleteById`, and more — for free. Because the class is under a scanned package, Katalyst
+`delete`, and more — for free. Because the class is under a scanned package, Katalyst
 registers it; you never new it up.
 
 ## Step 6: Define the service
@@ -232,12 +277,12 @@ data class AddBookmarkRequest(val url: String)
 
 fun Route.bookmarkRoutes() = katalystRouting {
     post("/bookmarks") {
-        val service = call.ktInject<BookmarkService>()
+        val service by call.ktInject<BookmarkService>()
         val request = call.receive<AddBookmarkRequest>()
         call.respond(HttpStatusCode.Created, service.add(request.url))
     }
     get("/bookmarks") {
-        val service = call.ktInject<BookmarkService>()
+        val service by call.ktInject<BookmarkService>()
         call.respond(service.list())
     }
 }
@@ -261,8 +306,8 @@ fun Application.jsonMiddleware() = katalystMiddleware {
 ```
 
 `katalystRouting`, `katalystMiddleware`, and `katalystWebSockets` are the three Ktor entry
-points Katalyst installs automatically once DI is ready. Inside a route, `call.ktInject<T>()`
-resolves a dependency.
+points Katalyst installs automatically once DI is ready. Inside a route, `val service by call.ktInject<T>()`
+resolves a dependency (it returns `Lazy<T>`, hence `by`).
 
 Katalyst calls these top-level functions for you, so your own code never references them — your
 IDE may flag them as unused. Install the [Katalyst IDE plugin](how-to/install-ide-plugin.md) and
@@ -277,8 +322,8 @@ the IDE recognizes them as framework entrypoints, so no `@Suppress("unused")` is
 You should see the bootstrap log, ending with the server starting:
 
 ```
-INFO  Katalyst - Bootstrap complete
 INFO  Application - Responding at http://0.0.0.0:8080
+INFO  katalystApplication - Application startup complete: ready for traffic (server + runtime-ready lifecycle initialized)
 ```
 
 In another terminal, add and list a bookmark:

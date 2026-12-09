@@ -54,7 +54,7 @@ And a route — `katalystRouting` registers it automatically:
 ```kotlin
 fun Route.greetingRoutes() = katalystRouting {
     get("/greet/{name}") {
-        val service = call.ktInject<GreetingService>()
+        val service by call.ktInject<GreetingService>()
         call.respond(service.greet(call.parameters["name"]!!))
     }
 }

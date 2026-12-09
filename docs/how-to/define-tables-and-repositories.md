@@ -92,7 +92,7 @@ object UserProfilesTable : LongIdTable("user_profiles"), Table<Long, UserProfile
 ## Define a repository
 
 Implement `CrudRepository<Id, Entity>` and point it at the table. You inherit `save`,
-`findById`, `findAll`, `deleteById`, and more.
+`findById`, `findAll`, `delete`, and more.
 
 ```kotlin
 import io.github.darkryh.katalyst.repositories.CrudRepository

@@ -22,7 +22,7 @@ fun Application.katalystRouting(block: Routing.() -> Unit)
 fun Route.authRoutes() = katalystRouting {
     route("/api/auth") {
         post("/login") {
-            val service = call.ktInject<AuthenticationService>()
+            val service by call.ktInject<AuthenticationService>()
             call.respond(service.login(call.receive()))
         }
     }
@@ -109,11 +109,12 @@ to default Ktor behavior.
 
 ## ktInject
 
-Resolves a dependency inside any Katalyst Ktor block. Two forms:
+Resolves a dependency inside any Katalyst Ktor block. It returns `Lazy<T>`, so declare it with
+`by` — `val service by call.ktInject<T>()` gives you the `Lazy`, not the service:
 
 ```kotlin
-val service = call.ktInject<AuthService>()      // direct, on an ApplicationCall
-val settings by ktInject<JwtSettingsService>()  // property delegate
+val service by call.ktInject<AuthService>()     // on an ApplicationCall
+val settings by ktInject<JwtSettingsService>()  // on a Route, Application or middleware
 ```
 
 `ktInject` resolves from the same container that injects your services, so request handlers

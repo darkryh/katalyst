@@ -3,16 +3,18 @@
 Katalyst runs on any of three Ktor server engines: Netty, Jetty, or CIO. You select one in
 the bootstrap by passing the engine object to `engine(...)`.
 
-`katalyst-starter-web` already bundles the **Netty** engine, so the default needs no extra
-dependency. To run on Jetty or CIO instead, add that engine's module — its version is
-managed by the BOM, so you omit the version — and the matching Ktor engine arrives
-transitively.
+`katalyst-starter-web` is engine-agnostic: add exactly one engine starter next to it. Its
+version is managed by the BOM, so you omit the version, and the matching Ktor engine arrives
+transitively. Netty is the usual default.
 
 ## Select an engine
 
 === "Netty"
 
-    Bundled in `katalyst-starter-web`; no extra dependency. Just pass the engine object:
+    ```kotlin
+    // build.gradle.kts — version comes from the Katalyst BOM
+    implementation("io.github.darkryh.katalyst:katalyst-starter-engine-netty")
+    ```
 
     ```kotlin
     import io.github.darkryh.katalyst.ktor.engine.netty.NettyServer
@@ -27,7 +29,7 @@ transitively.
 
     ```kotlin
     // build.gradle.kts — version comes from the Katalyst BOM
-    implementation("io.github.darkryh.katalyst:katalyst-ktor-engine-jetty")
+    implementation("io.github.darkryh.katalyst:katalyst-starter-engine-jetty")
     ```
 
     ```kotlin
@@ -43,7 +45,7 @@ transitively.
 
     ```kotlin
     // build.gradle.kts — version comes from the Katalyst BOM
-    implementation("io.github.darkryh.katalyst:katalyst-ktor-engine-cio")
+    implementation("io.github.darkryh.katalyst:katalyst-starter-engine-cio")
     ```
 
     ```kotlin
@@ -56,8 +58,8 @@ transitively.
     ```
 
 Each of `NettyServer`, `JettyServer`, and `CioServer` is an object implementing
-`KatalystServerEngine`, so swapping engines is a one-line change in the bootstrap (plus the
-engine module for non-default engines).
+`KatalystServerEngine`, so swapping engines is a one-line change in the bootstrap plus the
+matching engine starter.
 
 ## Which one
 

@@ -76,7 +76,7 @@ column directly may still need `EntityID`.
 interface CrudRepository<Id, Entity : Identifiable<Id>> where Id : Any, Id : Comparable<Id> {
     val table: IdTable<Id>
     // inherited helpers: save (insert if id == null, else update),
-    // findById, findAll, deleteById, map, …
+    // findById, findAll, delete, map, …
 }
 ```
 
