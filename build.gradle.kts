@@ -48,6 +48,19 @@ apiValidation {
     )
 }
 
+// The validator's isolated worker defaults to ASM 9.6, which cannot read Java 25 class files.
+val apiValidatorAsmVersion = libs.versions.asm.get()
+subprojects {
+    configurations.configureEach {
+        if (name == "bcv-rt-jvm-cp-resolver") {
+            resolutionStrategy.force(
+                "org.ow2.asm:asm:$apiValidatorAsmVersion",
+                "org.ow2.asm:asm-tree:$apiValidatorAsmVersion",
+            )
+        }
+    }
+}
+
 tasks.register("memoryBaseline") {
     group = "verification"
     description = "Runs the canonical full-backend memory validation workload"

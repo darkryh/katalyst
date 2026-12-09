@@ -69,7 +69,7 @@ class TestPlansTest {
     @Test
     fun `each plan is linked for the toolchain of the task that launches it`() {
         val fixture = application("toolchain", extra = """
-            tasks.test { javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) } }
+            tasks.test { javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) } }
             tasks.register("printToolchains") {
                 doLast {
                     tasks.getByName("test")
@@ -81,8 +81,8 @@ class TestPlansTest {
         """)
         val line = fixture.build("printToolchains").output.lines().first { it.startsWith("TOOLCHAINS=") }.removePrefix("TOOLCHAINS=")
         val (mainVersion, testVersion, mainJdk, testJdk) = line.split("/", limit = 4)
-        assertEquals("21", mainVersion)
-        assertEquals("21", testVersion)
+        assertEquals("25", mainVersion)
+        assertEquals("25", testVersion)
         assertTrue(mainJdk.isNotBlank() && mainJdk == testJdk, line)
     }
 

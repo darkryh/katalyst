@@ -10,14 +10,17 @@ import org.gradle.api.file.FileCollection
 import org.gradle.api.plugins.JavaApplication
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.application.CreateStartScripts
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import org.gradle.api.tasks.testing.Test
 import org.gradle.jvm.tasks.Jar
 import org.gradle.jvm.toolchain.JavaLauncher
 import org.gradle.jvm.toolchain.JavaToolchainService
+import org.gradle.process.CommandLineArgumentProvider
 import java.io.File
 import java.util.concurrent.Callable
 
@@ -117,15 +120,32 @@ private fun wireApplication(target: Project, extension: KatalystAotExtension, st
 
     // `run` keeps whatever classpath it has; it must be exactly the layout the plan was linked against.
     target.tasks.named("run", JavaExec::class.java).configure { run ->
+        run.jvmArgumentProviders.add(CompactHeaderArguments(compactHeaderOptions(extension, run.javaLauncher)))
         run.doFirst(RequireLinkedJvm(link.flatMap { it.javaVersion }, "run"))
         run.doFirst(RequireLinkedLayout(main.output + runtimeFiles, "run"))
         run.doFirst(RejectAmbiguousPlans(state.knownPlans, "run"))
     }
     qualifyFatArchives(target, extension, planFile)
     target.afterEvaluate {
+        val compactHeaders = compactHeaderOptions(extension, launcher)
+        target.tasks.named("startScripts", CreateStartScripts::class.java).configure { scripts ->
+            scripts.defaultJvmOpts = compactHeaders.get() + scripts.defaultJvmOpts?.toList().orEmpty()
+        }
         wireLaunches(target, extension, state, main, runtimeFiles, launcher, plan)
-        if (extension.appCds.enabled.get()) wireAppCds(target, extension.appCds, launcher)
+        if (extension.aotCache.enabled.get()) wireAotCache(target, extension.aotCache, launcher)
     }
+}
+
+private fun compactHeaderOptions(
+    extension: KatalystAotExtension,
+    launcher: Provider<JavaLauncher>,
+): Provider<List<String>> = extension.compactObjectHeaders.zip(launcher) { enabled, java ->
+    if (java.metadata.languageVersion.asInt() < 25) emptyList()
+    else listOf(if (enabled) "-XX:+UseCompactObjectHeaders" else "-XX:-UseCompactObjectHeaders")
+}
+
+private class CompactHeaderArguments(@get:Input val options: Provider<List<String>>) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = options.get()
 }
 
 /** Shadow archives are recognised by type; any other single-archive task is declared with `fatArchive(...)`. */
@@ -175,6 +195,8 @@ private fun wireLaunches(
             run.description = "Runs the '${launch.name}' launch."
             run.classpath = classpath
             run.mainClass.set(launch.mainClass)
+            run.javaLauncher.convention(launcher)
+            run.jvmArgumentProviders.add(CompactHeaderArguments(compactHeaderOptions(extension, run.javaLauncher)))
             run.doFirst(RequireLinkedJvm(link.flatMap { it.javaVersion }, "run$label"))
             run.doFirst(RejectAmbiguousPlans(state.knownPlans, "run$label"))
         }

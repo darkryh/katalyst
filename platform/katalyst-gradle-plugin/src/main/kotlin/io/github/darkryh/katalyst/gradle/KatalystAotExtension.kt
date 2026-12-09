@@ -35,11 +35,18 @@ abstract class KatalystAotExtension @Inject constructor(objects: ObjectFactory) 
     /** Configures [launches]. */
     fun launches(action: Action<NamedDomainObjectContainer<KatalystLaunch>>) = action.execute(launches)
 
-    /** Optional JDK application class-data sharing for the installed application. */
-    val appCds: KatalystAppCds = objects.newInstance(KatalystAppCds::class.java)
+    /** Enables compact object headers for application launches on JDK 25 and newer. Defaults to true. */
+    abstract val compactObjectHeaders: Property<Boolean>
 
-    /** Configures [appCds]. */
-    fun appCds(action: Action<KatalystAppCds>) = action.execute(appCds)
+    init {
+        compactObjectHeaders.convention(true)
+    }
+
+    /** Optional HotSpot AOT cache for the installed application. */
+    val aotCache: KatalystAotCache = objects.newInstance(KatalystAotCache::class.java)
+
+    /** Configures [aotCache]. */
+    fun aotCache(action: Action<KatalystAotCache>) = action.execute(aotCache)
 
     internal val fatArchives = mutableListOf<TaskProvider<out AbstractArchiveTask>>()
 

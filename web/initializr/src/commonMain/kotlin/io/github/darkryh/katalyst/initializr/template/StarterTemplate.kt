@@ -31,7 +31,7 @@ object StarterTemplate {
     const val GRADLE_VERSION: String = "9.9.3"
 
     /** JVM toolchain the generated project compiles against. */
-    const val JVM_TARGET: String = "21"
+    const val JVM_TARGET: String = "25"
 
     private const val PKG = "src/main/kotlin/{{PACKAGE_PATH}}"
 
@@ -202,6 +202,8 @@ object StarterTemplate {
             add("Kotlin + Ktor, Spring Boot's developer experience the Kotlin way.")
             add("")
             add("## Run it")
+            add("")
+            add("Use JDK {{JVM}} to build and run the application.")
             add("")
             if (sel.isEnabled(Feature.OBSERVABILITY)) {
                 add("A terminal UI needs a real TTY, so launch with the bundled `run.sh`: it installs a native")

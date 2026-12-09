@@ -16,9 +16,11 @@ What it proves:
 
 ## Run
 
+Use JDK 25 for the Gradle build and application.
+
 ```bash
 # 1. From the framework root, publish the artifacts under test:
-./gradlew publishToMavenLocal
+./gradlew publishToMavenLocal -PkatalystVersion=1.0.0-beta05-aot
 
 # 2. Validate every engine:
 harness/consumer-smoke/run-all-engines.sh

@@ -46,6 +46,8 @@ samples/plugin composites with `-PincludeSamplesComposite=true` /
 outside the namespace keeps a never-published module out of the BOM by construction.
 
 ## Build, Test, and Development Commands
+Use JDK 25 to run the Gradle build and its application tests.
+
 - `./gradlew build` — compiles every module and runs checks (tests, public-API compatibility).
 - `./gradlew test` — runs the full test suite across modules.
 - `./gradlew :katalyst-scheduler:test` (or any `:module:test`) — targets a single module.

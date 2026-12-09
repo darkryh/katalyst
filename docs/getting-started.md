@@ -11,7 +11,7 @@ You will build a small **bookmarks API**: store a URL, list the stored URLs.
 
 You need:
 
-- **JDK 21 or newer** (`java -version` to check).
+- **JDK 25 or newer** (`java -version` to check).
 - **Gradle** (the wrapper below handles the version).
 - Familiarity with Kotlin and basic Ktor concepts (routes, `call.respond`).
 

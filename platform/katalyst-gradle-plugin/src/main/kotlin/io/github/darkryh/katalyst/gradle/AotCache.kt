@@ -30,9 +30,9 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 
-/** Settings for the optional JDK application class-data archive of the installed application. */
-abstract class KatalystAppCds {
-    /** Adds archive support to the start scripts and registers an explicit training task. Defaults to false. */
+/** Settings for the optional HotSpot AOT cache of the installed application. */
+abstract class KatalystAotCache {
+    /** Adds AOT cache support to the start scripts and registers an explicit training task. Defaults to false. */
     abstract val enabled: Property<Boolean>
 
     /** Additional JVM arguments for the training launch, after the application's defaults. */
@@ -53,22 +53,22 @@ abstract class KatalystAppCds {
     }
 }
 
-private const val ARCHIVE = "application.jsa"
-private const val ARCHIVE_DIR = "app-cds"
-private const val READY_PROPERTY = "katalyst.app-cds.ready-file"
-private val JVM_ENVIRONMENT = listOf("JDK_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS")
+private const val ARCHIVE = "app.aot"
+private const val ARCHIVE_DIR = "aot-cache"
+private const val READY_PROPERTY = "katalyst.aot-cache.ready-file"
+private val JVM_ENVIRONMENT = listOf("JDK_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_AOT_VM_OPTIONS")
 
-internal fun wireAppCds(target: Project, extension: KatalystAppCds, launcher: Provider<JavaLauncher>) {
+internal fun wireAotCache(target: Project, extension: KatalystAotCache, launcher: Provider<JavaLauncher>) {
     val scripts = target.tasks.named("startScripts", CreateStartScripts::class.java)
-    scripts.configure { it.doLast(AddAppCdsOptions()) }
+    scripts.configure { it.doLast(AddAotCacheOptions()) }
 
     val install = target.tasks.named("installDist", Sync::class.java)
     val distribution = target.layout.dir(install.map { it.destinationDir })
     val jars = scripts.map { it.classpath!!.files.map(File::getName) }
 
-    target.tasks.register("trainKatalystAppCds", TrainAppCds::class.java) { task ->
+    target.tasks.register("trainKatalystAotCache", TrainAotCache::class.java) { task ->
         task.group = "application"
-        task.description = "Boots the qualified installed application through readiness to train a JDK AppCDS archive."
+        task.description = "Boots the qualified installed application through readiness to train an AOT cache."
         task.dependsOn(install)
         task.launcher.set(launcher)
         task.mainClass.set(scripts.flatMap { it.mainClass })
@@ -89,29 +89,29 @@ internal fun wireAppCds(target: Project, extension: KatalystAppCds, launcher: Pr
     }
 }
 
-private class AddAppCdsOptions : Action<Task> {
+private class AddAotCacheOptions : Action<Task> {
     override fun execute(task: Task) {
         val scripts = task as CreateStartScripts
         val unix = scripts.unixScript.readText()
         val unixLaunch = "exec \"\$JAVACMD\" \"\$@\""
-        check(unix.lineSequence().any { it == unixLaunch }) { "Unsupported Unix start script for AppCDS" }
+        check(unix.lineSequence().any { it == unixLaunch }) { "Unsupported Unix start script for AOT cache" }
         scripts.unixScript.writeText(unix.replace(unixLaunch, """
             if [ -r "${'$'}APP_HOME/$ARCHIVE_DIR/$ARCHIVE" ]; then
-                set -- "-Xshare:auto" "-XX:SharedArchiveFile=${'$'}APP_HOME/$ARCHIVE_DIR/$ARCHIVE" "${'$'}@"
+                set -- "-XX:AOTMode=auto" "-XX:AOTCache=${'$'}APP_HOME/$ARCHIVE_DIR/$ARCHIVE" "${'$'}@"
             fi
             $unixLaunch
         """.trimIndent()))
 
         val windows = scripts.windowsScript.readText()
         val windowsLaunch = """"%JAVA_EXE%" %DEFAULT_JVM_OPTS%"""
-        val launchUpdated = """"%JAVA_EXE%" %KATALYST_CDS_OPTS% %DEFAULT_JVM_OPTS%"""
+        val launchUpdated = """"%JAVA_EXE%" %KATALYST_AOT_CACHE_OPTS% %DEFAULT_JVM_OPTS%"""
         val marker = ":execute"
-        check(marker in windows && windowsLaunch in windows) { "Unsupported Windows start script for AppCDS" }
+        check(marker in windows && windowsLaunch in windows) { "Unsupported Windows start script for AOT cache" }
         val newline = if ("\r\n" in windows) "\r\n" else "\n"
         val options = listOf(
             marker,
-            "set KATALYST_CDS_OPTS=",
-            """if exist "%APP_HOME%\$ARCHIVE_DIR\$ARCHIVE" set KATALYST_CDS_OPTS=-Xshare:auto "-XX:SharedArchiveFile=%APP_HOME%\$ARCHIVE_DIR\$ARCHIVE"""",
+            "set KATALYST_AOT_CACHE_OPTS=",
+            """if exist "%APP_HOME%\$ARCHIVE_DIR\$ARCHIVE" set KATALYST_AOT_CACHE_OPTS=-XX:AOTMode=auto "-XX:AOTCache=%APP_HOME%\$ARCHIVE_DIR\$ARCHIVE"""",
         ).joinToString(newline)
         scripts.windowsScript.writeText(windows.replace(marker, options).replace(windowsLaunch, launchUpdated))
     }
@@ -119,7 +119,7 @@ private class AddAppCdsOptions : Action<Task> {
 
 /** Trains an archive with the same qualified JARs, order, entry point and toolchain as the installed launch. */
 @DisableCachingByDefault(because = "HotSpot archives depend on the training VM and the installed JAR metadata")
-abstract class TrainAppCds : DefaultTask() {
+abstract class TrainAotCache : DefaultTask() {
     @get:Nested
     abstract val launcher: Property<JavaLauncher>
 
@@ -175,11 +175,13 @@ abstract class TrainAppCds : DefaultTask() {
 
     @TaskAction
     fun train() {
+        val java = launcher.get()
+        require(java.metadata.languageVersion.asInt() >= 25) { "AOT cache training requires JDK 25 or newer" }
         val timeout = timeoutSeconds.get()
-        require(timeout > 0) { "AppCDS training timeout must be positive" }
+        require(timeout > 0) { "AOT cache training timeout must be positive" }
         val jars = installedJars()
         check(jars.isNotEmpty() && jars.all { it.isFile && it.extension.equals("jar", true) }) {
-            "AppCDS training needs an installed classpath of JAR files"
+            "AOT cache training needs an installed classpath of JAR files"
         }
         val output = archiveDirectory.get().asFile.apply { mkdirs() }
         val staging = Files.createTempDirectory(output.toPath(), "training-").toFile()
@@ -187,8 +189,8 @@ abstract class TrainAppCds : DefaultTask() {
         val ready = staging.resolve("ready")
         val log = temporaryDir.resolve("training.log")
         try {
-            val command = listOf(launcher.get().executablePath.asFile.path) + jvmArgs.get() + listOf(
-                "-Xshare:auto", "-XX:ArchiveClassesAtExit=${archive.path}", "-D$READY_PROPERTY=${ready.path}",
+            val command = listOf(java.executablePath.asFile.path) + jvmArgs.get() + listOf(
+                "-XX:AOTCacheOutput=${archive.path}", "-D$READY_PROPERTY=${ready.path}",
                 "-cp", jars.joinToString(File.pathSeparator) { it.path }, mainClass.get(),
             ) + appArgs.get()
             val process = ProcessBuilder(command)
@@ -199,13 +201,14 @@ abstract class TrainAppCds : DefaultTask() {
                 .start()
             try {
                 if (!process.waitFor(timeout, TimeUnit.SECONDS)) {
-                    throw GradleException("AppCDS training timed out after $timeout seconds. See $log")
+                    throw GradleException("AOT cache training timed out after $timeout seconds. See $log")
                 }
                 check(process.exitValue() == 0 && ready.isFile && archive.length() > 0L) {
-                    "AppCDS training must complete Katalyst readiness and exit with an archive. See $log"
+                    "AOT cache training must complete Katalyst readiness and exit with an archive. See $log"
                 }
             } finally {
                 if (process.isAlive) {
+                    process.descendants().forEach { it.destroyForcibly() }
                     process.destroyForcibly()
                     process.waitFor(5, TimeUnit.SECONDS)
                 }
@@ -213,8 +216,8 @@ abstract class TrainAppCds : DefaultTask() {
             val key = archiveKey(jars)
             Files.move(archive.toPath(), output.resolve(ARCHIVE).toPath(),
                 StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            output.resolve("application.key").writeText("$key\n")
-            logger.lifecycle("Katalyst AppCDS: trained {} ({})", output.resolve(ARCHIVE), key)
+            output.resolve("app.key").writeText("$key\n")
+            logger.lifecycle("Katalyst JVM AOT cache: trained {} ({})", output.resolve(ARCHIVE), key)
         } finally {
             staging.deleteRecursively()
         }

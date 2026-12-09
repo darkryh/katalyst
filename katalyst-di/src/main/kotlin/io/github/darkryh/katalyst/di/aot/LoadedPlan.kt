@@ -182,7 +182,8 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
         private fun productionRoots(data: PlanData, packages: List<String>?, verifyMain: Boolean): List<String>? {
             val launch = "${data.mainClass}.main"
             if (verifyMain) {
-                val actualMain = StackWalker.getInstance().walk { frames ->
+                // JDK 25 needs the class reference option to read a frame's method descriptor.
+                val actualMain = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk { frames ->
                     frames.filter { it.methodName == "main" && it.descriptor == "([Ljava/lang/String;)V" }
                         .reduce { _, outer -> outer }.map { it.className }.orElse(null)
                 }

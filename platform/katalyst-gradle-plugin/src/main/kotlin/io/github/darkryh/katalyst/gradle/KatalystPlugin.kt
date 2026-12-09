@@ -29,8 +29,8 @@ class KatalystPlugin : Plugin<Project> {
             apply("io.github.darkryh.katalyst.aot")
         }
 
-        // Katalyst is built and runs on Java 21; pin the consumer's Kotlin toolchain to match the
+        // Katalyst is built and runs on Java 25; pin the consumer's Kotlin toolchain to match the
         // framework bytecode it links against.
-        target.extensions.getByType(KotlinJvmProjectExtension::class.java).jvmToolchain(21)
+        target.extensions.getByType(KotlinJvmProjectExtension::class.java).jvmToolchain(25)
     }
 }

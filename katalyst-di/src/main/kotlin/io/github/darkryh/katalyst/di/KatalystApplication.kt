@@ -584,9 +584,9 @@ fun katalystApplication(
             logger.info(
                 "Application startup complete: ready for traffic (server + runtime-ready lifecycle initialized)"
             )
-            System.getProperty("katalyst.app-cds.ready-file")?.let { file ->
+            System.getProperty("katalyst.aot-cache.ready-file")?.let { file ->
                 Files.createFile(Path.of(file))
-                ApplicationShutdown.request("AppCDS training")
+                ApplicationShutdown.request("JVM AOT cache training")
             }
         }
 

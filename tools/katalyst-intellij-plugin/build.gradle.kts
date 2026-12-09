@@ -104,6 +104,7 @@ intellijPlatform {
 }
 
 kotlin {
+    // Target the Java runtime bundled with the supported IntelliJ 2024.2 baseline.
     jvmToolchain(21)
 }
 
