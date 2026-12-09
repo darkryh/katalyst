@@ -327,10 +327,51 @@ public final class io/github/darkryh/katalyst/transactions/manager/DatabaseTrans
 	public synthetic fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;Lkotlinx/coroutines/CoroutineDispatcher;)V
 	public synthetic fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;Lkotlinx/coroutines/CoroutineDispatcher;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun activeTransactions ()Ljava/util/List;
+	public final fun adapterInventory ()Ljava/util/List;
 	public fun addAdapter (Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapter;)V
+	public final fun defaultConfiguration ()Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;
 	public final fun getAdapterCount ()I
 	public fun removeAdapter (Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapter;)V
 	public fun transaction (Ljava/lang/String;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$ActiveTransaction {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IJII)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()I
+	public final fun component5 ()J
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IJII)Lio/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$ActiveTransaction;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$ActiveTransaction;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IJIIILjava/lang/Object;)Lio/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$ActiveTransaction;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAgeMs ()J
+	public final fun getDeferredSideEffects ()I
+	public final fun getDepth ()I
+	public final fun getPendingEvents ()I
+	public final fun getState ()Ljava/lang/String;
+	public final fun getTransactionId ()Ljava/lang/String;
+	public final fun getWorkflowId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$AdapterInfo {
+	public fun <init> (Ljava/lang/String;IZ)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()Z
+	public final fun copy (Ljava/lang/String;IZ)Lio/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$AdapterInfo;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$AdapterInfo;Ljava/lang/String;IZILjava/lang/Object;)Lio/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$AdapterInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCritical ()Z
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPriority ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class io/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$Companion {

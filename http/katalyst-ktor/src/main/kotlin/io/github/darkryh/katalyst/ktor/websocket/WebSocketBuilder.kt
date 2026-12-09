@@ -4,6 +4,7 @@ import io.github.darkryh.katalyst.ktor.builder.verifyKatalystContainer
 import io.github.darkryh.katalyst.ktor.extension.getKatalystContainer
 import io.ktor.server.plugins.origin
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.path
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.Frame
@@ -71,11 +72,13 @@ class KatalystWebSocketRoutes internal constructor(val route: Route) {
      * Instrumented drop-in for Ktor's `webSocket(path) { }`: same handler receiver, same behavior,
      * plus session/frame telemetry. Handler failures are counted, then rethrown untouched.
      */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun webSocket(path: String, handler: suspend DefaultWebSocketServerSession.() -> Unit) {
-        WebSocketTelemetry.registerRoute(path)
+        val template = (route.path.trimEnd('/') + "/" + path.trim('/')).trimEnd('/').ifBlank { "/" }
+        WebSocketTelemetry.registerRoute(template)
         route.webSocket(path) {
             val remote = runCatching { call.request.origin.remoteHost }.getOrNull()
-            val stat = WebSocketTelemetry.sessionOpened(path, remote)
+            val stat = WebSocketTelemetry.sessionOpened(template, remote)
             var outcome = "normal"
             try {
                 val session = if (stat != null) CountingWebSocketSession(this, stat) else this
@@ -86,7 +89,17 @@ class KatalystWebSocketRoutes internal constructor(val route: Route) {
                 outcome = "error"
                 throw e
             } finally {
-                WebSocketTelemetry.sessionClosed(path, stat, outcome)
+                WebSocketTelemetry.finishSession(template, stat, outcome != "normal")
+                val reason = closeReason
+                val fallback = outcome
+                // Ktor can close the handler's incoming channel before its protocol writer records
+                // the close code. Observe session completion without delaying the application handler.
+                val record = {
+                    val code = if (reason.isCompleted && !reason.isCancelled) reason.getCompleted()?.code else null
+                    WebSocketTelemetry.recordCloseOutcome(code?.toString() ?: fallback)
+                }
+                val job = coroutineContext[kotlinx.coroutines.Job]
+                if (job == null) record() else job.invokeOnCompletion { record() }
             }
         }
     }

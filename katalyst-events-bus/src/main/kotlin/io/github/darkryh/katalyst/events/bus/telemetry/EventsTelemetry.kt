@@ -18,6 +18,15 @@ import kotlin.math.ceil
  */
 @KatalystInternalApi
 object EventsTelemetry {
+    private val asyncFailures = AtomicLong()
+
+    /** Cumulative failures while publishing deferred events after commit. */
+    fun asyncFailureCount(): Long = asyncFailures.get()
+
+    internal fun recordAsyncFailure() {
+        asyncFailures.incrementAndGet()
+    }
+
 
     private const val MAX_TYPES = 128
     private const val RECENT = 32
@@ -81,7 +90,7 @@ object TelemetryEventBusInterceptor : EventBusInterceptor {
     override suspend fun afterPublish(event: DomainEvent, result: PublishResult) {
         runCatching {
             EventsTelemetry.recordPublish(
-                eventType = event.eventType(),
+                eventType = event::class.qualifiedName ?: event.javaClass.name,
                 invoked = result.handlersInvoked,
                 succeeded = result.handlersSucceeded,
                 failed = result.handlersFailed,

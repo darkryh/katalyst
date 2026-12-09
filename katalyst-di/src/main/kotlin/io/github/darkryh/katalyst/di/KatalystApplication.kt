@@ -1,6 +1,5 @@
 package io.github.darkryh.katalyst.di
 
-import io.github.darkryh.katalyst.di.internal.distinctByIdentity
 
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.config.DatabaseConfig
@@ -31,6 +30,7 @@ import io.github.darkryh.katalyst.di.feature.KatalystBeanEngine
 import io.github.darkryh.katalyst.di.feature.KatalystFeature
 import io.github.darkryh.katalyst.di.lifecycle.BootstrapLifecycle
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
+import io.github.darkryh.katalyst.di.lifecycle.LifecycleStatusReport
 import io.github.darkryh.katalyst.di.lifecycle.BootstrapProgress
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStarted
@@ -384,31 +384,29 @@ class KatalystApplicationBuilder(
         val registryModules = discoveredRegistryModules
             ?: KtorModuleRegistry.consume().also { discoveredRegistryModules = it }
         val containerModules = container.getAll<KtorModule>()
-        val ktorModules = (registryModules + containerModules).distinctByIdentity()
+        val allModules = registryModules + containerModules
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<KtorModule, Boolean>())
+        val duplicates = mutableListOf<String>()
+        fun nameOf(module: KtorModule) =
+            (module as? io.github.darkryh.katalyst.di.internal.RouteModuleMarker)?.routeName ?: module.javaClass.name
 
-        logger.info("Discovered {} Ktor module(s) for installation", ktorModules.size)
-        val routeFunctionModuleCount = ktorModules.count { it is io.github.darkryh.katalyst.di.internal.RouteModuleMarker }
-        val frameworkModuleCount = ktorModules.size - routeFunctionModuleCount
-        logger.info(
-            "Ktor module install plan: {} framework module(s), {} route-function module(s)",
-            frameworkModuleCount,
-            routeFunctionModuleCount
-        )
-
-        ktorModules
-            .sortedBy { it.order }
-            .forEach { module ->
-                if (module is io.github.darkryh.katalyst.di.internal.RouteModuleMarker) {
-                    logger.debug(
-                        "Installing route-function module [{}] order={}",
-                        module::class.qualifiedName,
-                        module.order
-                    )
-                } else {
-                    logger.info("Installing Ktor module {}", module::class.qualifiedName)
-                }
+        val modules = allModules.filter { module ->
+            seen.add(module).also { added -> if (!added) duplicates += nameOf(module) }
+        }.sortedBy { it.order }
+        val entries = modules.map { module ->
+            val kind = if (module is io.github.darkryh.katalyst.di.internal.RouteModuleMarker) "route-function" else "module"
+            KtorInstallationReport.Entry(nameOf(module), kind, module.order, installed = false)
+        }.toMutableList()
+        logger.info("Discovered {} Ktor module(s) for installation", modules.size)
+        try {
+            modules.forEachIndexed { index, module ->
+                logger.debug("Installing Ktor module {}", entries[index].module)
                 module.install(application)
+                entries[index] = entries[index].copy(installed = true)
             }
+        } finally {
+            KtorInstallationReport.record(application, KtorInstallationReport.Snapshot(entries.toList(), duplicates.toList()))
+        }
 
         logger.info("Ktor application configured successfully")
     }
@@ -568,6 +566,17 @@ fun katalystApplication(
             val elapsedSeconds = (System.nanoTime() - bootStart) / 1_000_000_000.0
             logger.info("Katalyst started in {} s (actual)", String.format("%.3f", elapsedSeconds))
 
+            runCatching {
+                val connectors = runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(250) { embeddedServer.engine.resolvedConnectors() }
+                } ?: return@runCatching
+                val http = connectors.firstOrNull { it.type == io.ktor.server.engine.ConnectorType.HTTP }
+                val https = connectors.firstOrNull { it.type == io.ktor.server.engine.ConnectorType.HTTPS }
+                KtorInstallationReport.recordBoundAddresses(
+                    embeddedServer.application,
+                    KtorInstallationReport.BoundAddresses(http?.host ?: https?.host, http?.port, https?.port),
+                )
+            }.onFailure { error -> logger.debug("Could not read bound connectors", error) }
             BootstrapProgress.completeLifecycle(BootstrapLifecycle.HTTP_SERVER_STARTUP, "HTTP server is listening")
 
             val runtimeReadyResult = runCatching {
@@ -580,7 +589,9 @@ fun katalystApplication(
                 throw error
             }
 
-            StartupPhaseTimer.record(StartupPhaseTimer.BOOTSTRAP, System.nanoTime() - bootStart)
+            val elapsedNanos = System.nanoTime() - bootStart
+            LifecycleStatusReport.recordWallClock(elapsedNanos / 1_000_000)
+            StartupPhaseTimer.record(StartupPhaseTimer.BOOTSTRAP, elapsedNanos)
             logger.info(
                 "Application startup complete: ready for traffic (server + runtime-ready lifecycle initialized)"
             )
@@ -639,7 +650,7 @@ fun katalystApplication(
         // through the finally. That is the exact path SIGINT takes, so a requested shutdown and
         // Ctrl+C are the same shutdown.
         ApplicationShutdown.install(description = "embedded server stop") {
-            embeddedServer.stop(REQUESTED_SHUTDOWN_GRACE_MILLIS, REQUESTED_SHUTDOWN_TIMEOUT_MILLIS)
+            embeddedServer.stop()
         }
 
         embeddedServer.start(wait = true)
@@ -664,18 +675,6 @@ fun katalystApplication(
         BootstrapArgsHolder.clear()
     }
 }
-
-/**
- * How long a requested shutdown lets in-flight requests finish before the connectors close.
- *
- * A shutdown asked for by a human at an inspector prompt is not an emergency — the point is that it
- * drains, so a request already being served is not cut off mid-response. Long enough to finish
- * ordinary work, short enough that nobody waits on a stuck one.
- */
-private const val REQUESTED_SHUTDOWN_GRACE_MILLIS: Long = 1_000
-
-/** Hard ceiling on a requested shutdown: past this the engine stops regardless of what is in flight. */
-private const val REQUESTED_SHUTDOWN_TIMEOUT_MILLIS: Long = 5_000
 
 private fun printKatalystBanner() {
     // "false" means a console-owning feature (the embedded TUI) renders the banner itself —

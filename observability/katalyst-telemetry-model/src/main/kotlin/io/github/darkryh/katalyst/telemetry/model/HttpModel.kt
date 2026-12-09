@@ -20,7 +20,8 @@ data class ModuleInstallEntry(
 
 /**
  * Per-route latency/count rollup. Keyed by route TEMPLATE (`/user/{id}`), never raw path, so
- * path parameters cannot explode the store's cardinality.
+ * path parameters cannot explode the store's cardinality. Protocol upgrades and /internal/
+ * routes are excluded from the per-route view.
  */
 @Serializable
 data class RouteStats(

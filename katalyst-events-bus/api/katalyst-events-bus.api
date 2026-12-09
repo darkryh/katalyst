@@ -3,12 +3,14 @@ public final class io/github/darkryh/katalyst/events/bus/ApplicationEventBus : i
 	public fun <init> (Lkotlinx/coroutines/CoroutineDispatcher;Ljava/util/List;)V
 	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineDispatcher;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun configureHandlers (Lio/github/darkryh/katalyst/events/bus/EventHandlerConfig;)V
+	public final fun droppedObservationCount ()J
 	public fun events ()Lkotlinx/coroutines/flow/SharedFlow;
 	public fun eventsOf (Lkotlin/reflect/KClass;)Lkotlinx/coroutines/flow/Flow;
 	public final fun getHandlerConfig (Lio/github/darkryh/katalyst/events/DomainEvent;)Lio/github/darkryh/katalyst/events/bus/EventHandlerConfig;
 	public final fun hasHandlers (Lio/github/darkryh/katalyst/events/DomainEvent;)Z
 	public fun publish (Lio/github/darkryh/katalyst/events/DomainEvent;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun register (Lio/github/darkryh/katalyst/events/EventHandler;)V
+	public final fun subscriberCount ()I
 }
 
 public abstract interface class io/github/darkryh/katalyst/events/bus/EventBus {

@@ -83,6 +83,7 @@ internal class SchedulerInitializer : ReadyHook {
     private val delegationTargets = mutableSetOf<SchedulerBytecode.MethodRef>()
 
     override suspend fun onReady() {
+        io.github.darkryh.katalyst.scheduler.telemetry.SchedulerTelemetry.recordDiscovery(0, emptyMap())
         try {
             val plan = plannedScheduler()
             val container = KatalystContainerProvider.currentOrNull()
@@ -124,6 +125,10 @@ internal class SchedulerInitializer : ReadyHook {
             val candidates = plannedCandidates.filter { !it.record.isPrivate }.ordered()
             val validatedMethods = plannedCandidates.filter { !it.record.isPrivate && it.record.accepted }.ordered()
             val rejections = collectRejections(candidates, validatedMethods, plannedCandidates.filter { it.record.isPrivate })
+            io.github.darkryh.katalyst.scheduler.telemetry.SchedulerTelemetry.recordDiscovery(
+                validatedMethods.size + rejections.size,
+                rejections.asSequence().take(512).associate { it.candidate.signature to it.reason },
+            )
             StartupPhaseTimer.record(
                 StartupPhaseTimer.SCHEDULER_DISCOVERY,
                 System.nanoTime() - discoveryStart,

@@ -244,6 +244,7 @@ class EventsTransactionAdapter(
                 }
                 if (e is CancellationException || e !is Exception) throw e
                 failedCount++
+                io.github.darkryh.katalyst.events.bus.telemetry.EventsTelemetry.recordAsyncFailure()
                 logger.error(
                     "Failed to publish async event {} (eventId: {}): {} - Handler failures are isolated and don't rollback",
                     event::class.simpleName,

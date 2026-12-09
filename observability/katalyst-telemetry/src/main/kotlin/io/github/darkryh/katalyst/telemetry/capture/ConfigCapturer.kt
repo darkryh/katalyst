@@ -1,125 +1,80 @@
 package io.github.darkryh.katalyst.telemetry.capture
 
+import io.github.darkryh.katalyst.config.provider.ConfigReadDiagnostics
 import io.github.darkryh.katalyst.core.config.ConfigProvider
+import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.core.di.getOrNull
+import io.github.darkryh.katalyst.di.aot.BootstrapInventory
 import io.github.darkryh.katalyst.telemetry.model.ConfigEntry
 import io.github.darkryh.katalyst.telemetry.model.ConfigSnapshot
+import io.github.darkryh.katalyst.telemetry.model.EnvLedgerEntry
+import io.github.darkryh.katalyst.telemetry.model.EnvOutcome
+import io.github.darkryh.katalyst.telemetry.model.RequiredKey
 import io.github.darkryh.katalyst.telemetry.store.TelemetryStore
 
-/**
- * Taps the configuration subsystem and reports the effective merged config — the secret-masked
- * key/value browser the framework already computes at boot and then only holds behind the injected
- * [ConfigProvider] bean.
- *
- * The provider is read-only and side-effect-free:
- * - It resolves the [ConfigProvider] bean lazily at capture time via the active container. Before
- *   boot registers it (Phase 3), or when no configuration source was installed, that bean is absent
- *   and this capturer reports `null` (the whole section is simply unavailable).
- * - When present it reads the bean's PUBLIC surface only: [ConfigProvider.getAllKeys] for the dotted
- *   key set and [ConfigProvider.get] for each effective value. Intermediate tree nodes (whose value
- *   is a nested map) are skipped so only leaf key/value pairs are reported.
- *
- * SECRET MASKING happens here, at capture time, BEFORE any value leaves the process: any key whose
- * name matches (case-insensitive) `secret|password|passwd|token|apikey|api_key|key|credential` is
- * reported with `masked = true` and `maskedValue = "****"`; the raw value is never read into the
- * snapshot for those keys. The store never transmits an unmasked secret.
- *
- * The active profile and its source are a best-effort read of the same inputs the YAML loader uses
- * to select a profile (the `katalyst.profile` system property, then the `KATALYST_PROFILE` env var);
- * both stay `null` when no profile is selected.
- *
- * The value list is bounded ([MAX_ENTRIES]) so a pathologically large config can never produce an
- * unbounded section; `totalKeys` still reflects the full effective leaf count.
- *
- * Deferred (only reachable through `internal`/`private` framework API, left at model defaults):
- * - `filesLoaded`: the per-file load ledger lives in `YamlProfileLoader.loadConfiguration`, which
- *   merges files privately and discards which ones were found.
- * - `requiredKeys`: the required-key checklist is a `private` list inside `validateRequiredKeys`.
- * - `envLedger` / `unresolvedEnvVars`: `${VAR:default}` outcomes are computed in the (private)
- *   `EnvironmentVariableSubstitutor` pass and discarded after the merged map is built.
- * - `bindingActive` / `bindingErrors`: `ConfigBinder` is a stateless `object` that fails fast at
- *   boot; there is no retained public binding-ledger bean to read.
- * - [ConfigEntry.provenance]: the provider merges env + file into one flat map with no per-key
- *   origin exposed publicly.
- */
+/** Reports the effective configuration and the source's value-free load ledger. */
 class ConfigCapturer : SubsystemCapturer {
-
     override val id: String = "config"
 
     override fun install(store: TelemetryStore) {
-        store.configProvider = ::snapshot
+        store.configProvider = {
+            KatalystContainerProvider.currentOrNull()?.getOrNull<ConfigProvider>()?.let(::snapshot)
+        }
     }
 
-    private fun snapshot(): ConfigSnapshot? = runCatching {
-        val container = KatalystContainerProvider.currentOrNull()
-            ?: return@runCatching null
-
-        // Absent before the config feature registers the source, or when none was installed.
-        val provider = container.getOrNull<ConfigProvider>()
-            ?: return@runCatching null
-
-        var totalLeafKeys = 0
+    internal fun snapshot(provider: ConfigProvider): ConfigSnapshot {
+        val source = (provider as? ConfigSourceDiagnostics)?.sourceDiagnostics()
+        val placeholders = source?.placeholders.orEmpty()
+        val sensitiveKeys = placeholders.filter { SECRET_KEY.containsMatchIn(it.variable) }.mapTo(hashSetOf()) { it.key }
+        val unsetKeys = source?.unsetKeys.orEmpty()
         val entries = ArrayList<ConfigEntry>()
+        var totalKeys = 0
 
-        // Sorted for a stable, deterministic section; bounded by the config file's key count.
-        for (key in provider.getAllKeys().sorted()) {
-            val raw = runCatching { provider.get<Any>(key) }.getOrNull()
-            // A map here is an intermediate dotted-path node (e.g. "database"), not a value.
+        for (key in (provider.getAllKeys() + unsetKeys).sorted()) {
+            val unset = key in unsetKeys
+            val raw = if (unset) null else runCatching { provider.get<Any>(key) }.getOrNull()
             if (raw is Map<*, *>) continue
-
-            totalLeafKeys++
-            if (entries.size < MAX_ENTRIES) {
-                val secret = SECRET_KEY.containsMatchIn(key)
-                entries.add(
-                    ConfigEntry(
-                        key = key,
-                        // Mask BEFORE the value leaves the process: never read the raw secret in.
-                        maskedValue = if (secret) MASKED_VALUE else raw?.toString().orEmpty(),
-                        masked = secret,
-                    ),
-                )
-            }
+            totalKeys++
+            if (entries.size >= MAX_ENTRIES) continue
+            val value = raw?.toString().orEmpty()
+            val secret = SECRET_KEY.containsMatchIn(key) || key in sensitiveKeys ||
+                SENSITIVE_VALUE.containsMatchIn(value) || (raw is Collection<*> && raw.any { it is Map<*, *> })
+            entries += ConfigEntry(
+                key = key,
+                maskedValue = when {
+                    unset -> "(unset)"
+                    secret -> "****"
+                    else -> value
+                },
+                provenance = source?.provenance?.get(key),
+                masked = secret && !unset,
+                unset = unset,
+            )
         }
 
-        val (activeProfile, profileSource) = resolveActiveProfile()
-
-        ConfigSnapshot(
-            activeProfile = activeProfile,
-            profileSource = profileSource,
-            totalKeys = totalLeafKeys,
+        return ConfigSnapshot(
+            activeProfile = source?.profile,
+            profileSource = source?.profileSource,
+            filesLoaded = source?.filesLoaded.orEmpty(),
+            totalKeys = totalKeys,
             entries = entries,
+            requiredKeys = ConfigReadDiagnostics.requiredKeys(provider).toSortedMap().map { (key, present) ->
+                RequiredKey(key, present)
+            },
+            envLedger = placeholders.asSequence().map { EnvLedgerEntry(it.variable, EnvOutcome.valueOf(it.outcome.name)) }
+                .distinct().take(MAX_ENTRIES).toList(),
+            unresolvedEnvVars = placeholders.asSequence()
+                .filter { it.outcome == ConfigSourceDiagnostics.Outcome.USED_EMPTY }.map { it.variable }
+                .distinct().take(MAX_ENTRIES).toList(),
+            bindingActive = (BootstrapInventory.wiring()?.configCount ?: 0) > 0,
+            bindingErrors = listOfNotNull(BootstrapInventory.bindingFailure()),
         )
-    }.getOrNull()
-
-    /**
-     * Best-effort mirror of the YAML loader's default profile selection: the `katalyst.profile`
-     * system property wins over the `KATALYST_PROFILE` env var. Returns `(null, null)` when neither
-     * is set (or when a security manager forbids the read).
-     */
-    private fun resolveActiveProfile(): Pair<String?, String?> = runCatching {
-        System.getProperty(PROFILE_PROPERTY)?.takeIf { it.isNotBlank() }?.let {
-            return@runCatching it to "system-property:$PROFILE_PROPERTY"
-        }
-        System.getenv(PROFILE_ENV_VAR)?.takeIf { it.isNotBlank() }?.let {
-            return@runCatching it to "env:$PROFILE_ENV_VAR"
-        }
-        null to null
-    }.getOrElse { null to null }
+    }
 
     private companion object {
-        private const val MASKED_VALUE = "****"
-
-        /** Upper bound on reported entries; `totalKeys` still counts the full effective leaf set. */
         private const val MAX_ENTRIES = 512
-
-        private const val PROFILE_PROPERTY = "katalyst.profile"
-        private const val PROFILE_ENV_VAR = "KATALYST_PROFILE"
-
-        /** Case-insensitive secret-key matcher; a substring hit masks the value. */
-        private val SECRET_KEY = Regex(
-            "secret|password|passwd|token|apikey|api_key|key|credential",
-            RegexOption.IGNORE_CASE,
-        )
+        private val SECRET_KEY = Regex("secret|password|passwd|token|apikey|api_key|key|credential", RegexOption.IGNORE_CASE)
+        private val SENSITIVE_VALUE = Regex("://[^/\\s@]+@|[?;&](?:password|passwd|token|api[_-]?key|secret)=", RegexOption.IGNORE_CASE)
     }
 }

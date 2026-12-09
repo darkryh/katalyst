@@ -24,7 +24,7 @@ internal class ServerConfigurationResolver(
             )
         }
 
-        val compositeProvider = CompositeConfigProvider(providers)
+        val compositeProvider = providers.singleOrNull() ?: CompositeConfigProvider(providers)
 
         return try {
             val deployment = ServerDeploymentConfigurationLoader.loadConfig(compositeProvider)

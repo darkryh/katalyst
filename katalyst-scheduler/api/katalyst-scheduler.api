@@ -189,3 +189,16 @@ public final class io/github/darkryh/katalyst/scheduler/service/SchedulerService
 	public final fun stop ()V
 }
 
+public final class io/github/darkryh/katalyst/scheduler/telemetry/SchedulerTelemetry$Discovery {
+	public fun <init> (ILjava/util/Map;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/util/Map;
+	public final fun copy (ILjava/util/Map;)Lio/github/darkryh/katalyst/scheduler/telemetry/SchedulerTelemetry$Discovery;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/scheduler/telemetry/SchedulerTelemetry$Discovery;ILjava/util/Map;ILjava/lang/Object;)Lio/github/darkryh/katalyst/scheduler/telemetry/SchedulerTelemetry$Discovery;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCandidateCount ()I
+	public final fun getRejections ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+

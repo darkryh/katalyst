@@ -23,10 +23,10 @@ internal class BootstrapProgressLogger {
 
     data class LifecycleInfo(
         val lifecycle: BootstrapLifecycle,
-        var startTime: Long = 0L,
-        var endTime: Long = 0L,
-        var status: PhaseStatus = PhaseStatus.PENDING,
-        var message: String? = null
+        @Volatile var startTime: Long = 0L,
+        @Volatile var endTime: Long = 0L,
+        @Volatile var status: PhaseStatus = PhaseStatus.PENDING,
+        @Volatile var message: String? = null
     )
 
     enum class PhaseStatus {
@@ -60,6 +60,8 @@ internal class BootstrapProgressLogger {
         lifecycleStartTimes[lifecycle] = startTime
 
         lifecycleInfo.startTime = startTime
+        lifecycleInfo.endTime = 0L
+        lifecycleInfo.message = null
         lifecycleInfo.status = PhaseStatus.RUNNING
 
         logger.info("")

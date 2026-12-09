@@ -60,7 +60,18 @@ class ComponentRegistrationOrchestrator(
      *   of the plan cannot be satisfied by the container
      */
     internal fun registerPlan(plan: LoadedPlan, availableTypes: Set<KClass<*>>) {
-        StartupPhaseTimer.measure("aot-preflight") { plan.validateLinkedDependencies(container, availableTypes) }
+        val validationStart = System.nanoTime()
+        var errors = emptyList<io.github.darkryh.katalyst.di.error.ValidationError>()
+        try {
+            StartupPhaseTimer.measure("aot-preflight") { plan.validateLinkedDependencies(container, availableTypes) }
+        } catch (failure: io.github.darkryh.katalyst.di.exception.FatalDependencyValidationException) {
+            errors = failure.validationErrors
+            throw failure
+        } finally {
+            io.github.darkryh.katalyst.di.aot.BootstrapInventory.recordValidation(
+                (System.nanoTime() - validationStart) / 1_000_000, errors,
+            )
+        }
         val members = LinkedMembers(plan)
         StartupPhaseTimer.measure("aot-register", count = { plan.data.components.size }) {
             ExtensionPoints.all.forEach {
@@ -84,6 +95,7 @@ class ComponentRegistrationOrchestrator(
         try {
             registerAutomaticConfigurations(plan)
         } catch (e: Exception) {
+            io.github.darkryh.katalyst.di.aot.BootstrapInventory.recordBindingFailure(e)
             logger.error("Failed to load automatic configurations: {}", e.message)
             logger.debug("Full error during automatic config loading", e)
             throw e  // Fail-fast for configuration errors
@@ -249,12 +261,16 @@ class ComponentRegistrationOrchestrator(
         val featureId = extensionPoint.featureId ?: return
         if (featureId in enabledFeatureIds) return
 
+        val hint = extensionPoint.enableHint ?: "features { feature($featureId) }"
         logger.warn(
             "Found {} {} but the '{}' feature is not enabled - they will never run. Enable it with: {}",
             discoveredCount,
             extensionPoint.id,
             featureId,
-            extensionPoint.enableHint ?: "features { feature($featureId) }"
+            hint,
+        )
+        io.github.darkryh.katalyst.di.lifecycle.StartupWarnings.reportWarning(
+            "Features", "Found $discoveredCount ${extensionPoint.id} without the enabled '$featureId' feature", hint,
         )
     }
 

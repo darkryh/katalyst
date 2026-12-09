@@ -62,8 +62,11 @@ class SchedulerCapturer : SubsystemCapturer {
                     )
                 }
 
+                val discovery = SchedulerTelemetry.discovery()
                 SchedulerSnapshot(
                     jobs = jobs,
+                    discoveredCount = discovery.candidateCount,
+                    rejectedCandidates = discovery.rejections,
                     registeredCount = SchedulerTelemetry.registeredCount,
                     dispatcherParallelism = SchedulerTelemetry.dispatcherParallelism,
                     dispatcherInFlight = jobs.count { it.currentlyRunning },

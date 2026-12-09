@@ -16,7 +16,7 @@ import org.slf4j.LoggerFactory
  * guarded — descriptor I/O never breaks the app.
  */
 class RunDescriptorWriter(
-    private val appName: String,
+    private var appName: String,
     private val pid: Long,
     private val katalystVersion: String,
     private val host: String,
@@ -102,6 +102,10 @@ class RunDescriptorWriter(
         installShutdownHook()
     }
 
+    internal fun updateAppName(appName: String) {
+        this.appName = appName
+    }
+
     /** Flip the descriptor to READY once the app is serving traffic. */
     fun markReady() = write(DescriptorStatus.READY)
 
@@ -137,7 +141,7 @@ class RunDescriptorWriter(
     /** Best-effort: delete the descriptor; if that fails, leave a STOPPED marker in its place. */
     private fun retire() {
         val target = file ?: return
-        val deleted = runCatching { Files.deleteIfExists(target) }.getOrDefault(false)
-        if (!deleted) write(DescriptorStatus.STOPPED)
+        runCatching { Files.deleteIfExists(target) }
+            .onFailure { write(DescriptorStatus.STOPPED) }
     }
 }

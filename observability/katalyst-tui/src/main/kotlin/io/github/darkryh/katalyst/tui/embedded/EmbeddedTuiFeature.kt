@@ -27,9 +27,11 @@ import kotlin.system.exitProcess
  * Opt out with `-Dkatalyst.tui.enabled=false` or `KATALYST_TUI_ENABLED=false`. Every step is
  * guarded — an inspector failure can never break the backend.
  */
-object EmbeddedTuiFeature : KatalystFeature {
+object EmbeddedTuiFeature : KatalystFeature, io.github.darkryh.katalyst.di.feature.KatalystFeatureDiagnostics {
 
     override val id: String = "tui"
+
+    override val enabledForDiagnostics: Boolean get() = enabled()
 
     private val logger = LoggerFactory.getLogger("KatalystTui")
 

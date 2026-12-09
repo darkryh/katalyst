@@ -27,6 +27,34 @@ data class StartupLifecycleReport(
  * Facade for reading startup lifecycle state in a stable format.
  */
 object LifecycleStatusReport {
+    /** A recorded startup warning, including its optional remediation hint. */
+    data class Warning(val category: String, val message: String, val severity: String, val hint: String?)
+
+    /** Phase timestamps keyed by lifecycle reference. Pending phases have no timestamps. */
+    data class PhaseTiming(val startedAtEpochMs: Long?, val endedAtEpochMs: Long?)
+
+    /** Detailed observations recorded by the current boot. */
+    data class Details(
+        val phases: Map<String, PhaseTiming>,
+        val warnings: List<Warning>,
+        val actualWallClockMs: Long?,
+    )
+
+    @Volatile private var wallClockMs: Long? = null
+
+    /** Returns the startup warning ledger, phase timestamps and elapsed app startup time. */
+    fun details(): Details = Details(
+        BootstrapProgress.getLifecycles().associate {
+            it.lifecycle.lifecycleRef to PhaseTiming(it.startTime.takeIf { ms -> ms > 0 }, it.endTime.takeIf { ms -> ms > 0 })
+        },
+        StartupWarnings.get().map { Warning(it.category, it.message, it.severity.name, it.hint) },
+        wallClockMs,
+    )
+
+    internal fun recordWallClock(milliseconds: Long?) {
+        wallClockMs = milliseconds
+    }
+
     fun snapshot(): StartupLifecycleReport {
         val lifecycles = BootstrapProgress.getLifecycles().map { lifecycle ->
             StartupLifecycleReport.LifecycleReport(

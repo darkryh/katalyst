@@ -81,6 +81,7 @@ public abstract interface class io/github/darkryh/katalyst/core/persistence/Tabl
 
 public final class io/github/darkryh/katalyst/database/DatabaseFactory$Companion {
 	public final fun create (Lio/github/darkryh/katalyst/config/DatabaseConfig;)Lio/github/darkryh/katalyst/database/DatabaseFactory;
+	public final fun liveDataSourceCount ()I
 }
 
 public final class io/github/darkryh/katalyst/database/DatabasePoolSnapshot {
@@ -223,6 +224,33 @@ public final class io/github/darkryh/katalyst/repositories/CrudRepository$Defaul
 
 public abstract interface class io/github/darkryh/katalyst/repositories/Identifiable {
 	public abstract fun getId ()Ljava/lang/Object;
+}
+
+public final class io/github/darkryh/katalyst/repositories/RepositoryTelemetry$Counts {
+	public fun <init> (JJJJJJJJJ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()J
+	public final fun component6 ()J
+	public final fun component7 ()J
+	public final fun component8 ()J
+	public final fun component9 ()J
+	public final fun copy (JJJJJJJJJ)Lio/github/darkryh/katalyst/repositories/RepositoryTelemetry$Counts;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/repositories/RepositoryTelemetry$Counts;JJJJJJJJJILjava/lang/Object;)Lio/github/darkryh/katalyst/repositories/RepositoryTelemetry$Counts;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDeletes ()J
+	public final fun getFallbacks ()J
+	public final fun getHits ()J
+	public final fun getInserts ()J
+	public final fun getInvalidMappings ()J
+	public final fun getMisses ()J
+	public final fun getSaves ()J
+	public final fun getSqlFailures ()J
+	public final fun getUpdates ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class io/github/darkryh/katalyst/repositories/StaleEntityException : java/lang/RuntimeException {

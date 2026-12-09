@@ -374,6 +374,8 @@ private class DirectRouteFunctionModule(
     private val installer: (Any) -> Unit,
     private val method: () -> String,
 ) : KtorModule, RouteModuleMarker {
+    override val routeName: String get() = method()
+
     override fun install(application: Application) {
         try {
             if (applicationReceiver) installer(application)

@@ -204,6 +204,7 @@ internal fun bootstrapKatalystContainerInternal(
     }
 
     val modules = mutableListOf<KatalystBeanModule>()
+    val enabledFeatureIds = mutableListOf<String>()
     if (databaseConfig != null) modules += coreDIModule(databaseConfig, databaseFactory = checkNotNull(pendingDatabase)::await)
 
 
@@ -216,7 +217,11 @@ internal fun bootstrapKatalystContainerInternal(
 
     features.forEach { feature ->
         logger.debug("Including feature '{}' modules", feature.id)
-        modules += feature.provideBeanModules()
+        val featureModules = feature.provideBeanModules()
+        modules += featureModules
+        if ((feature as? io.github.darkryh.katalyst.di.feature.KatalystFeatureDiagnostics)?.enabledForDiagnostics != false) {
+            enabledFeatureIds += feature.id
+        }
     }
 
     modules += additionalModules
@@ -256,6 +261,7 @@ internal fun bootstrapKatalystContainerInternal(
             .map { it.type }
             .toSet()
         orchestrator.registerPlan(aotPlan, persistenceBindings)
+
         logger.info("ComponentRegistrationOrchestrator completed with full validation")
         BootstrapProgress.completeLifecycle(
             BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION,
@@ -286,7 +292,10 @@ internal fun bootstrapKatalystContainerInternal(
         feature.onReady(beanContext)
     }
 
-    if (databaseConfig == null) return container
+    if (databaseConfig == null) {
+        io.github.darkryh.katalyst.di.aot.BootstrapInventory.record(aotPlan.data, modules, enabledFeatureIds.toList())
+        return container
+    }
 
     val phaseLoggingEnabled = resolveTransactionPhaseLoggingEnabled(container)
     val transactionDefaultsModule = katalystBeanModule {
@@ -301,6 +310,9 @@ internal fun bootstrapKatalystContainerInternal(
         }
     }
     selectedBeanEngine.loadModules(listOf(transactionDefaultsModule), allowOverrides = allowOverrides)
+    io.github.darkryh.katalyst.di.aot.BootstrapInventory.record(
+        aotPlan.data, modules + transactionDefaultsModule, enabledFeatureIds.toList(),
+    )
 
     // PHASE 3: Database Schema Initialization & Validation
     BootstrapProgress.startLifecycle(BootstrapLifecycle.DATABASE_SCHEMA_INITIALIZATION)
@@ -411,6 +423,7 @@ internal fun bootstrapKatalystContainerInternal(
                             *exposedTables,
                             withLogs = true,
                         )
+                        io.github.darkryh.katalyst.di.aot.BootstrapInventory.recordSchemaDrift(pendingStatements.size)
                         if (pendingStatements.isNotEmpty()) {
                             val message = buildString {
                                 append("Database schema has ")
@@ -612,11 +625,13 @@ private fun resetBootScopedGlobals() {
     // shutdown seam for a container that is already gone.
     ApplicationShutdown.uninstall()
     activeFeatures = emptyList()
+    io.github.darkryh.katalyst.di.aot.BootstrapInventory.reset()
     pendingDatabaseFactory?.discard()
     pendingDatabaseFactory = null
     RegistryManager.resetAll()
     GlobalEventHandlerRegistry.consumeAll()
     BootstrapProgress.clear()
+    io.github.darkryh.katalyst.di.lifecycle.LifecycleStatusReport.recordWallClock(null)
     StartupWarnings.clear()
 }
 

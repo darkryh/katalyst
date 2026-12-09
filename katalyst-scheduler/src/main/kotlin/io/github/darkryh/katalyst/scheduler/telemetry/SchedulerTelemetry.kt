@@ -148,6 +148,18 @@ object SchedulerTelemetry {
         }
     }
 
+    /** Counts and rejection reasons from the scheduler's AOT-backed registration pass. */
+    data class Discovery(val candidateCount: Int, val rejections: Map<String, String>)
+
+    @Volatile private var discovery = Discovery(0, emptyMap())
+
+    /** Reads the most recent registration pass. */
+    fun discovery(): Discovery = discovery
+
+    internal fun recordDiscovery(candidateCount: Int, rejections: Map<String, String>) {
+        discovery = Discovery(candidateCount, rejections)
+    }
+
     private val jobs = ConcurrentHashMap<String, JobStat>()
     private val registrations = AtomicLong(0)
     private val retainedErrorChars = AtomicLong(0)

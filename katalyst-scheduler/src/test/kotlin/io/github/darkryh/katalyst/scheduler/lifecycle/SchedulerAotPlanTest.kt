@@ -131,6 +131,10 @@ class SchedulerAotPlanTest {
         assertTrue(types.size >= 8, "fixtures missing: $types")
         val planned = observe(types, SchedulerPlanSupport.generate(types.map { it.name }))
         assertDiscoveryGolden("scheduler-boot", planned.snapshot())
+        val discovery = io.github.darkryh.katalyst.scheduler.telemetry.SchedulerTelemetry.discovery()
+        assertTrue(discovery.candidateCount > discovery.rejections.size)
+        assertTrue(discovery.rejections.values.any { "is private" in it })
+        assertTrue(discovery.rejections.values.any { "does not reach" in it })
         // The scenario is only meaningful if it really covers accepted jobs, rejections and a failure.
         assertTrue(planned.logs.any { it.contains("Scheduling cron task 'plan.public'") }, planned.logs.toString())
         assertTrue(planned.logs.any { it.contains("not registered") && it.contains("private") }, planned.logs.toString())

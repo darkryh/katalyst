@@ -50,7 +50,7 @@ class YamlProfileLoader(
      * @return Merged configuration map
      */
     fun loadConfiguration(profileOverride: String? = null): Map<String, Any> =
-        loadMerged(profileOverride, substituteEnvironment = true)
+        loadMerged(profileOverride, substituteEnvironment = true).data
 
     /**
      * Load and merge YAML configuration files **without** resolving `${VAR}` placeholders.
@@ -62,46 +62,68 @@ class YamlProfileLoader(
      * @return Merged configuration map with placeholders left verbatim
      */
     internal fun loadRawConfiguration(profileOverride: String? = null): Map<String, Any> =
+        loadRawWithOrigins(profileOverride).data
+
+    /**
+     * Loads the raw merged documents and their origins for [YamlConfigurationSource].
+     * That source expands placeholders once, after the profile overlay wins.
+     */
+    internal fun loadRawWithOrigins(profileOverride: String? = null): Loaded =
         loadMerged(profileOverride, substituteEnvironment = false)
 
-    private fun loadMerged(profileOverride: String?, substituteEnvironment: Boolean): Map<String, Any> {
-        log.debug("Loading YAML configuration...")
-        val baseConfig = loadYamlFile(baseConfigFile, substituteEnvironment)
-        val profile = (profileOverride ?: propertyReader("katalyst.profile") ?: environmentReader(profileEnvVar))
-            ?.takeIf { it.isNotBlank() }
+    /** Merged data, profile selection, attempted files, and winning document per dotted path. */
+    internal data class Loaded(
+        val data: Map<String, Any>,
+        val profile: String?,
+        val profileSource: String?,
+        val files: Map<String, Boolean>,
+        val origins: Map<String, String>,
+    )
 
-        return if (profile != null && profile.isNotBlank()) {
-            val profileFile = "application-$profile.yaml"
-            log.info("Loading profile-specific configuration: $profileFile")
-            val profileConfig = loadYamlFile(profileFile, substituteEnvironment)
-            if (profileConfig.isEmpty()) {
-                throw IllegalStateException("Profile '$profile' requested but $profileFile not found or empty. Add the file or remove the profile.")
-            }
-            val merged = baseConfig.merge(profileConfig)
-            logProfileFallbacks(baseConfig, profileConfig, profile)
-            merged.also { logActiveProfile(profile) }
-        } else {
-            baseConfig.also {
-                log.info("No active profile set (using default configuration)")
-            }
+    private fun loadMerged(profileOverride: String?, substituteEnvironment: Boolean): Loaded {
+        log.debug("Loading YAML configuration...")
+        val baseFile = loadYamlFile(baseConfigFile, substituteEnvironment)
+        val base = baseFile.orEmpty()
+        val selection = profileOverride?.let { it to "explicit" }
+            ?: propertyReader("katalyst.profile")?.let { it to "system-property:katalyst.profile" }
+            ?: environmentReader(profileEnvVar)?.let { it to "env:$profileEnvVar" }
+        val (profile, source) = selection?.takeIf { it.first.isNotBlank() } ?: (null to null)
+        val files = linkedMapOf(baseConfigFile to (baseFile != null))
+        if (profile == null) {
+            log.info("No active profile set (using default configuration)")
+            return Loaded(base, null, null, files, flattenKeys(base).associateWith { baseConfigFile })
         }
+
+        val profileFile = "application-$profile.yaml"
+        log.info("Loading profile-specific configuration: $profileFile")
+        val overrides = loadYamlFile(profileFile, substituteEnvironment)
+        if (overrides.isNullOrEmpty()) {
+            throw IllegalStateException("Profile '$profile' requested but $profileFile not found or empty. Add the file or remove the profile.")
+        }
+        files[profileFile] = true
+        val merged = base.merge(overrides)
+        val overridden = flattenKeys(overrides)
+        val origins = flattenKeys(merged).associateWith { if (it in overridden) profileFile else baseConfigFile }
+        logProfileFallbacks(base, overrides, profile)
+        logActiveProfile(profile)
+        return Loaded(merged, profile, source, files, origins)
     }
 
     /**
      * Load YAML file from classpath.
      *
      * **Behavior:**
-     * - Returns empty map if file doesn't exist (allows optional profile files)
+     * - Returns null if the file is absent, so the loader can record that outcome
      * - Parses YAML content using YamlParser
      *
      * @param filename Filename to load from classpath
      * @param substituteEnvironment Whether to resolve `${VAR}` placeholders while parsing
-     * @return Parsed YAML as map, or empty map if not found
+     * @return Parsed YAML as map, or null if not found
      */
-    private fun loadYamlFile(filename: String, substituteEnvironment: Boolean): Map<String, Any> {
+    private fun loadYamlFile(filename: String, substituteEnvironment: Boolean): Map<String, Any>? {
         val resource = Thread.currentThread().contextClassLoader?.getResource(filename)
             ?: this::class.java.classLoader.getResource(filename)
-            ?: return emptyMap()
+            ?: return null
 
         val content = resource.readText()
         return if (substituteEnvironment) YamlParser.parse(content) else YamlParser.parseRaw(content)
@@ -156,16 +178,11 @@ class YamlProfileLoader(
         }
     }
 
-    private fun flattenKeys(map: Map<String, Any>, prefix: String = ""): Set<String> {
-        val keys = mutableSetOf<String>()
-        map.forEach { (k, v) ->
-            val key = if (prefix.isEmpty()) k else "$prefix.$k"
-            keys.add(key)
-            if (v is Map<*, *>) {
-                @Suppress("UNCHECKED_CAST")
-                keys.addAll(flattenKeys(v as Map<String, Any>, key))
-            }
+    private fun flattenKeys(map: Map<*, *>, prefix: String = ""): Set<String> = buildSet {
+        map.forEach { (name, value) ->
+            val key = if (prefix.isEmpty()) name.toString() else "$prefix.$name"
+            add(key)
+            if (value is Map<*, *>) addAll(flattenKeys(value, key))
         }
-        return keys
     }
 }

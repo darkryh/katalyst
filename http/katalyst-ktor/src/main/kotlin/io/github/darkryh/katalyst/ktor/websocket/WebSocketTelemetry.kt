@@ -52,6 +52,7 @@ object WebSocketTelemetry {
     private val routes = ConcurrentHashMap.newKeySet<String>()
     private val tracked = ConcurrentHashMap<String, SessionStat>()
     private val perRoute = ConcurrentHashMap<String, AtomicInteger>()
+    private val overflowRoute = AtomicInteger()
     private val closeOutcomes = ConcurrentHashMap<String, AtomicLong>()
 
     /** Itemized-session slots in use. Claimed by CAS on open, released on close. */
@@ -67,7 +68,9 @@ object WebSocketTelemetry {
 
     /** Record a WebSocket route registration (capped; app-shape cardinality). */
     fun registerRoute(path: String) {
-        if (routes.size < MAX_ROUTES) routes.add(path)
+        synchronized(routes) {
+            if (routes.size < MAX_ROUTES) routes.add(path)
+        }
     }
 
     fun routes(): List<String> = routes.toList()
@@ -79,7 +82,10 @@ object WebSocketTelemetry {
     fun sessionOpened(path: String, remote: String?): SessionStat? {
         opened.incrementAndGet()
         active.incrementAndGet()
-        perRoute.computeIfAbsent(path) { AtomicInteger(0) }.incrementAndGet()
+        val routeCounter = perRoute[path] ?: synchronized(perRoute) {
+            perRoute[path] ?: if (perRoute.size < MAX_ROUTES) perRoute.getOrPut(path) { AtomicInteger() } else overflowRoute
+        }
+        routeCounter.incrementAndGet()
         if (!claimTrackedSlot()) return null
         val stat = SessionStat("ws-${ids.incrementAndGet()}", path, remote, System.currentTimeMillis())
         tracked[stat.id] = stat
@@ -96,13 +102,21 @@ object WebSocketTelemetry {
 
     /** Record a session ending; [outcome] is "normal" or "error" (handler threw). */
     fun sessionClosed(path: String, stat: SessionStat?, outcome: String) {
+        finishSession(path, stat, outcome != "normal")
+        recordCloseOutcome(outcome)
+    }
+
+    internal fun finishSession(path: String, stat: SessionStat?, handlerFailed: Boolean) {
         closed.incrementAndGet()
         active.updateAndGet { if (it > 0) it - 1 else 0 }
-        perRoute[path]?.updateAndGet { if (it > 0) it - 1 else 0 }
-        if (outcome != "normal") handlerErrors.incrementAndGet()
-        closeOutcomeCounter(outcome).incrementAndGet()
+        (perRoute[path] ?: overflowRoute).updateAndGet { if (it > 0) it - 1 else 0 }
+        if (handlerFailed) handlerErrors.incrementAndGet()
         // Releasing the slot only when the id was actually present keeps a double close harmless.
         stat?.let { if (tracked.remove(it.id) != null) trackedSlots.decrementAndGet() }
+    }
+
+    internal fun recordCloseOutcome(outcome: String) {
+        closeOutcomeCounter(outcome).incrementAndGet()
     }
 
     /**
@@ -131,8 +145,10 @@ object WebSocketTelemetry {
     /** The currently tracked live sessions (bounded read-only copy). */
     fun sessions(): List<SessionStat> = tracked.values.toList()
 
-    fun sessionsPerRoute(): Map<String, Int> =
-        perRoute.entries.associate { it.key to it.value.get() }.filterValues { it > 0 }
+    fun sessionsPerRoute(): Map<String, Int> = buildMap {
+        perRoute.forEach { (path, count) -> count.get().takeIf { it > 0 }?.let { put(path, it) } }
+        overflowRoute.get().takeIf { it > 0 }?.let { put("(other routes)", it) }
+    }
 
     fun closeOutcomeCounts(): Map<String, Long> = closeOutcomes.mapValues { it.value.get() }
 }

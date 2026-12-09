@@ -5,4 +5,6 @@ package io.github.darkryh.katalyst.di.internal
  * function. These modules can share the same implementation class while still needing
  * to be registered multiple times (once per discovered function).
  */
-internal interface RouteModuleMarker
+internal interface RouteModuleMarker {
+    val routeName: String
+}

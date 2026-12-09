@@ -19,7 +19,6 @@ import io.github.darkryh.katalyst.telemetry.capture.WebSocketCapturer
 import io.github.darkryh.katalyst.telemetry.capture.WiringCapturer
 import io.github.darkryh.katalyst.telemetry.model.HealthLevel
 import io.github.darkryh.katalyst.telemetry.model.HealthSummary
-import io.github.darkryh.katalyst.telemetry.store.JvmMemorySampler
 import io.github.darkryh.katalyst.telemetry.store.TelemetryIdentity
 import io.github.darkryh.katalyst.telemetry.store.TelemetryStore
 import io.github.darkryh.katalyst.telemetry.transport.RunDescriptorWriter
@@ -34,9 +33,11 @@ import org.slf4j.LoggerFactory
  *
  * The FQN of this object is a stable contract: `io.github.darkryh.katalyst.telemetry.TelemetryFeature`.
  */
-object TelemetryFeature : KatalystFeature {
+object TelemetryFeature : KatalystFeature, io.github.darkryh.katalyst.di.feature.KatalystFeatureDiagnostics {
 
     override val id: String = "telemetry"
+
+    override val enabledForDiagnostics: Boolean get() = server != null
 
     private val logger = LoggerFactory.getLogger("TelemetryFeature")
 
@@ -138,6 +139,7 @@ object TelemetryFeature : KatalystFeature {
         )
         val boundPort = transport.start() ?: return null
         TelemetryStore.activate(store)
+        store.healthProvider = ::health
         capturers.forEach { capturer ->
             runCatching { capturer.install(store) }
                 .onFailure { logger.debug("Capturer '{}' install failed: {}", capturer.id, it.message) }
@@ -247,32 +249,48 @@ object TelemetryFeature : KatalystFeature {
         if (server == null) return
         val store = TelemetryStore.active ?: return
         runCatching {
-            store.healthProvider = {
-                val containerReady = KatalystContainerProvider.currentOrNull() != null
-                val engineId = runCatching { KatalystBeanEngines.activeOrNull()?.id }.getOrNull()
-                HealthSummary(
-                    level = if (containerReady) HealthLevel.OK else HealthLevel.DEGRADED,
-                    containerReady = containerReady,
-                    activeEngineId = engineId,
-                    bootComplete = true,
-                    jvm = runCatching { JvmMemorySampler.sample() }.getOrNull(),
-                )
-            }
-        }.onFailure { logger.debug("Failed to set telemetry health provider: {}", it.message) }
-
+            val config = context.get<io.github.darkryh.katalyst.core.config.ConfigProvider>()
+            val configuredName = sequenceOf("app.name", "ktor.application.id")
+                .mapNotNull { (config.get<Any>(it) as? String)?.takeIf(String::isNotBlank) }
+                .firstOrNull()
+            if (!System.getProperty("katalyst.app.name").isNullOrBlank() || configuredName == null) return@runCatching
+            store.updateAppName(configuredName)
+            descriptorWriter?.updateAppName(configuredName)
+        }
         runCatching { descriptorWriter?.markReady() }
             .onFailure { logger.debug("Run descriptor (READY) write failed: {}", it.message) }
+    }
+
+    private fun health(): HealthSummary {
+        val lifecycle = io.github.darkryh.katalyst.di.lifecycle.LifecycleStatusReport.snapshot()
+        val counts = lifecycle.warningCounts
+        val containerReady = KatalystContainerProvider.currentOrNull() != null
+        val failed = lifecycle.lifecycles.firstOrNull { it.status == "FAILED" }
+        val complete = lifecycle.lifecycles.any {
+            it.lifecycleRef == "LIFECYCLE_RUNTIME_READY_INITIALIZERS" && it.status == "COMPLETED"
+        }
+        val warnings = io.github.darkryh.katalyst.di.lifecycle.LifecycleStatusReport.details().warnings
+        return HealthSummary(
+            level = when {
+                failed != null || counts.critical > 0 -> HealthLevel.ERROR
+                !containerReady || counts.warning > 0 -> HealthLevel.DEGRADED
+                else -> HealthLevel.OK
+            },
+            containerReady = containerReady,
+            activeEngineId = KatalystBeanEngines.activeOrNull()?.id,
+            bootComplete = complete,
+            bootFailedPhase = failed?.lifecycleRef,
+            criticalCount = counts.critical,
+            warningCount = counts.warning,
+            notes = warnings.asSequence().filter { it.severity != "INFO" }
+                .sortedBy { if (it.severity == "CRITICAL") 0 else 1 }.take(16).map { it.message }.toList(),
+        )
     }
 
     private fun resolveAppName(): String {
         runCatching { System.getProperty("katalyst.app.name") }.getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?.let { return it }
-        // Fall back to the launching main class' simple name when available.
-        return runCatching { System.getProperty("sun.java.command") }.getOrNull()
-            ?.substringBefore(' ')
-            ?.substringAfterLast('.')
-            ?.takeIf { it.isNotBlank() }
-            ?: "katalyst-app"
+        return io.github.darkryh.katalyst.di.aot.BootstrapInventory.applicationName() ?: "katalyst-app"
     }
 }

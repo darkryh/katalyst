@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.config.yaml
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
+import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics
 import io.github.darkryh.katalyst.core.config.StableConfigProvider
 import org.slf4j.LoggerFactory
 
@@ -72,12 +73,15 @@ import org.slf4j.LoggerFactory
 class YamlConfigurationSource(
     profileLoader: YamlProfileLoader = YamlProfileLoader(),
     substitutor: EnvironmentVariableSubstitutor = EnvironmentVariableSubstitutor()
-) : ConfigProvider, Component, StableConfigProvider {
+) : ConfigProvider, Component, StableConfigProvider, ConfigSourceDiagnostics {
     companion object {
         private val log = LoggerFactory.getLogger(YamlConfigurationSource::class.java)
     }
 
     private val data: Map<String, Any>
+    private val diagnostics: ConfigSourceDiagnostics.Snapshot
+
+    override fun sourceDiagnostics(): ConfigSourceDiagnostics.Snapshot = diagnostics
 
     init {
         try {
@@ -86,7 +90,13 @@ class YamlConfigurationSource(
             // here would substitute during parsing and then again below: a value resolved on
             // the first pass that contains a literal `${...}` (e.g. a password `abc${d}ef`)
             // would be re-expanded on the second pass into `abcef` — silent corruption.
-            data = substitutor.substituteConfig(profileLoader.loadRawConfiguration())
+            val loaded = profileLoader.loadRawWithOrigins()
+            val placeholders = mutableListOf<ConfigSourceDiagnostics.Placeholder>()
+            val unset = linkedSetOf<String>()
+            data = substitutor.substituteConfig(loaded.data, placeholders, unset)
+            diagnostics = ConfigSourceDiagnostics.Snapshot(
+                loaded.profile, loaded.profileSource, loaded.files, loaded.origins, unset.toSet(), placeholders.toList(),
+            )
             log.info("✓ Configuration loaded successfully (${data.size} keys)")
         } catch (e: Exception) {
             throw ConfigException("Failed to load YAML configuration: ${e.message}", e)

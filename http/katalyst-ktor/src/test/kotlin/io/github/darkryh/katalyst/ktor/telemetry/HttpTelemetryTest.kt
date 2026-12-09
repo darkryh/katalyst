@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
 class HttpTelemetryTest {
 
     /** The complete set of keys the status-class map is allowed to contain. */
-    private val statusClasses = setOf("2xx", "3xx", "4xx", "5xx", "other")
+    private val statusClasses = setOf("1xx", "2xx", "3xx", "4xx", "5xx", "other")
 
     private fun statusDelta(before: Map<String, Long>, after: Map<String, Long>, key: String): Long =
         (after[key] ?: 0L) - (before[key] ?: 0L)
@@ -43,7 +43,7 @@ class HttpTelemetryTest {
             HttpTelemetry.onStart()
             HttpTelemetry.onComplete(it, 1)
         }
-        // A request that never produced a response, and a code outside 2xx..5xx.
+        // A request with no response and a switching-protocols response.
         HttpTelemetry.onStart()
         HttpTelemetry.onComplete(null, 1)
         HttpTelemetry.onStart()
@@ -54,11 +54,8 @@ class HttpTelemetryTest {
         assertEquals(1L, statusDelta(before, after, "3xx"), "301")
         assertEquals(2L, statusDelta(before, after, "4xx"), "404/499")
         assertEquals(2L, statusDelta(before, after, "5xx"), "500/503")
-        assertEquals(
-            2L,
-            statusDelta(before, after, "other"),
-            "a null status and a code outside 2xx..5xx both belong in 'other'",
-        )
+        assertEquals(1L, statusDelta(before, after, "1xx"), "101")
+        assertEquals(1L, statusDelta(before, after, "other"), "a request that never produced a response")
     }
 
     @Test
@@ -230,6 +227,7 @@ class HttpTelemetryTest {
         )
         assertEquals(1L, statusDelta(statusBefore, statusAfter, "2xx"), "/ok")
         assertEquals(1L, statusDelta(statusBefore, statusAfter, "4xx"), "/missing")
+        assertEquals(1L, statusDelta(statusBefore, statusAfter, "5xx"), "/boom")
     }
 
     @Test

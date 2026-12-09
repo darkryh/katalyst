@@ -157,7 +157,16 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
                 } else {
                     productionRoots(data, packages, verifyMain)
                 }
-                return LoadedPlan(relinked(data, roots, generation.index), loader, generation.classes)
+                val linked = relinked(data, roots, generation.index)
+                if (verifyMain) {
+                    val archiveName = planOrigin.takeIf { it.isFile }?.let { origin ->
+                        runCatching {
+                            java.util.jar.JarFile(origin).use { it.manifest?.mainAttributes?.getValue("Application-Name") }
+                        }.getOrNull() ?: origin.nameWithoutExtension
+                    }
+                    BootstrapInventory.select(linked, archiveName)
+                }
+                return LoadedPlan(linked, loader, generation.classes)
             }
 
             check(Runtime.version().feature() == data.javaVersion) {

@@ -53,6 +53,55 @@ public final class io/github/darkryh/katalyst/core/config/ConfigProvider$Default
 	public static synthetic fun getString$default (Lio/github/darkryh/katalyst/core/config/ConfigProvider;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
 }
 
+public abstract interface class io/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics {
+	public abstract fun sourceDiagnostics ()Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Snapshot;
+}
+
+public final class io/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome : java/lang/Enum {
+	public static final field FROM_ENV Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome;
+	public static final field USED_DEFAULT Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome;
+	public static final field USED_EMPTY Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome;
+	public static fun values ()[Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome;
+}
+
+public final class io/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Placeholder {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome;)Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Placeholder;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Placeholder;Ljava/lang/String;Ljava/lang/String;Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome;ILjava/lang/Object;)Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Placeholder;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKey ()Ljava/lang/String;
+	public final fun getOutcome ()Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Outcome;
+	public final fun getVariable ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Snapshot {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/Map;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun component5 ()Ljava/util/Set;
+	public final fun component6 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;)Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Snapshot;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Snapshot;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;ILjava/lang/Object;)Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Snapshot;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFilesLoaded ()Ljava/util/Map;
+	public final fun getPlaceholders ()Ljava/util/List;
+	public final fun getProfile ()Ljava/lang/String;
+	public final fun getProfileSource ()Ljava/lang/String;
+	public final fun getProvenance ()Ljava/util/Map;
+	public final fun getUnsetKeys ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class io/github/darkryh/katalyst/core/config/ConfigValidator : io/github/darkryh/katalyst/core/component/Component {
 	public abstract fun validate ()V
 }

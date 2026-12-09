@@ -23,9 +23,11 @@ import io.github.darkryh.katalyst.core.config.ConfigProvider
  */
 fun ConfigProvider.requiredString(key: String): String {
     if (!hasKey(key)) {
+        ConfigReadDiagnostics.record(this, key, false)
         throw ConfigException("Required configuration key '$key' is missing")
     }
     val value = get<Any>(key)?.toString()
+    ConfigReadDiagnostics.record(this, key, !value.isNullOrBlank())
     if (value.isNullOrBlank()) {
         throw ConfigException("Required configuration key '$key' is missing or blank")
     }
@@ -87,11 +89,9 @@ fun ConfigProvider.booleanOrNull(key: String): Boolean? {
 // ---------------------------------------------------------------------------------
 
 private fun ConfigProvider.requiredRawValue(key: String): Any {
-    if (!hasKey(key)) {
-        throw ConfigException("Required configuration key '$key' is missing")
-    }
-    return get<Any>(key)
-        ?: throw ConfigException("Required configuration key '$key' is missing")
+    val value = rawValueOrNull(key)
+    ConfigReadDiagnostics.record(this, key, value != null)
+    return value ?: throw ConfigException("Required configuration key '$key' is missing")
 }
 
 private fun ConfigProvider.rawValueOrNull(key: String): Any? {

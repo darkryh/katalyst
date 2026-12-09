@@ -101,6 +101,12 @@ class ApplicationEventBus(
     )
     private val droppedObservations = AtomicLong(0)
 
+    /** Number of handlers subscribed to live event dispatch, including programmatic registrations. */
+    fun subscriberCount(): Int = listeners.values.sumOf { it.size }
+
+    /** Number of observations dropped when the shared observation buffer was full. */
+    fun droppedObservationCount(): Long = droppedObservations.get()
+
     /**
      * Register a handler.
      *

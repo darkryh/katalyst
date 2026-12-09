@@ -91,9 +91,13 @@ class MigrationDiscoveryIntegrationTest {
         assertTrue(afterDiscovery.statusReady)
         assertEquals(MigrationState.APPLIED, entry.state)
         assertEquals(BlockingDiscoveryMigration.ID, entry.id)
-        assertEquals(BlockingDiscoveryMigration.ID, entry.checksumDb)
-        assertEquals(BlockingDiscoveryMigration.ID, entry.checksumCode)
+        assertNull(entry.checksumDb)
+        assertNull(entry.checksumCode)
         assertEquals(0, afterDiscovery.tallies["unknownApplied"])
+        val bootReport = checkNotNull(TelemetryStore.active?.snapshot()?.boot)
+        assertTrue(bootReport.warnings.any {
+            it.category == "Migrations" && it.message.contains(BlockingDiscoveryMigration.ID)
+        })
     }
 
     private fun seedAppliedHistory(databaseConfig: DatabaseConfig) {

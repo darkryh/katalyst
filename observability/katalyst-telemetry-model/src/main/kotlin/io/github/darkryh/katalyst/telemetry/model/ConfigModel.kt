@@ -16,7 +16,33 @@ data class ConfigEntry(
     val maskedValue: String,
     val provenance: String? = null,
     val masked: Boolean = false,
-)
+    /** The source omitted this key after its placeholder expanded to an empty string. */
+    val unset: Boolean = false,
+) {
+    /** Preserves construction by clients compiled before the new snapshot flag. */
+    @Deprecated("Binary compatibility bridge", level = DeprecationLevel.HIDDEN)
+    constructor(
+        key: String,
+        maskedValue: String,
+        provenance: String? = null,
+        masked: Boolean = false,
+    ) : this(
+        key, maskedValue, provenance, masked,
+        unset = false,
+    )
+
+    /** Preserves calls to the previous data-class copy and its default-argument bridge. */
+    @Deprecated("Binary compatibility bridge", level = DeprecationLevel.HIDDEN)
+    fun copy(
+        key: String = this.key,
+        maskedValue: String = this.maskedValue,
+        provenance: String? = this.provenance,
+        masked: Boolean = this.masked,
+    ): ConfigEntry = ConfigEntry(
+        key, maskedValue, provenance, masked,
+        unset = this.unset,
+    )
+}
 
 /** One required key's presence, replacing the fatal one-line ConfigException with a checklist. */
 @Serializable

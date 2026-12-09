@@ -17,7 +17,7 @@ import org.slf4j.LoggerFactory
  */
 internal class StartupWarningsAggregator {
     private val logger = LoggerFactory.getLogger("StartupWarningsAggregator")
-    private val warnings = mutableListOf<Warning>()
+    private val warnings = java.util.concurrent.CopyOnWriteArrayList<Warning>()
 
     data class Warning(
         val category: String,
@@ -119,6 +119,11 @@ internal class StartupWarningsAggregator {
 
 // Global instance for use throughout the application
 object StartupWarnings {
+    /** Adds a feature's startup warning to the shared boot report. */
+    fun reportWarning(category: String, message: String, hint: String? = null) {
+        add(category, message, StartupWarningsAggregator.WarningSeverity.WARNING, hint)
+    }
+
     private val aggregator = StartupWarningsAggregator()
 
     internal fun add(

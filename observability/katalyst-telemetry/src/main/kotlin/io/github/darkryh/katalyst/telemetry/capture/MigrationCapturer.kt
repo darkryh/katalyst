@@ -4,6 +4,7 @@ import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.core.di.getAll
 import io.github.darkryh.katalyst.core.di.getOrNull
+import io.github.darkryh.katalyst.di.aot.BootstrapInventory
 import io.github.darkryh.katalyst.di.lifecycle.LifecycleStatusReport
 import io.github.darkryh.katalyst.migrations.KatalystMigration
 import io.github.darkryh.katalyst.migrations.options.MigrationOptions
@@ -72,7 +73,16 @@ class MigrationCapturer : SubsystemCapturer {
 
         val base = cachedStatus()
         return when {
-            base != null -> base.copy(runningId = runningId, runningElapsedMs = runningElapsed, recentFailures = recentFailures)
+            base != null -> {
+                val driftStatements = BootstrapInventory.schemaDriftStatements()
+                base.copy(
+                    runningId = runningId,
+                    runningElapsedMs = runningElapsed,
+                    recentFailures = recentFailures,
+                    schemaDriftStatements = driftStatements ?: 0,
+                    schemaDriftChecked = driftStatements != null,
+                )
+            }
             // No DB status yet, but a migration may be executing or have just failed (during boot).
             runningId != null || recentFailures.isNotEmpty() ->
                 MigrationSnapshot(runningId = runningId, runningElapsedMs = runningElapsed, recentFailures = recentFailures)
@@ -145,8 +155,9 @@ class MigrationCapturer : SubsystemCapturer {
             versionKey = status.version?.toString(),
             durationMs = status.executionTimeMs,
             executedAtEpochMs = status.executedAtEpochMs,
-            checksumDb = status.checksumDb,
-            checksumCode = status.checksumCode,
+            // The marker's fallback is stored verbatim in older histories but contains no digest.
+            checksumDb = status.checksumDb?.takeUnless { it == status.id },
+            checksumCode = status.checksumCode?.takeUnless { it == status.id },
             transactional = transactionalById[status.id],
             checksumDrift = drift,
         )

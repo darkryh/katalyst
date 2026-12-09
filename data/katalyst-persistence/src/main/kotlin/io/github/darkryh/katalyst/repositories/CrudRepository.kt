@@ -117,11 +117,16 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
      *   longer exists.
      */
     fun save(entity: IdentifiableEntityId): IdentifiableEntityId {
+        RepositoryTelemetry.saves.increment()
         val id = entity.id
         val mapping = writableMapping()
         if (id == null) return insertEntity(entity, mapping)
+        RepositoryTelemetry.updates.increment()
         if (updateEntity(id, entity, mapping) > 0) return reload(id)
-        if (mapping.idIsCallerAssigned) return insertEntity(entity, mapping)
+        if (mapping.idIsCallerAssigned) {
+            RepositoryTelemetry.fallbacks.increment()
+            return insertEntity(entity, mapping)
+        }
         throw StaleEntityException(table.tableName, id)
     }
 
@@ -154,9 +159,14 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
                     add(save(entity))
                     continue
                 }
+                val batchSize = index - start
+                RepositoryTelemetry.saves.add(batchSize.toLong())
                 val mapping = writableMapping()
-                val rows = table.batchInsert(entities.subList(start, index), shouldReturnGeneratedValues = true) {
-                    mapping.writeInsert(this, it)
+                RepositoryTelemetry.inserts.add(batchSize.toLong())
+                val rows = RepositoryTelemetry.sql {
+                    table.batchInsert(entities.subList(start, index), shouldReturnGeneratedValues = true) {
+                        mapping.writeInsert(this, it)
+                    }
                 }
                 check(rows.size == index - start) { "Batch insert of ${table.tableName} did not return one result per entity" }
                 rows.forEach { add(readInserted(it)) }
@@ -167,28 +177,32 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
     /**
      * Finds an entity by ID.
      */
-    fun findById(id: Id): IdentifiableEntityId? =
-        table
+    fun findById(id: Id): IdentifiableEntityId? = RepositoryTelemetry.sql {
+        val entity = table
             .selectAll().where { table.id eq entityId(id) }
             .limit(1)
             .firstOrNull()
             ?.let { map(it) }
+        if (entity == null) RepositoryTelemetry.misses.increment() else RepositoryTelemetry.hits.increment()
+        entity
+    }
 
     /**
      * Finds all entities ordered by primary key descending by default.
      */
-    fun findAll(): List<IdentifiableEntityId> =
+    fun findAll(): List<IdentifiableEntityId> = RepositoryTelemetry.sql {
         table
             .selectAll()
             .orderBy(table.id, ExposedSortOder.DESC)
             .map { map(it) }
+    }
 
     /**
      * Finds entities with query filter and pagination.
      */
     fun findAll(filter: QueryFilter): Pair<List<IdentifiableEntityId>, PageInfo> {
         val results = findPage(filter)
-        val total = table.selectAll().count()
+        val total = countRows()
 
         return results to PageInfo(
             limit = filter.limit,
@@ -198,23 +212,26 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
     }
 
     /** Finds a page without executing a count query. */
-    fun findPage(filter: QueryFilter): List<IdentifiableEntityId> {
+    fun findPage(filter: QueryFilter): List<IdentifiableEntityId> = RepositoryTelemetry.sql {
         val sortColumn = resolveSortColumn(filter.sortBy) ?: table.id
         val query = table.selectAll().orderBy(sortColumn, filter.sortOrder.toExposed())
         if (sortColumn != table.id) query.orderBy(table.id, ExposedSortOder.ASC)
-        return query.limit(filter.limit).offset(filter.offset.toLong()).map { map(it) }
+        query.limit(filter.limit).offset(filter.offset.toLong()).map { map(it) }
     }
 
     /**
      * Counts total entities.
      */
-    suspend fun count(): Long = table.selectAll().count()
+    suspend fun count(): Long = countRows()
+
+    private fun countRows(): Long = RepositoryTelemetry.sql { table.selectAll().count() }
 
     /**
      * Deletes an entity by ID.
      */
     suspend fun delete(id: Id) {
-        table.deleteWhere { table.id eq entityId(id) }
+        RepositoryTelemetry.deletes.increment()
+        RepositoryTelemetry.sql { table.deleteWhere { table.id eq entityId(id) } }
     }
 
     // ------ Internal helpers ------
@@ -232,12 +249,20 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
      * every call.
      */
     private fun writableMapping(): WritableEntityMapping<Id, IdentifiableEntityId> {
-        val mapping = table.asKatalystTable<Id, IdentifiableEntityId>().mapping.asWritable()
-        purgeCollectedTables()
-        if (validatedTables.containsKey(TableIdentityKey.lookup(table))) return mapping
-        mapping.validate(table)
-        validatedTables[TableIdentityKey.retaining(table, collectedTables)] = true
-        return mapping
+        try {
+            val mapping = table.asKatalystTable<Id, IdentifiableEntityId>().mapping.asWritable()
+            purgeCollectedTables()
+            if (validatedTables.containsKey(TableIdentityKey.lookup(table))) return mapping
+            mapping.validate(table)
+            validatedTables[TableIdentityKey.retaining(table, collectedTables)] = true
+            return mapping
+        } catch (failure: IllegalArgumentException) {
+            RepositoryTelemetry.invalidMappings.increment()
+            throw failure
+        } catch (failure: IllegalStateException) {
+            RepositoryTelemetry.invalidMappings.increment()
+            throw failure
+        }
     }
 
     /** Drops cache entries whose table has been garbage collected. */
@@ -259,7 +284,8 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
         entity: IdentifiableEntityId,
         mapping: WritableEntityMapping<Id, IdentifiableEntityId>,
     ): IdentifiableEntityId {
-        val statement = table.insert { mapping.writeInsert(it, entity) }
+        RepositoryTelemetry.inserts.increment()
+        val statement = RepositoryTelemetry.sql { table.insert { mapping.writeInsert(it, entity) } }
         val row = checkNotNull(statement.resultedValues?.singleOrNull()) {
             "Insert into ${table.tableName} did not return a row"
         }
@@ -284,10 +310,11 @@ interface CrudRepository<Id, IdentifiableEntityId : Identifiable<Id>> where Id :
         id: Id,
         entity: IdentifiableEntityId,
         mapping: WritableEntityMapping<Id, IdentifiableEntityId> = writableMapping()
-    ): Int =
+    ): Int = RepositoryTelemetry.sql {
         table.update({ table.id eq entityId(id) }) { updateStatement ->
             mapping.writeUpdate(updateStatement, entity)
         }
+    }
 
     private fun SortOrder.toExposed(): ExposedSortOder =
         when (this) {

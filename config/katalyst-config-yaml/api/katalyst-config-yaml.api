@@ -29,7 +29,7 @@ public final class io/github/darkryh/katalyst/config/yaml/YamlConfigurationFeatu
 	public static synthetic fun enableYamlConfiguration$default (Lio/github/darkryh/katalyst/di/KatalystFeaturesBuilder;Lio/github/darkryh/katalyst/core/config/ConfigProvider;ILjava/lang/Object;)Lio/github/darkryh/katalyst/di/KatalystFeaturesBuilder;
 }
 
-public final class io/github/darkryh/katalyst/config/yaml/YamlConfigurationSource : io/github/darkryh/katalyst/core/component/Component, io/github/darkryh/katalyst/core/config/ConfigProvider, io/github/darkryh/katalyst/core/config/StableConfigProvider {
+public final class io/github/darkryh/katalyst/config/yaml/YamlConfigurationSource : io/github/darkryh/katalyst/core/component/Component, io/github/darkryh/katalyst/core/config/ConfigProvider, io/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics, io/github/darkryh/katalyst/core/config/StableConfigProvider {
 	public static final field Companion Lio/github/darkryh/katalyst/config/yaml/YamlConfigurationSource$Companion;
 	public fun <init> ()V
 	public fun <init> (Lio/github/darkryh/katalyst/config/yaml/YamlProfileLoader;Lio/github/darkryh/katalyst/config/yaml/EnvironmentVariableSubstitutor;)V
@@ -42,6 +42,7 @@ public final class io/github/darkryh/katalyst/config/yaml/YamlConfigurationSourc
 	public fun getLong (Ljava/lang/String;J)J
 	public fun getString (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 	public fun hasKey (Ljava/lang/String;)Z
+	public fun sourceDiagnostics ()Lio/github/darkryh/katalyst/core/config/ConfigSourceDiagnostics$Snapshot;
 }
 
 public final class io/github/darkryh/katalyst/config/yaml/YamlConfigurationSource$Companion {

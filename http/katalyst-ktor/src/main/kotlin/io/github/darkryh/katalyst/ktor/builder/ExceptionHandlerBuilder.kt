@@ -114,9 +114,20 @@ object ExceptionHandlerRegistry {
 
         logger.info("Installing StatusPages with {} handler configuration(s)", handlers.size)
 
+        var exceptionCount = 0
         application.install(StatusPages) {
             handlers.forEach { handler -> handler(this) }
+            exceptionCount = exceptions.size
+            if (application.attributes.contains(io.github.darkryh.katalyst.ktor.telemetry.httpTelemetryEnabled)) {
+                exceptions.replaceAll { _, handler ->
+                    { call, cause ->
+                        io.github.darkryh.katalyst.ktor.telemetry.HttpTelemetry.recordHandledException()
+                        handler(call, cause)
+                    }
+                }
+            }
         }
+        application.attributes.put(InstalledExceptionCount, exceptionCount)
 
         logger.info("StatusPages installed successfully with all registered handlers")
     }
@@ -127,12 +138,20 @@ object ExceptionHandlerRegistry {
      */
     fun reset(application: Application) {
         application.attributes.remove(ExceptionHandlerStateKey)
+        application.attributes.remove(InstalledExceptionCount)
     }
 
     /**
      * Returns the number of handlers registered for [application]. Useful for testing/debugging.
      */
-    fun handlerCount(application: Application): Int = stateFor(application).handlers.size
+    fun handlerCount(application: Application): Int =
+        application.attributes.getOrNull(ExceptionHandlerStateKey)?.handlers?.size ?: 0
+
+    private val InstalledExceptionCount = AttributeKey<Int>("KatalystInstalledExceptionCount")
+
+    /** Number of distinct exception mappings installed by Katalyst in this application. */
+    fun installedExceptionCount(application: Application): Int =
+        application.attributes.getOrNull(InstalledExceptionCount) ?: 0
 }
 
 /**

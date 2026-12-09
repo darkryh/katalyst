@@ -21,6 +21,7 @@ public final class io/github/darkryh/katalyst/ktor/builder/ExceptionHandlerRegis
 	public static final field INSTANCE Lio/github/darkryh/katalyst/ktor/builder/ExceptionHandlerRegistry;
 	public final fun handlerCount (Lio/ktor/server/application/Application;)I
 	public final fun installNow (Lio/ktor/server/application/Application;)V
+	public final fun installedExceptionCount (Lio/ktor/server/application/Application;)I
 	public final fun register (Lio/ktor/server/application/Application;Lkotlin/jvm/functions/Function1;)V
 	public final fun reset (Lio/ktor/server/application/Application;)V
 	public final fun scheduleInstall (Lio/ktor/server/application/Application;)V
@@ -80,6 +81,25 @@ public final class io/github/darkryh/katalyst/ktor/middleware/MiddlewareResult$A
 
 public final class io/github/darkryh/katalyst/ktor/middleware/MiddlewareResult$Continue : io/github/darkryh/katalyst/ktor/middleware/MiddlewareResult {
 	public static final field INSTANCE Lio/github/darkryh/katalyst/ktor/middleware/MiddlewareResult$Continue;
+}
+
+public final class io/github/darkryh/katalyst/ktor/telemetry/HttpTelemetry$RouteTiming {
+	public fun <init> (Ljava/lang/String;JDDD)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()D
+	public final fun component4 ()D
+	public final fun component5 ()D
+	public final fun copy (Ljava/lang/String;JDDD)Lio/github/darkryh/katalyst/ktor/telemetry/HttpTelemetry$RouteTiming;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/ktor/telemetry/HttpTelemetry$RouteTiming;Ljava/lang/String;JDDDILjava/lang/Object;)Lio/github/darkryh/katalyst/ktor/telemetry/HttpTelemetry$RouteTiming;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCount ()J
+	public final fun getMaxMs ()D
+	public final fun getP50Ms ()D
+	public final fun getP95Ms ()D
+	public final fun getTemplate ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class io/github/darkryh/katalyst/ktor/websocket/KatalystWebSocketRoutes {

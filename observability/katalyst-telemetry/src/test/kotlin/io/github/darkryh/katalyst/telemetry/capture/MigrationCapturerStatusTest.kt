@@ -79,7 +79,7 @@ class MigrationCapturerStatusTest {
 
     @Test
     fun `committed migration revision invalidates a cached pending snapshot immediately`() {
-        val migration = TestMigration("1_cached_pending")
+        val migration = TestMigration("1_cached_pending", checksum = "cached-pending-digest")
         container.migrations = listOf(migration)
         val store = storeWith(MigrationCapturer.forTest(sourceSetReady = { true }))
 
@@ -96,7 +96,7 @@ class MigrationCapturerStatusTest {
 
     @Test
     fun `genuine database-only migration remains orphaned after discovery`() {
-        val migration = TestMigration("1_orphaned")
+        val migration = TestMigration("1_orphaned", checksum = "orphaned-digest")
         runner.runMigrations(listOf(migration))
         container.migrations = emptyList()
         val store = storeWith(MigrationCapturer.forTest(sourceSetReady = { true }))

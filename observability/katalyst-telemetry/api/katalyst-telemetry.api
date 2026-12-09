@@ -28,8 +28,9 @@ public final class io/github/darkryh/katalyst/telemetry/TelemetryConfig$Companio
 	public final fun fromEnvironment ()Lio/github/darkryh/katalyst/telemetry/TelemetryConfig;
 }
 
-public final class io/github/darkryh/katalyst/telemetry/TelemetryFeature : io/github/darkryh/katalyst/di/feature/KatalystFeature {
+public final class io/github/darkryh/katalyst/telemetry/TelemetryFeature : io/github/darkryh/katalyst/di/feature/KatalystFeature, io/github/darkryh/katalyst/di/feature/KatalystFeatureDiagnostics {
 	public static final field INSTANCE Lio/github/darkryh/katalyst/telemetry/TelemetryFeature;
+	public fun getEnabledForDiagnostics ()Z
 	public fun getId ()Ljava/lang/String;
 	public fun onReady (Lio/github/darkryh/katalyst/di/feature/KatalystBeanContext;)V
 	public fun onShutdown (Lio/github/darkryh/katalyst/di/feature/KatalystBeanContext;)V

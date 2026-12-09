@@ -6,6 +6,12 @@ import io.github.darkryh.katalyst.core.di.getAll
 import io.github.darkryh.katalyst.core.di.getOrNull
 import kotlin.reflect.KClass
 
+/** Optional feature status for features that can be configured but inactive during a boot. */
+interface KatalystFeatureDiagnostics {
+    /** Whether the feature should appear in the enabled boot inventory. */
+    val enabledForDiagnostics: Boolean
+}
+
 /**
  * Represents an optional Katalyst feature (scheduler, events, websockets, etc.)
  * that can be plugged into the bootstrap process when its module is on the classpath.

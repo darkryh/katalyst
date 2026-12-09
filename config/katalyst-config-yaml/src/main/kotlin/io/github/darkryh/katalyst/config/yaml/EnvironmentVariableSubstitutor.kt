@@ -1,6 +1,8 @@
 package io.github.darkryh.katalyst.config.yaml
 
 import io.github.darkryh.katalyst.core.config.ConfigException
+import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics.Outcome
+import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics.Placeholder
 
 /**
  * Substitutes environment variables in configuration values.
@@ -54,23 +56,43 @@ open class EnvironmentVariableSubstitutor(
     fun substitute(map: Map<String, Any>): Map<String, Any> =
         substituteMap(map, omitEmptySubstitutions = false)
 
-    internal fun substituteConfig(map: Map<String, Any>): Map<String, Any> =
-        substituteMap(map, omitEmptySubstitutions = true)
+    internal fun substituteConfig(
+        map: Map<String, Any>,
+        placeholders: MutableList<Placeholder>,
+        unset: MutableSet<String>,
+    ): Map<String, Any> = substituteMap(map, omitEmptySubstitutions = true, placeholders = placeholders, unset = unset)
 
     @Suppress("UNCHECKED_CAST")
-    private fun substituteMap(map: Map<*, *>, omitEmptySubstitutions: Boolean): Map<String, Any> =
-        buildMap<Any?, Any?> {
-            for ((key, value) in map) {
-                val resolved = substituteValue(value, omitEmptySubstitutions)
-                if (omitEmptySubstitutions && resolved == "" && value is String && "\${" in value) continue
-                put(key, resolved)
+    private fun substituteMap(
+        map: Map<*, *>,
+        omitEmptySubstitutions: Boolean,
+        prefix: String = "",
+        placeholders: MutableList<Placeholder>? = null,
+        unset: MutableSet<String>? = null,
+    ): Map<String, Any> = buildMap<Any?, Any?> {
+        for ((key, value) in map) {
+            val path = if (prefix.isEmpty()) key.toString() else "$prefix.$key"
+            val resolved = substituteValue(value, omitEmptySubstitutions, path, placeholders, unset)
+            if (omitEmptySubstitutions && resolved == "" && value is String && "\${" in value) {
+                unset?.add(path)
+                continue
             }
-        } as Map<String, Any>
+            put(key, resolved)
+        }
+    } as Map<String, Any>
 
-    private fun substituteValue(value: Any?, omitEmptySubstitutions: Boolean): Any? = when (value) {
-        is String -> substitute(value)
-        is Map<*, *> -> substituteMap(value, omitEmptySubstitutions)
-        is List<*> -> value.map { substituteValue(it, omitEmptySubstitutions) }
+    private fun substituteValue(
+        value: Any?,
+        omitEmptySubstitutions: Boolean,
+        path: String,
+        placeholders: MutableList<Placeholder>?,
+        unset: MutableSet<String>?,
+    ): Any? = when (value) {
+        is String -> substitute(value) { variable, outcome ->
+            placeholders?.add(Placeholder(path, variable, outcome))
+        }
+        is Map<*, *> -> substituteMap(value, omitEmptySubstitutions, path, placeholders, unset)
+        is List<*> -> value.map { substituteValue(it, omitEmptySubstitutions, path, placeholders, unset = null) }
         else -> value
     }
 
@@ -100,7 +122,9 @@ open class EnvironmentVariableSubstitutor(
      * @param value String potentially containing ${VAR:default} patterns
      * @return String with all patterns substituted
      */
-    fun substitute(value: String): String {
+    fun substitute(value: String): String = substitute(value) { _, _ -> }
+
+    private fun substitute(value: String, observe: (String, Outcome) -> Unit): String {
         val result = StringBuilder()
         var position = 0
         while (true) {
@@ -126,7 +150,14 @@ open class EnvironmentVariableSubstitutor(
             if (name.isEmpty()) throw ConfigException("Empty environment variable name at character $start")
             val envValue = envProvider(name)
             val defaultValue = if (separator < 0) "" else expression.substring(separator + 1)
-            result.append(if (envValue != null) sanitizeEnvironmentValue(envValue) else substitute(defaultValue))
+            val resolved = if (envValue != null) sanitizeEnvironmentValue(envValue) else substitute(defaultValue, observe)
+            val outcome = when {
+                envValue != null -> Outcome.FROM_ENV
+                resolved.isEmpty() -> Outcome.USED_EMPTY
+                else -> Outcome.USED_DEFAULT
+            }
+            observe(name, outcome)
+            result.append(resolved)
             position = end
         }
     }

@@ -48,6 +48,10 @@ class TelemetryStore(identity: TelemetryIdentity) {
         identity = identity.copy(host = host, port = port)
     }
 
+    internal fun updateAppName(appName: String) {
+        identity = identity.copy(appName = appName)
+    }
+
     private val logger = LoggerFactory.getLogger("TelemetryStore")
 
     // --- Per-subsystem snapshot providers (set by capturers during install) ---

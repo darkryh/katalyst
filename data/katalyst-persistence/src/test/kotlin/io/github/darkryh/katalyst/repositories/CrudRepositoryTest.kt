@@ -626,6 +626,7 @@ class CrudRepositoryTest {
 
     @Test
     fun `save should still insert then update when the mapping assigns ids itself`() = runTest {
+        val telemetryBefore = RepositoryTelemetry.counts()
         // Regression guard: for `assignedId(...)` mappings a non-null id says nothing about
         // whether the row exists, so save() must keep its create-or-update semantics.
         transaction(database) {
@@ -649,6 +650,10 @@ class CrudRepositoryTest {
                 SchemaUtils.drop(LicenseKeysTable)
             }
         }
+        val telemetryAfter = RepositoryTelemetry.counts()
+        assertEquals(1L, telemetryAfter.fallbacks - telemetryBefore.fallbacks)
+        assertEquals(2L, telemetryAfter.updates - telemetryBefore.updates)
+        assertEquals(1L, telemetryAfter.inserts - telemetryBefore.inserts)
     }
 
     @Test
@@ -746,6 +751,7 @@ class CrudRepositoryTest {
 
     @Test
     fun `mapping validation failure should not be cached as valid on subsequent calls`() = runTest {
+        val telemetryBefore = RepositoryTelemetry.counts()
         // A bad mapping must keep failing loudly every time - caching validation only
         // makes sense for mappings that actually passed.
         transaction(database) {
@@ -765,6 +771,7 @@ class CrudRepositoryTest {
                 SchemaUtils.drop(MissingWriteBindingTable)
             }
         }
+        assertEquals(2L, RepositoryTelemetry.counts().invalidMappings - telemetryBefore.invalidMappings)
     }
 
     @Test

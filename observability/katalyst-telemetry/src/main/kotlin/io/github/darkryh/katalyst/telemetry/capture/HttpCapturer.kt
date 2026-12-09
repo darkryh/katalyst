@@ -8,27 +8,18 @@ import io.github.darkryh.katalyst.telemetry.model.HttpSnapshot
 import io.github.darkryh.katalyst.telemetry.model.RouteEntry
 import io.github.darkryh.katalyst.telemetry.model.RouteStats
 import io.github.darkryh.katalyst.telemetry.store.TelemetryStore
+import io.github.darkryh.katalyst.di.KtorInstallationReport
+import io.github.darkryh.katalyst.ktor.builder.ExceptionHandlerRegistry
+import io.github.darkryh.katalyst.telemetry.model.ModuleInstallEntry
+import io.ktor.server.application.pluginOrNull
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.websocket.WebSockets
 import io.ktor.server.routing.HttpMethodRouteSelector
 import io.ktor.server.routing.RoutingNode
 import io.ktor.server.routing.getAllRoutes
 import io.ktor.server.routing.path
 import io.ktor.server.routing.routingRoot
 
-/**
- * Taps the HTTP subsystem's already-computed state and exposes it as an [HttpSnapshot].
- *
- * Everything here is read-only and already-free:
- * - The bound engine id and `host:port` come from the [ServerConfiguration] bean the framework
- *   registers during DI bootstrap (`single { serverConfig }`); its `deployment` carries the resolved
- *   host/port/sslPort and its `engine` is the running [io.ktor.server.engine.EmbeddedServer].
- * - The installed route table is walked from the *running* Ktor `Application` via Ktor's own public
- *   introspection (`Application.routingRoot` uses `pluginOrNull`, so the read never installs anything)
- *   and `RoutingNode.getAllRoutes()` (handler leaves only), reconstructing `method` + `path` per route.
- *
- * Everything is resolved lazily at capture time so it works before boot completes (container/bean
- * absent -> `null`) and when the subsystem is disabled. Live request rollups (inFlight/status/latency),
- * the module install plan, and plugin flags are left defaulted for the deepen pass.
- */
 class HttpCapturer : SubsystemCapturer {
 
     override val id: String = "http"
@@ -56,28 +47,31 @@ class HttpCapturer : SubsystemCapturer {
                 }.getOrDefault(emptyList())
             } ?: emptyList()
 
-            // Live request rollups from the always-on Monitoring-phase interceptor. There is no
-            // top-level latency field on the model, so global latency is surfaced as one aggregate
-            // "(all requests)" RouteStats entry.
-            val total = HttpTelemetry.total.get()
-            val (p50, p95, max) = HttpTelemetry.latencyStats()
-            val perRoute = if (total > 0) {
-                listOf(RouteStats("(all requests)", total, p50, p95, max))
-            } else {
-                emptyList()
+            val application = embedded?.application
+            val installation = application?.let(KtorInstallationReport::snapshot)
+            val bound = application?.let(KtorInstallationReport::boundAddresses)
+            val perRoute = HttpTelemetry.routeTimings().map {
+                RouteStats(it.template, it.count, it.p50Ms, it.p95Ms, it.maxMs)
             }
 
             HttpSnapshot(
                 engineId = engineId,
-                host = deployment.host,
-                port = deployment.port,
-                sslPort = deployment.sslPort,
+                host = bound?.host ?: deployment.host,
+                port = if (bound == null) deployment.port else bound.port ?: 0,
+                sslPort = if (bound == null) deployment.sslPort else bound.sslPort,
                 routes = routes,
+                webSocketsPluginInstalled = application?.pluginOrNull(WebSockets) != null,
+                statusPagesInstalled = application?.pluginOrNull(StatusPages) != null,
+                exceptionHandlerCount = application?.let(ExceptionHandlerRegistry::installedExceptionCount) ?: 0,
+                installPlan = installation?.entries.orEmpty().map {
+                    ModuleInstallEntry(it.module, it.kind, it.order, it.installed)
+                },
+                droppedDuplicateModules = installation?.duplicates.orEmpty(),
                 inFlight = HttpTelemetry.inFlight.get(),
-                totalRequests = total,
+                totalRequests = HttpTelemetry.total.get(),
                 statusClassCounts = HttpTelemetry.statusClassCounts(),
                 abortedByMiddleware = HttpTelemetry.abortedByMiddleware.get(),
-                exceptionsHandled = HttpTelemetry.exceptionsSeen.get(),
+                exceptionsHandled = HttpTelemetry.exceptionsHandled(),
                 perRoute = perRoute,
             )
         }

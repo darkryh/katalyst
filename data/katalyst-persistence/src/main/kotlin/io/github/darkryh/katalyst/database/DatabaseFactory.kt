@@ -69,7 +69,8 @@ import kotlin.time.Duration.Companion.seconds
 @KatalystInternalApi
 class DatabaseFactory private constructor(
     val database: Database,
-    private val dataSource: HikariDataSource
+    private val dataSource: HikariDataSource,
+    private val connectionTimeouts: java.util.concurrent.atomic.LongAdder,
 ) : AutoCloseable {
 
     private val closed = AtomicBoolean(false)
@@ -99,7 +100,15 @@ class DatabaseFactory private constructor(
         )
     }
 
+    /** Checkout timeouts observed by this datasource. */
+    fun connectionTimeoutCount(): Long = connectionTimeouts.sum()
+
     companion object {
+        private val liveFactories = java.util.concurrent.atomic.AtomicInteger()
+
+        /** Number of open datasources created by DatabaseFactory in this process. */
+        fun liveDataSourceCount(): Int = liveFactories.get()
+
         private val logger = LoggerFactory.getLogger(DatabaseFactory::class.java)
 
         /**
@@ -114,6 +123,8 @@ class DatabaseFactory private constructor(
             // Never log the raw JDBC URL: it can carry credentials (userinfo or
             // password query params). Log a redacted form instead.
             logger.info("Initializing DatabaseFactory with URL: {}", sanitizeJdbcUrl(config.url))
+
+            val timeouts = java.util.concurrent.atomic.LongAdder()
 
             // Configure HikariCP
             val hikariConfig = HikariConfig().apply {
@@ -132,6 +143,11 @@ class DatabaseFactory private constructor(
                 validationTimeout = config.validationTimeout
                 isAutoCommit = config.autoCommit
                 transactionIsolation = config.transactionIsolation
+                metricsTrackerFactory = com.zaxxer.hikari.metrics.MetricsTrackerFactory { _, _ ->
+                    object : com.zaxxer.hikari.metrics.IMetricsTracker {
+                        override fun recordConnectionTimeout() = timeouts.increment()
+                    }
+                }
 
                 logger.debug(
                     "HikariCP Configuration: maxPoolSize={}, minIdle={}, autoCommit={}",
@@ -159,7 +175,7 @@ class DatabaseFactory private constructor(
                 throw failure
             }
             logger.info("Exposed Database connected successfully")
-            return DatabaseFactory(database, dataSource)
+            return DatabaseFactory(database, dataSource, timeouts).also { liveFactories.incrementAndGet() }
         }
     }
 
@@ -378,6 +394,8 @@ class DatabaseFactory private constructor(
             logger.info("HikariDataSource closed successfully")
         } catch (e: Exception) {
             logger.error("Error closing HikariDataSource", e)
+        } finally {
+            if (dataSource.isClosed) liveFactories.decrementAndGet()
         }
     }
 }

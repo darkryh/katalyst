@@ -238,6 +238,12 @@ class DatabaseTransactionManager(
                 var committedFailure: Exception? = null
                 val eventContext = TransactionEventContext()
                 val scopeContext = TransactionScopeContext(UUID.randomUUID().toString(), resolvedWorkflowId)
+                val tracked = synchronized(activeAttempts) {
+                    if (activeAttempts.size >= 128) false else {
+                        activeAttempts[scopeContext.transactionId] = ActiveAttempt(scopeContext, eventContext, System.nanoTime())
+                        true
+                    }
+                }
                 try {
                     var result: ResultBox<T>? = null
                     try {
@@ -285,6 +291,7 @@ class DatabaseTransactionManager(
                         return@withContext committed.value
                     }
                 } finally {
+                    if (tracked) synchronized(activeAttempts) { activeAttempts.remove(scopeContext.transactionId) }
                     eventContext.clear()
                     scopeContext.state = TransactionScopeState.CLOSED
                 }
@@ -594,6 +601,47 @@ class DatabaseTransactionManager(
 
     /** Number of registered transaction adapters for diagnostics. */
     fun getAdapterCount(): Int = adapterRegistry.size()
+
+    private data class ActiveAttempt(
+        val scope: TransactionScopeContext,
+        val events: TransactionEventContext,
+        val startedNanos: Long,
+    )
+
+    private val activeAttempts = linkedMapOf<String, ActiveAttempt>()
+
+    /** A bounded diagnostic view of a root transaction attempt and its joined depth. */
+    data class ActiveTransaction(
+        val transactionId: String,
+        val workflowId: String?,
+        val state: String,
+        val depth: Int,
+        val ageMs: Long,
+        val pendingEvents: Int,
+        val deferredSideEffects: Int,
+    )
+
+    /** Returns open transaction attempts without resolving a connection or consuming queued work. */
+    fun activeTransactions(): List<ActiveTransaction> {
+        val attempts = synchronized(activeAttempts) { activeAttempts.values.toList() }
+        val now = System.nanoTime()
+        return attempts.map { (scope, events, started) ->
+            ActiveTransaction(
+                scope.transactionId, scope.workflowId, scope.state.name, scope.depth,
+                (now - started) / 1_000_000, events.getPendingEventCount(), events.deferredCount(),
+            )
+        }
+    }
+
+    /** Adapter identity and ordering metadata for this transaction manager. */
+    data class AdapterInfo(val name: String, val priority: Int, val critical: Boolean)
+
+    /** Returns the registered adapters' metadata in execution order. */
+    fun adapterInventory(): List<AdapterInfo> =
+        adapterRegistry.getAdapters().map { AdapterInfo(it.name(), it.priority(), it.isCritical()) }
+
+    /** Returns the configuration used when the caller supplies no transaction overrides. */
+    fun defaultConfiguration(): TransactionConfig = defaultTransactionConfig
 }
 
 internal fun shouldRetryException(

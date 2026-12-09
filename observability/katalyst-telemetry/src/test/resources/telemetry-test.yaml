@@ -1,0 +1,20 @@
+ktor:
+  deployment:
+    host: 127.0.0.1
+    port: 9123
+    shutdownGracePeriod: 250
+    shutdownTimeout: 1000
+    connectionGroupSize: 1
+    workerGroupSize: 1
+    callGroupSize: 1
+    maxInitialLineLength: 4096
+    maxHeaderSize: 8192
+    maxChunkSize: 8192
+    connectionIdleTimeoutMs: 5000
+app:
+  name: telemetry-inventory
+  mode: ${TEST_MODE:standalone}
+  credential: ${TEST_CREDENTIAL:}
+  owner: ${TEST_OWNER:backup}
+widget:
+  label: sample

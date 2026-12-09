@@ -96,6 +96,8 @@ class TransactionEventContext : AbstractCoroutineContextElement(Key) {
     /** Returns the deferred item count for diagnostics and lifecycle tests. */
     fun getDeferredCount(owner: Any): Int = deferredItems[owner]?.size ?: 0
 
+    internal fun deferredCount(): Int = deferredItems.values.sumOf { it.size }
+
     /** Clears every payload retained by this transaction context. */
     fun clear() {
         pendingEvents.clear()

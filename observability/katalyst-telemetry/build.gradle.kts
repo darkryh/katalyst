@@ -15,6 +15,7 @@ dependencies {
     // Framework modules whose already-computed state the capturers tap (union of all capturer
     // moduleDeps), plus katalyst-di for the KatalystFeature contract.
     implementation(projects.katalystCore)
+    implementation(projects.katalystConfigProvider)
     implementation(projects.katalystDi)
     implementation(projects.katalystPersistence)
     implementation(projects.katalystTransactions)
@@ -28,11 +29,14 @@ dependencies {
     // HttpCapturer (di declares ktor via implementation, not api, so it is not transitive).
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
+    implementation(libs.ktor.server.status.pages)
     implementation(libs.ktor.server.web.sockets)
 
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.h2)
     testImplementation(projects.katalystKoinBean)
+    testImplementation(projects.katalystConfigYaml)
+    testImplementation(projects.katalystWebsockets)
 }
 
 // Emits BuildInfo.KATALYST_VERSION so the telemetry version stamp is derived from the build rather

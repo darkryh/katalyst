@@ -115,6 +115,7 @@ private fun wireApplication(target: Project, extension: KatalystAotExtension, st
 
     // Thin layout: the application JAR is qualified against the launch layout of an installed distribution.
     target.tasks.named(main.jarTaskName, Jar::class.java).configure { jar ->
+        jar.manifest.attributes(mapOf("Application-Name" to target.provider { application.applicationName }))
         jar.doLast(QualifyThinArchive(runtimeFiles, planFile, target.layout.buildDirectory.dir("katalyst/qualify/main").get().asFile))
     }
 
