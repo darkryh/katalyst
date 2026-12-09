@@ -118,6 +118,17 @@ class GoodbyeTest {
     }
 
     @Test
+    fun `on a terminal the dashboard is cleared so only the summary is left on screen`() {
+        val bye = stopped()
+        val out = goodbyeOutput(bye, interactive = true, width = 100)
+        assertTrue(out.startsWith("\u001B[H\u001B[2J"), "clears the visible screen first")
+        assertFalse(out.contains("\u001B[3J"), "scrollback is kept")
+        assertTrue(out.replace(Rendered.ESCAPE, "").contains("◆ katalyst-example stopped"))
+        val piped = goodbyeOutput(bye, interactive = false, width = 100)
+        assertFalse('\u001B' in piped, "plain output never clears anything")
+    }
+
+    @Test
     fun `durations read naturally`() {
         assertEquals("45 s", formatDuration(45_000))
         assertEquals("12 min 4 s", formatDuration(724_000))

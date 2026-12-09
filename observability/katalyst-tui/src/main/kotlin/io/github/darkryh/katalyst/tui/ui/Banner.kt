@@ -15,7 +15,8 @@ import io.github.darkryh.dispatch.widget.Text
  * CRITICAL invariant behind [minRowsForFullArt]: Dispatch renders inline with absolute cursor
  * rows — any frame taller than the terminal cannot be addressed and paints corrupted (missing
  * rows). Every screen must budget its total lines under `terminalHeight`, so short terminals get
- * a one-line banner instead of the 6-row art.
+ * no banner at all — the header's "Katalyst Inspector" already names the tool, and the rows go to
+ * the screen instead.
  */
 @Composable
 fun KatalystBanner(theme: DispatchTheme, minRowsForFullArt: Int = DASHBOARD_FULL_BANNER_MIN_ROWS) {
@@ -23,8 +24,6 @@ fun KatalystBanner(theme: DispatchTheme, minRowsForFullArt: Int = DASHBOARD_FULL
         Column(verticalArrangement = Arrangement.spacedBy(0)) {
             KATALYST_BANNER.forEach { line -> Text(line, style = theme.primary) }
         }
-    } else {
-        Text("▌K A T A L Y S T ▐", style = theme.primary)
     }
 }
 
@@ -33,7 +32,7 @@ const val DASHBOARD_FULL_BANNER_MIN_ROWS: Int = 34
 
 /** How many rows the banner occupies at [terminalHeight] — for sibling height budgeting. */
 fun bannerRows(terminalHeight: Int, minRowsForFullArt: Int = DASHBOARD_FULL_BANNER_MIN_ROWS): Int =
-    if (terminalHeight >= minRowsForFullArt) KATALYST_BANNER.size else 1
+    if (terminalHeight >= minRowsForFullArt) KATALYST_BANNER.size else 0
 
 private val KATALYST_BANNER = listOf(
     "██╗  ██╗  █████╗  ████████╗  █████╗  ██╗   ██╗   ██╗ ███████╗ ████████╗",

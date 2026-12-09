@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.tui.ui
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** The main menu: ten centred tiles, arrows move, Enter opens, and it always fits the terminal. */
@@ -45,6 +46,17 @@ class HomeScreenRenderTest {
             assertTrue(frame.text.any { "║" in it && "Config" in it }, "the last tile is selected and on screen:\n$frame")
             assertTrue(frame.text.size <= 24 - bannerRows(24) - 9, frame.toString())
         }
+    }
+
+    @Test
+    fun `short terminals show no banner, tall ones the full logo`() {
+        val short = render(230, 30) { KatalystBanner(io.github.darkryh.dispatch.theme.DispatchTheme.Dark) }
+        assertTrue(short.text.all { it.isBlank() }, "no compact banner:\n$short")
+        assertFalse(short.contains("K A T A L Y S T"))
+        assertEquals(0, bannerRows(30))
+        val tall = render(230, 42) { KatalystBanner(io.github.darkryh.dispatch.theme.DispatchTheme.Dark) }
+        assertEquals(6, tall.text.count { it.isNotBlank() })
+        assertEquals(6, bannerRows(42))
     }
 
     @Test

@@ -212,9 +212,21 @@ fun printGoodbye(ending: SessionEnding) {
     runCatching {
         val terminal = com.github.ajalt.mordant.terminal.Terminal()
         val colour = terminal.terminalInfo.ansiLevel != com.github.ajalt.mordant.rendering.AnsiLevel.NONE
-        terminal.rawPrint(renderGoodbye(goodbye, if (colour) DispatchTheme.Dark else null, terminal.size.width))
+        terminal.rawPrint(goodbyeOutput(goodbye, colour, terminal.size.width))
     }
 }
+
+/**
+ * What [printGoodbye] writes. On a real terminal it first clears the visible screen, so the
+ * inspector's last frame does not linger above the summary — the summary is all that is left on
+ * screen. Scrollback is kept (only the visible screen is cleared). Plain output gets no codes.
+ */
+internal fun goodbyeOutput(goodbye: Goodbye, interactive: Boolean, width: Int): String =
+    if (interactive) CLEAR_VISIBLE_SCREEN + renderGoodbye(goodbye, DispatchTheme.Dark, width).removePrefix("\n")
+    else renderGoodbye(goodbye, theme = null, width = width)
+
+/** Cursor home, then erase the visible screen (ED 2) — not the scrollback (ED 3). */
+internal const val CLEAR_VISIBLE_SCREEN = "\u001B[H\u001B[2J"
 
 /** Set when `/shutdown` confirmed the backend stopped, so the summary says so. */
 @Volatile
