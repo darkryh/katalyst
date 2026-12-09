@@ -101,3 +101,7 @@ fun sentenceCase(text: String): String {
 
 private fun startsWithGlyph(text: String): Boolean =
     text.isNotEmpty() && Tone.entries.any { it.glyph.isNotEmpty() && text.startsWith(it.glyph) }
+
+/** `1 warning`, `2 warnings`. */
+internal fun plural(count: Number, one: String, many: String = one + "s"): String =
+    "$count ${if (count.toLong() == 1L) one else many}"

@@ -34,15 +34,6 @@ class InteractionTest {
     }
 
     @Test
-    fun `the palette puts the command you are typing first`() {
-        assertEquals("events", rankCommands("ev").first().data)
-        assertEquals("http", rankCommands("ht").first().data)
-        assertEquals("shutdown", rankCommands("sh").first().data)
-        assertEquals("boot", rankCommands("").first().data, "empty input keeps the reading order")
-        assertEquals(Section.entries.size + 3, rankCommands("").size)
-    }
-
-    @Test
     fun `the heap gauge measures against committed heap, not the far-off maximum`() {
         val state = attachedState()
         val jvm = state.snapshot!!.health.jvm!!

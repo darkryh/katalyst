@@ -87,6 +87,11 @@ fun HomeScreen() {
     val tileHeight = listOf(FULL_TILE_HEIGHT, 4, 3)
         .firstOrNull { gridRows * it + (gridRows - 1) * rowGap <= budget }
         ?: 3
+    // On a short terminal even 3-row tiles may not all fit: show a window of grid rows that
+    // always contains the selected tile, and scroll it as the selection moves.
+    val visibleRows = ((budget + rowGap) / (tileHeight + rowGap)).coerceIn(1, gridRows)
+    val selectedRow = selected / columns
+    val firstRow = (selectedRow - visibleRows / 2).coerceIn(0, gridRows - visibleRows)
 
     // KeyBindings consume their keys even when the handler no-ops, so while the palette owns the
     // keyboard these must be UNREGISTERED (conditional composition), not merely guarded — a
@@ -103,7 +108,7 @@ fun HomeScreen() {
 
     // spacedBy measures correctly since dispatch 1.0.0-beta02 (darkryh/dispatch#2).
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(rowGap)) {
-        homeTiles.chunked(columns).forEachIndexed { rowIndex, rowTiles ->
+        homeTiles.chunked(columns).withIndex().drop(firstRow).take(visibleRows).forEach { (rowIndex, rowTiles) ->
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 Row(horizontalArrangement = Arrangement.spacedBy(TILE_GAP)) {
                     rowTiles.forEachIndexed { columnIndex, tile ->
@@ -144,7 +149,7 @@ private fun Tile(tile: TuiTile, isSelected: Boolean, tileHeight: Int, theme: Dis
  * leaves composition on push, and popping back must land on the tile the user left from.
  * Process-wide is correct here — one terminal, one dashboard.
  */
-private object HomeSelection {
+internal object HomeSelection {
     var index by mutableStateOf(0)
 }
 

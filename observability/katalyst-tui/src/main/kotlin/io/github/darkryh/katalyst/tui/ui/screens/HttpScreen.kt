@@ -7,18 +7,19 @@ import io.github.darkryh.dispatch.widget.TableColumn
 import io.github.darkryh.dispatch.widget.TableColumnWidth
 import io.github.darkryh.katalyst.tui.ui.rememberFilterTableState
 import io.github.darkryh.katalyst.telemetry.model.RouteEntry
+import io.github.darkryh.katalyst.telemetry.model.RouteStats
 import io.github.darkryh.katalyst.telemetry.model.TelemetrySnapshot
 import io.github.darkryh.katalyst.tui.ui.ContextPanel
 import io.github.darkryh.katalyst.tui.ui.FieldLine
-import io.github.darkryh.katalyst.tui.ui.NotInstrumentedNote
 import io.github.darkryh.katalyst.tui.ui.SubScreen
 import io.github.darkryh.katalyst.tui.ui.formatMs
+import io.github.darkryh.katalyst.tui.ui.plural
 import io.github.darkryh.katalyst.tui.ui.subBodyRows
 
 /**
  * HTTP: the live router. Master table = every registered route (type to find one); the context
  * card carries the process-wide traffic truth — totals, in-flight, status classes, and the
- * all-requests latency rollup. Honest about its one gap: latency is not split per route yet.
+ * all-requests latency rollup — and each route row carries its own request count and p95.
  */
 @Composable
 fun HttpScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () -> Unit) {
@@ -32,7 +33,7 @@ fun HttpScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () ->
         title = "HTTP",
         tagline = "registered routes and the live request pressure on ${http.host ?: "?"}:${http.port}",
         stats = buildList {
-            add("engine ${http.engineId ?: "?"}")
+            add("Engine ${http.engineId?.replaceFirstChar(Char::uppercaseChar) ?: "?"}")
             add("requests ${http.totalRequests}")
             add("in-flight ${http.inFlight}")
             add(if (err5xx > 0) "✗ 5xx $err5xx" else "5xx 0")
@@ -52,11 +53,12 @@ fun HttpScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () ->
         val showContext = body >= 15
         val visible = (body - 2 - (if (showContext) CONTEXT_ROWS else 0)).coerceIn(3, 14)
 
+        val stats = http.perRoute.filter { it.template != ALL_REQUESTS_TEMPLATE }.associateBy { it.template }
         val tableState = rememberFilterTableState<RouteEntry>()
         FilterableTable(
             items = http.routes.sortedWith(compareBy({ it.path }, { it.method })),
-            columns = routeColumns(),
-            onRowSelected = { /* aggregate traffic context below; no per-route stats yet */ },
+            columns = routeColumns(stats),
+            onRowSelected = { /* the selected route's numbers are in the context card below */ },
             onExit = onBack,
             visibleCount = visible,
             noResultsText = "No route matches the filter",
@@ -75,6 +77,13 @@ fun HttpScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () ->
             ContextPanel("Traffic", theme) {
                 FieldLine("selected", route?.let { "${it.method} ${it.path}" } ?: "—", theme, theme.accent)
                 FieldLine(
+                    "this route",
+                    route?.let { stats[it.path] }?.let {
+                        "p50 ${formatMs(it.p50Ms.toLong())} · p95 ${formatMs(it.p95Ms.toLong())} · max ${formatMs(it.maxMs.toLong())} over ${plural(it.count, "request")}"
+                    } ?: "No requests yet (all methods on this path are counted together)",
+                    theme,
+                )
+                FieldLine(
                     "totals",
                     "${http.totalRequests} requests · ${http.inFlight} in flight · " +
                         "${http.abortedByMiddleware} aborted by middleware · ${http.exceptionsHandled} exceptions handled",
@@ -82,7 +91,7 @@ fun HttpScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () ->
                 )
                 FieldLine(
                     "status",
-                    listOf("2xx", "3xx", "4xx", "5xx")
+                    (listOf("1xx").filter { (http.statusClassCounts[it] ?: 0) > 0 } + listOf("2xx", "3xx", "4xx", "5xx"))
                         .joinToString(" · ") { "$it ${http.statusClassCounts[it] ?: 0}" },
                     theme,
                     if (err5xx > 0) theme.warning else null,
@@ -90,11 +99,10 @@ fun HttpScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () ->
                 FieldLine(
                     "latency (all)",
                     all?.let {
-                        "p50 ${formatMs(it.p50Ms.toLong())} · p95 ${formatMs(it.p95Ms.toLong())} · max ${formatMs(it.maxMs.toLong())} over ${it.count} requests"
+                        "p50 ${formatMs(it.p50Ms.toLong())} · p95 ${formatMs(it.p95Ms.toLong())} · max ${formatMs(it.maxMs.toLong())} over ${plural(it.count, "request")}"
                     } ?: "No requests measured yet",
                     theme,
                 )
-                NotInstrumentedNote("per-route latency split", theme)
             }
         }
     }
@@ -109,7 +117,9 @@ private const val CONTEXT_ROWS = 7
  */
 private const val ALL_REQUESTS_TEMPLATE = "(all requests)"
 
-private fun routeColumns(): List<TableColumn<RouteEntry>> = listOf(
+private fun routeColumns(stats: Map<String, RouteStats>): List<TableColumn<RouteEntry>> = listOf(
     TableColumn("Method", TableColumnWidth.Fixed(8)) { it.method },
     TableColumn("Path", TableColumnWidth.Weight(1f)) { it.path },
+    TableColumn("Requests", TableColumnWidth.Fixed(9)) { stats[it.path]?.count?.toString() ?: "—" },
+    TableColumn("p95", TableColumnWidth.Fixed(8)) { stats[it.path]?.let { s -> formatMs(s.p95Ms.toLong()) } ?: "—" },
 )

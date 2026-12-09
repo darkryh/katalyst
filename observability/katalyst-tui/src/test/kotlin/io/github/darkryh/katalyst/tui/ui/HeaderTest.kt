@@ -20,6 +20,7 @@ class HeaderTest {
                 StatusChip("DI Koin"),
                 StatusChip("Boot complete", Tone.OK),
                 StatusChip("Health OK", Tone.OK),
+                StatusChip("http://localhost:8201"),
             ),
             headerChips(attachedState()),
         )
@@ -52,11 +53,10 @@ class HeaderTest {
 
     @Test
     fun `the attach line names the application, not its main class`() {
-        val line = attachLine(attachedState())
-        assertEquals(AttachLine("● Attached", Tone.OK, app = "katalyst-example", pid = 4242), line)
+        assertEquals(AttachLine("Attached  katalyst-example  pid 4242", Tone.OK), attachLine(attachedState()))
 
         val legacy = sampleSnapshot.copy(meta = sampleSnapshot.meta.copy(appName = "ApplicationKt"))
-        assertEquals("Application", attachLine(attachedState(legacy)).app)
+        assertEquals("Attached  Application  pid 4242", attachLine(attachedState(legacy)).text)
         assertEquals("katalyst-example", displayAppName("katalyst-example"))
         assertEquals("OrderService", displayAppName("OrderServiceKt"))
         assertEquals("Kt", displayAppName("Kt"))
@@ -66,7 +66,7 @@ class HeaderTest {
     fun `discovering and detached are amber and red`() {
         assertEquals(Tone.WARN, attachLine(InspectorUiState(attach = AttachStatus.Discovering)).tone)
         val detached = attachLine(InspectorUiState(attach = AttachStatus.Detached, lastError = "no response from backend"))
-        assertEquals(AttachLine("✗ No response from backend", Tone.BAD), detached)
+        assertEquals(AttachLine("No response from backend", Tone.BAD), detached)
     }
 
     @Test

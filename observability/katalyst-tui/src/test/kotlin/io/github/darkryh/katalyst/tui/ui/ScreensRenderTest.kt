@@ -27,20 +27,20 @@ class ScreensRenderTest {
     private val sizes = listOf(100 to 42, 80 to 30, 140 to 45)
     private val theme = DispatchTheme.Dark
 
-    private val screens: Map<Section, @Composable (TelemetrySnapshot?) -> Unit> = mapOf(
-        Section.BOOT to { s -> BootScreen(s, theme) {} },
-        Section.WIRING to { s -> WiringScreen(s, theme) {} },
-        Section.HTTP to { s -> HttpScreen(s, theme) {} },
-        Section.SCHEDULER to { s -> SchedulerScreen(s, theme) {} },
-        Section.PERSISTENCE to { s -> PersistenceScreen(s, theme) {} },
-        Section.TRANSACTIONS to { s -> TransactionsScreen(s, theme) {} },
-        Section.MIGRATIONS to { s -> MigrationsScreen(s, theme) {} },
-        Section.EVENTS to { s -> EventsScreen(s, theme) {} },
-        Section.WEBSOCKETS to { s -> WebSocketsScreen(s, theme) {} },
-        Section.CONFIG to { s -> ConfigScreen(s, theme) {} },
+    private val screens: Map<String, @Composable (TelemetrySnapshot?) -> Unit> = mapOf(
+        "Boot" to { s -> BootScreen(s, theme) {} },
+        "Wiring" to { s -> WiringScreen(s, theme) {} },
+        "HTTP" to { s -> HttpScreen(s, theme) {} },
+        "Scheduler" to { s -> SchedulerScreen(s, theme) {} },
+        "Persistence" to { s -> PersistenceScreen(s, theme) {} },
+        "Transactions" to { s -> TransactionsScreen(s, theme) {} },
+        "Migrations" to { s -> MigrationsScreen(s, theme) {} },
+        "Events" to { s -> EventsScreen(s, theme) {} },
+        "WebSockets" to { s -> WebSocketsScreen(s, theme) {} },
+        "Config" to { s -> ConfigScreen(s, theme) {} },
     )
 
-    private fun each(block: (Section, Int, Int, Rendered) -> Unit) {
+    private fun each(block: (String, Int, Int, Rendered) -> Unit) {
         screens.forEach { (section, screen) ->
             sizes.forEach { (w, h) -> block(section, w, h, render(w, h) { screen(sampleSnapshot) }) }
         }
@@ -48,7 +48,7 @@ class ScreensRenderTest {
 
     @Test
     fun `every screen is covered`() {
-        assertTrue(screens.keys == Section.entries.toSet())
+        assertTrue(screens.size == 10)
     }
 
     @Test
@@ -60,15 +60,15 @@ class ScreensRenderTest {
     fun `every screen fits the rows it is given`() = each { section, w, h, frame ->
         // The screen gets the terminal minus the one-line banner and the global chrome; the header
         // (title + chips) is part of what it draws.
-        val budget = h - SUB_SCREEN_BANNER_ROWS - 5
+        val budget = h - bannerRows(h) - 5
         assertTrue(frame.text.size <= budget, "$section ${w}x$h draws ${frame.text.size} rows, budget $budget:\n$frame")
     }
 
     @Test
-    fun `the title carries the section glyph and a capitalised tagline`() = each { section, w, h, frame ->
+    fun `the title is the plain section name with a capitalised tagline`() = each { section, w, h, frame ->
         val title = frame.text.first()
-        assertTrue(title.startsWith("▍${section.icon} ${section.title}  "), "$section ${w}x$h: <$title>")
-        val tagline = title.removePrefix("▍${section.icon} ${section.title}  ")
+        assertTrue(title.startsWith("▍$section  "), "$section ${w}x$h: <$title>")
+        val tagline = title.removePrefix("▍$section  ")
         assertTrue(tagline.isEmpty() || tagline.first().isUpperCase(), "$section tagline: <$tagline>")
     }
 

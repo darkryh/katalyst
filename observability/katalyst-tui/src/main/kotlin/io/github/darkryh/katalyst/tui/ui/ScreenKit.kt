@@ -42,9 +42,6 @@ import java.time.format.DateTimeFormatter
 /** Fixed rows Main.kt spends around a subsystem screen: chrome(2) + dividers(2) + footer(1). */
 private const val GLOBAL_CHROME_ROWS = 5
 
-/** Rows the banner takes on a subsystem screen: always the one-line form. */
-const val SUB_SCREEN_BANNER_ROWS = 1
-
 /** Rows [SubScreen] itself spends before the body: title line + chip line. */
 private const val SUB_HEADER_ROWS = 2
 
@@ -52,12 +49,11 @@ private const val SUB_HEADER_ROWS = 2
 @Composable
 fun subBodyRows(): Int {
     val scope = requireDispatchScope()
-    // Off the dashboard the banner is always the one-line form (see KatalystBanner).
-    return scope.terminalHeight - SUB_SCREEN_BANNER_ROWS - GLOBAL_CHROME_ROWS - SUB_HEADER_ROWS
+    return scope.terminalHeight - bannerRows(scope.terminalHeight) - GLOBAL_CHROME_ROWS - SUB_HEADER_ROWS
 }
 
 /**
- * Standard subsystem screen frame: `▍⇄ Title  Tagline` on one row, headline [stats] as
+ * Standard subsystem screen frame: `▍Title  Tagline` on one row, headline [stats] as
  * tone-coloured chips on the next (a stat starting with `✗`/`⚠`/`✓` is red/amber/green, see
  * [chipOf]), then the body. Costs exactly [SUB_HEADER_ROWS] rows above the body.
  */
@@ -71,8 +67,7 @@ fun SubScreen(
 ) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(0)) {
         Row(modifier = Modifier.fillMaxWidth()) {
-            val heading = Section.entries.firstOrNull { it.title == title }?.heading ?: title
-            Text("▍$heading", style = theme.accent)
+            Text("▍$title", style = theme.accent)
             Text("  ${sentenceCase(tagline)}", style = theme.muted, modifier = Modifier.weight(1f), maxLines = 1)
         }
         if (stats.isNotEmpty()) StatusChips(stats.map(::chipOf)) else Text("", maxLines = 1)
@@ -128,7 +123,7 @@ fun SubFooter(
     // reads as one model (Enter descends, ← ascends). Esc keeps working, unadvertised. Length is
     // deliberate — at 80 columns the footer leaves ~46 cells beside the heap gauge, and this string
     // puts "← back" exactly inside that budget, where the old "Esc back" was clipped mid-token.
-    hint: String = "Type to filter · ↑↓ move · Esc clear / back · ← back · Ctrl+C quit",
+    hint: String = "Type to filter · ↑↓ move · Enter open · ← back · Ctrl+C quit",
 ) {
     Row(modifier = Modifier.fillMaxWidth()) {
         val hibernating = LocalHibernation.current?.isHibernating == true

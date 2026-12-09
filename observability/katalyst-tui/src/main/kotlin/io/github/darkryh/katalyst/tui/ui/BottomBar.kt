@@ -79,7 +79,7 @@ fun BottomBar(
     fun requestBackendShutdown(descriptor: RunDescriptor?) {
         PaletteState.message = when (descriptor) {
             null -> NO_BACKEND_MESSAGE
-            else -> "stopping ${descriptor.appName} (pid ${descriptor.pid})…"
+            else -> "Stopping ${descriptor.appName} (pid ${descriptor.pid})…"
         }
         scope.launch {
             when (val result = shutdownCoordinator.shutdown(descriptor)) {
@@ -117,7 +117,7 @@ fun BottomBar(
                 "/exit — close the inspector, keep the server running   " +
                     "/shutdown — stop the server and quit"
             else -> PaletteState.message =
-                "unknown command \"/$command\" — try /exit, /shutdown, or /help"
+                "Unknown command \"/$command\" — try /exit, /shutdown, or /help"
         }
     }
 
@@ -129,7 +129,7 @@ fun BottomBar(
                     onValueChange = { value = it },
                     modifier = Modifier.fillMaxWidth(),
                     icon = "› ",
-                    placeholder = "type a command…",
+                    placeholder = "Type a command…",
                     onSubmit = { raw -> run(raw.trim().removePrefix("/").lowercase()) },
                 )
             } else {
@@ -214,7 +214,7 @@ private fun refusalMessage(refused: ShutdownResult.Refused): String {
 }
 
 private const val NO_BACKEND_MESSAGE =
-    "no backend attached — nothing to stop. Use /exit to close the inspector"
+    "No backend attached — nothing to stop. Use /exit to close the inspector"
 
 private val COMMANDS = listOf(
     CommandOption(label = "exit", description = "Close the inspector — the server keeps running", data = "exit"),
