@@ -81,7 +81,7 @@ class InspectorViewModel(
 
     private suspend fun runLoop() {
         while (true) {
-            val found = liveDescriptors(runCatching { RunDiscovery.discover() }.getOrDefault(emptyList()))
+            val found = liveDescriptors(runCatching { RunDiscovery.discover(onlyPid = preferredPid) }.getOrDefault(emptyList()))
             val ordered = attachCandidates(found, preferredPid, currentState.selected?.pid)
 
             when (val live = attachToFirstLive(ordered)) {

@@ -22,7 +22,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 fun main(): Unit = runBlocking {
     println("run dir: ${RunDiscovery.runDirectory()} exists=${RunDiscovery.runDirectory().exists()}")
-    val found = RunDiscovery.discover()
+    val found = RunDiscovery.discover(includeDead = true)
     println("discovered ${found.size} descriptor(s)")
     found.forEach { println("  - ${it.appName} pid=${it.pid} ${it.host}:${it.telemetryPort} status=${it.status}") }
 

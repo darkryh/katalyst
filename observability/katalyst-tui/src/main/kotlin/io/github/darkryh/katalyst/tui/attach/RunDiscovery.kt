@@ -24,13 +24,28 @@ object RunDiscovery {
         return File(base, "run")
     }
 
-    /** Enumerate and parse every `*.json` descriptor. Returns an empty list on any I/O failure. */
-    fun discover(): List<RunDescriptor> {
-        val dir = runDirectory()
+    /**
+     * Parse the descriptors worth looking at. Returns an empty list on any I/O failure.
+     *
+     * A descriptor is named after its process (`<pid>.json`), so a file whose process is gone is
+     * skipped without being read: killed backends leave their files behind, and the inspector polls
+     * every second or so — reading hundreds of dead descriptors each time was most of its garbage.
+     *
+     * @param onlyPid read just this process's descriptor (the embedded inspector watches its host only).
+     * @param includeDead also read descriptors of processes that no longer exist (diagnostics).
+     */
+    fun discover(
+        onlyPid: Long? = null,
+        includeDead: Boolean = false,
+        dir: File = runDirectory(),
+        isAlive: (Long) -> Boolean = ::isAlive,
+    ): List<RunDescriptor> {
+        if (onlyPid != null) return listOfNotNull(File(dir, "$onlyPid.json").takeIf { it.isFile }?.let(::parse))
         val files = runCatching {
             dir.listFiles { file -> file.isFile && file.name.endsWith(".json") }
         }.getOrNull() ?: return emptyList()
         return files
+            .filter { file -> includeDead || file.name.removeSuffix(".json").toLongOrNull()?.let(isAlive) ?: true }
             .sortedBy { it.name }
             .mapNotNull { parse(it) }
     }

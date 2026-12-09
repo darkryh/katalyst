@@ -98,6 +98,7 @@ class RunDescriptorWriter(
 
     /** Write the initial BOOTING descriptor and install the shutdown hook. */
     fun writeBooting() {
+        file?.parent?.let { pruneDeadDescriptors(it.toFile(), pid) }
         write(DescriptorStatus.BOOTING)
         installShutdownHook()
     }
@@ -145,3 +146,20 @@ class RunDescriptorWriter(
             .onFailure { write(DescriptorStatus.STOPPED) }
     }
 }
+
+/**
+ * Deletes descriptors whose process no longer exists. A backend killed outright (SIGKILL, a crash, a
+ * test runner tearing down) never retires its `<pid>.json`, so without this the run directory only
+ * grows, and every inspector poll has to look through it. Only `<pid>.json` files of other, dead
+ * processes are touched; anything else in the directory is left alone. Best-effort and silent.
+ */
+internal fun pruneDeadDescriptors(
+    dir: java.io.File,
+    selfPid: Long,
+    isAlive: (Long) -> Boolean = { pid -> runCatching { ProcessHandle.of(pid).map { it.isAlive }.orElse(false) }.getOrDefault(true) },
+): Int = runCatching {
+    dir.listFiles { file -> file.isFile && file.name.endsWith(".json") }.orEmpty().count { file ->
+        val pid = file.name.removeSuffix(".json").toLongOrNull()
+        pid != null && pid != selfPid && !isAlive(pid) && file.delete()
+    }
+}.getOrDefault(0)
