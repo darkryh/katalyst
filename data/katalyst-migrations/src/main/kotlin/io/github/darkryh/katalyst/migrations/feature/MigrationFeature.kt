@@ -4,6 +4,8 @@ import io.github.darkryh.katalyst.di.feature.KatalystBeanContext
 import io.github.darkryh.katalyst.di.feature.KatalystBeanModule
 import io.github.darkryh.katalyst.di.feature.KatalystFeature
 import io.github.darkryh.katalyst.di.feature.katalystBeanModule
+import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
+import io.github.darkryh.katalyst.migrations.sql.SqlMigration
 import io.github.darkryh.katalyst.migrations.service.SchemaDiffService
 import io.github.darkryh.katalyst.migrations.KatalystMigration
 import io.github.darkryh.katalyst.migrations.options.MigrationOptions
@@ -53,9 +55,21 @@ class MigrationFeature(
                     "implementations were found. Check that your migrations live under a " +
                     "scanPackages(...) root."
             )
+            StartupWarnings.reportWarning(
+                "Migrations",
+                "Startup migrations are enabled but no implementations were found",
+                "Include the migration package in the application's AOT discovery roots",
+            )
             return
         }
 
+        migrations.filter { it !is SqlMigration && it.checksum == it.id }.forEach { migration ->
+            StartupWarnings.reportWarning(
+                "Migrations",
+                "[${migration.id}] checksum defaults to id",
+                "Override checksum with a stable hash of the migration content",
+            )
+        }
         logger.info("Running {} migration(s) via Katalyst migrations feature", migrations.size)
         context.get<MigrationRunner>().runMigrations(migrations)
     }

@@ -319,7 +319,7 @@ class MigrationRunner(
     }
 
     private fun KatalystMigration.matchesChecksum(stored: String?): Boolean =
-        stored == checksum || (this is SqlMigration && stored == legacyChecksum)
+        stored == checksum || (stored != null && this is SqlMigration && matchesLegacyChecksum(stored))
 
     private fun loadApplied(table: MigrationHistoryTable): Map<String, AppliedMigration> =
         transaction(databaseFactory.database) {

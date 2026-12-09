@@ -3,7 +3,9 @@ package io.github.darkryh.katalyst.example.migrations
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.database.DatabaseFactory
 import io.github.darkryh.katalyst.example.infra.database.tables.AuthAccountsTable
+import io.github.darkryh.katalyst.migrations.KatalystMigration
 import io.github.darkryh.katalyst.migrations.options.MigrationOptions
+import io.github.darkryh.katalyst.migrations.runner.MigrationState
 import io.github.darkryh.katalyst.migrations.runner.MigrationRunner
 import org.jetbrains.exposed.v1.core.Schema
 import org.jetbrains.exposed.v1.core.eq
@@ -16,6 +18,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 class AuthAccountStatusMigrationTest {
 
@@ -25,7 +29,7 @@ class AuthAccountStatusMigrationTest {
     fun setUp() {
         databaseFactory = DatabaseFactory.create(
             DatabaseConfig(
-                url = "jdbc:h2:mem:auth-status-test;DB_CLOSE_DELAY=-1",
+                url = "jdbc:h2:mem:auth-status-test-${System.nanoTime()}",
                 driver = "org.h2.Driver",
                 username = "sa",
                 password = ""
@@ -66,7 +70,11 @@ class AuthAccountStatusMigrationTest {
         }
 
         val runner = MigrationRunner(databaseFactory, MigrationOptions())
-        runner.runMigrations(listOf(V1NormalizeAuthAccountStatus(databaseFactory)))
+        val migration = V1NormalizeAuthAccountStatus(databaseFactory)
+        runner.runMigrations(listOf(migration))
+        val status = runner.status(listOf(migration)).migrations.single()
+        assertNotEquals(migration.id, status.checksumCode)
+        assertEquals(migration.checksum, status.checksumDb)
 
         val dormantStatus = transaction(databaseFactory.database) {
             AuthAccountsTable
@@ -96,6 +104,25 @@ class AuthAccountStatusMigrationTest {
         }
 
         assertEquals(1L, historyCount)
+    }
+
+    @Test
+    fun `existing ID-only history remains readable with the content checksum`() {
+        val runner = MigrationRunner(databaseFactory, MigrationOptions())
+        val migration = V1NormalizeAuthAccountStatus(databaseFactory)
+        runner.runMigrations(listOf(object : KatalystMigration {
+            override val id = migration.id
+            override fun up() = Unit
+        }))
+
+        assertTrue(runner.validateMigrations(listOf(migration)).errors.isEmpty())
+        runner.runMigrations(listOf(migration))
+        val report = runner.status(listOf(migration))
+        assertTrue(report.historyReadable)
+        val history = report.migrations.single()
+        assertEquals(MigrationState.APPLIED, history.state)
+        assertEquals(migration.id, history.checksumDb)
+        assertEquals(migration.checksum, history.checksumCode)
     }
 
     @Test

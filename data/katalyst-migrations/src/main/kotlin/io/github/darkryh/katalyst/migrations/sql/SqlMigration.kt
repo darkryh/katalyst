@@ -20,7 +20,14 @@ abstract class SqlMigration : KatalystMigration {
 
     internal fun statementsForTesting(): List<String> = statements()
 
-    internal val legacyChecksum: String get() = legacyHashStatements(statements())
+    /**
+     * Additional historical values accepted for the current statements.
+     * Return them only while the migration still matches the originally deployed content.
+     */
+    protected open fun additionalLegacyChecksums(): Set<String> = emptySet()
+
+    internal fun matchesLegacyChecksum(stored: String): Boolean =
+        stored == legacyHashStatements(statements()) || stored in additionalLegacyChecksums()
 
     override val checksum: String
         get() = hashStatements(statements())

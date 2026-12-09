@@ -154,6 +154,7 @@ public final class io/github/darkryh/katalyst/migrations/service/SchemaDiffServi
 
 public abstract class io/github/darkryh/katalyst/migrations/sql/SqlMigration : io/github/darkryh/katalyst/migrations/KatalystMigration {
 	public fun <init> ()V
+	protected fun additionalLegacyChecksums ()Ljava/util/Set;
 	public fun down ()V
 	public fun getBlocking ()Z
 	public fun getChecksum ()Ljava/lang/String;
