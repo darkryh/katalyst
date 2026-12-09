@@ -24,6 +24,11 @@ if [ -n "$JAVA_HOME" ]; then JAVA="$JAVA_HOME/bin/java"; else JAVA="java"; fi
 
 is_tty() { [ -t 0 ] && [ -t 1 ]; }
 
+# After a successful build, wipe the screen and its scrollback so the inspector starts on a clean
+# terminal: Gradle's output does not linger above it, and the first frame never scrolls mid-draw.
+# A failed build never reaches this, so its errors stay readable.
+clear_screen() { is_tty && printf '\033[H\033[2J\033[3J'; }
+
 build() {
     echo "Building katalyst-example..."
     (cd "$SAMPLES_DIR" && "$GRADLEW" :katalyst-example:installDist --warning-mode all) || {
@@ -40,6 +45,7 @@ case "$1" in
     --attach|--doctor)
         mode="$1"; shift
         [ -d "$INSTALL_DIR/lib" ] || build
+        [ "$mode" = "--attach" ] && clear_screen
         if [ "$mode" = "--doctor" ]; then
             exec "$JAVA" -cp "$INSTALL_DIR/lib/*" io.github.darkryh.katalyst.tui.AttachDoctorKt "$@"
         fi
@@ -54,7 +60,7 @@ esac
 
 build
 if is_tty; then
-    echo "Launching katalyst-example (bootstrap progress renders in the TUI, then the inspector)..."
+    clear_screen
 else
     echo "No interactive terminal detected: running with plain logs (no TUI)."
 fi
