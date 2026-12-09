@@ -96,7 +96,7 @@ binding nodes
     edges=io.github.darkryh.katalyst.example.service.UserProfileService
   io.github.darkryh.katalyst.example.migrations.V1NormalizeAuthAccountStatus constructor=(Lio/github/darkryh/katalyst/database/DatabaseFactory;)V visibility=PUBLIC instantiable=true propertyCandidate=false
     aliases=
-    analyzer aliases=io.github.darkryh.katalyst.migrations.KatalystMigration
+    analyzer aliases=
     multibindings=io.github.darkryh.katalyst.migrations.KatalystMigration
     dependency databaseFactory type=io.github.darkryh.katalyst.database.DatabaseFactory requested=io.github.darkryh.katalyst.database.DatabaseFactory qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
     edges=io.github.darkryh.katalyst.database.DatabaseFactory
