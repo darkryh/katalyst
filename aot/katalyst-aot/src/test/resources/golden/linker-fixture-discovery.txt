@@ -1,0 +1,298 @@
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.aot
+probe container empty
+category repositories
+category components
+  io.github.darkryh.katalyst.aot.relink.one.OneComponent
+  io.github.darkryh.katalyst.aot.relink.RelinkTopComponent
+  io.github.darkryh.katalyst.aot.relink.two.TwoComponent
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepComponent
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA
+  io.github.darkryh.katalyst.aot.relink.one.OneConsumer
+  io.github.darkryh.katalyst.aot.relink.one.OneService
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepService
+  io.github.darkryh.katalyst.aot.relink.two.TwoService
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureDeleted
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureB
+  io.github.darkryh.katalyst.aot.relink.RelinkRootService
+  io.github.darkryh.katalyst.aot.GeneratedConfigBindingTest$RecordingProvider
+category services
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA
+  io.github.darkryh.katalyst.aot.relink.one.OneConsumer
+  io.github.darkryh.katalyst.aot.relink.one.OneService
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepService
+  io.github.darkryh.katalyst.aot.relink.two.TwoService
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureDeleted
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureB
+  io.github.darkryh.katalyst.aot.relink.RelinkRootService
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+  io.github.darkryh.katalyst.aot.configfixtures.ValidatedConfig
+  io.github.darkryh.katalyst.aot.configfixtures.InternalConfig
+  io.github.darkryh.katalyst.aot.configfixtures.PrivateClassConfig
+  io.github.darkryh.katalyst.aot.configfixtures.WrongListConfig
+  io.github.darkryh.katalyst.aot.configfixtures.OptionalConfig
+  io.github.darkryh.katalyst.aot.configfixtures.KeyedConfig
+  io.github.darkryh.katalyst.aot.configfixtures.KebabProbe
+  io.github.darkryh.katalyst.aot.configfixtures.BothBinding
+  io.github.darkryh.katalyst.aot.configfixtures.PrivateConstructorConfig
+  io.github.darkryh.katalyst.aot.configfixtures.UnsupportedConfig
+  io.github.darkryh.katalyst.aot.configfixtures.TypedConfig
+  io.github.darkryh.katalyst.aot.configfixtures.ThrowingBinding
+  io.github.darkryh.katalyst.aot.configfixtures.BadShapeBinding
+  io.github.darkryh.katalyst.aot.configfixtures.GoodBinding
+routes
+binding nodes
+  io.github.darkryh.katalyst.aot.relink.one.OneComponent constructor=(Lio/github/darkryh/katalyst/aot/relink/RelinkRootService;Lio/github/darkryh/katalyst/aot/relink/one/OneService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency root type=io.github.darkryh.katalyst.aot.relink.RelinkRootService requested=io.github.darkryh.katalyst.aot.relink.RelinkRootService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    dependency one type=io.github.darkryh.katalyst.aot.relink.one.OneService requested=io.github.darkryh.katalyst.aot.relink.one.OneService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.RelinkRootService, io.github.darkryh.katalyst.aot.relink.one.OneService
+  io.github.darkryh.katalyst.aot.relink.RelinkTopComponent constructor=(Lio/github/darkryh/katalyst/aot/relink/RelinkRootService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency service type=io.github.darkryh.katalyst.aot.relink.RelinkRootService requested=io.github.darkryh.katalyst.aot.relink.RelinkRootService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.RelinkRootService
+  io.github.darkryh.katalyst.aot.relink.two.TwoComponent constructor=(Lio/github/darkryh/katalyst/aot/relink/two/TwoService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency two type=io.github.darkryh.katalyst.aot.relink.two.TwoService requested=io.github.darkryh.katalyst.aot.relink.two.TwoService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.two.TwoService
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepComponent constructor=(Lio/github/darkryh/katalyst/aot/relink/two/deep/DeepService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency deep type=io.github.darkryh.katalyst.aot.relink.two.deep.DeepService requested=io.github.darkryh.katalyst.aot.relink.two.deep.DeepService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.two.deep.DeepService
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    edges=
+  io.github.darkryh.katalyst.aot.relink.one.OneConsumer constructor=(Lio/github/darkryh/katalyst/aot/relink/RelinkContract;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency contract type=io.github.darkryh.katalyst.aot.relink.RelinkContract requested=io.github.darkryh.katalyst.aot.relink.RelinkContract qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.RelinkContract
+  io.github.darkryh.katalyst.aot.relink.one.OneService constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=io.github.darkryh.katalyst.aot.relink.RelinkContract
+    analyzer aliases=io.github.darkryh.katalyst.aot.relink.RelinkContract
+    multibindings=
+    edges=
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepService constructor=(Lio/github/darkryh/katalyst/aot/relink/two/TwoService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency two type=io.github.darkryh.katalyst.aot.relink.two.TwoService requested=io.github.darkryh.katalyst.aot.relink.two.TwoService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.two.TwoService
+  io.github.darkryh.katalyst.aot.relink.two.TwoService constructor=(Lio/github/darkryh/katalyst/aot/relink/one/OneService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency one type=io.github.darkryh.katalyst.aot.relink.one.OneService requested=io.github.darkryh.katalyst.aot.relink.one.OneService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.one.OneService
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureDeleted constructor=(Lio/github/darkryh/katalyst/aot/fixture/PackagingFixtureA;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency a type=io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA requested=io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureB constructor=(Lio/github/darkryh/katalyst/aot/fixture/PackagingFixtureA;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency a type=io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA requested=io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA
+  io.github.darkryh.katalyst.aot.relink.RelinkRootService constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=io.github.darkryh.katalyst.aot.relink.RelinkContract
+    analyzer aliases=io.github.darkryh.katalyst.aot.relink.RelinkContract
+    multibindings=
+    edges=
+  io.github.darkryh.katalyst.aot.GeneratedConfigBindingTest$RecordingProvider constructor=(Ljava/util/Map;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=io.github.darkryh.katalyst.core.config.ConfigProvider
+    analyzer aliases=io.github.darkryh.katalyst.core.config.ConfigProvider
+    multibindings=
+    dependency values type=java.util.Map requested=java.util.Map qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
+    edges=java.util.Map
+analyzer probes
+  contains io.github.darkryh.katalyst.aot.relink.RelinkRootService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.one.OneService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.RelinkRootService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.two.TwoService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.two.deep.DeepService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.RelinkContract qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.two.TwoService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.one.OneService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA qualifier=null -> false
+  contains java.util.Map qualifier=null -> false
+validation failed
+  MissingDependencyError Component RecordingProvider requires Map for parameter 'values' which is not available
+  SecondaryTypeBindingError Component RecordingProvider requires Map for parameter 'values' which is not provided by any discovered component
+computed order
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureA
+  io.github.darkryh.katalyst.aot.relink.one.OneService
+  io.github.darkryh.katalyst.aot.relink.RelinkRootService
+  io.github.darkryh.katalyst.aot.GeneratedConfigBindingTest$RecordingProvider
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureDeleted
+  io.github.darkryh.katalyst.aot.fixture.PackagingFixtureB
+  io.github.darkryh.katalyst.aot.relink.two.TwoService
+  io.github.darkryh.katalyst.aot.relink.one.OneComponent
+  io.github.darkryh.katalyst.aot.relink.RelinkTopComponent
+  io.github.darkryh.katalyst.aot.relink.one.OneConsumer
+  io.github.darkryh.katalyst.aot.relink.two.TwoComponent
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepService
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepComponent
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.aot.configfixtures
+probe container empty
+category repositories
+category components
+category services
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+  io.github.darkryh.katalyst.aot.configfixtures.ValidatedConfig
+  io.github.darkryh.katalyst.aot.configfixtures.InternalConfig
+  io.github.darkryh.katalyst.aot.configfixtures.PrivateClassConfig
+  io.github.darkryh.katalyst.aot.configfixtures.WrongListConfig
+  io.github.darkryh.katalyst.aot.configfixtures.OptionalConfig
+  io.github.darkryh.katalyst.aot.configfixtures.KeyedConfig
+  io.github.darkryh.katalyst.aot.configfixtures.KebabProbe
+  io.github.darkryh.katalyst.aot.configfixtures.BothBinding
+  io.github.darkryh.katalyst.aot.configfixtures.PrivateConstructorConfig
+  io.github.darkryh.katalyst.aot.configfixtures.UnsupportedConfig
+  io.github.darkryh.katalyst.aot.configfixtures.TypedConfig
+  io.github.darkryh.katalyst.aot.configfixtures.ThrowingBinding
+  io.github.darkryh.katalyst.aot.configfixtures.BadShapeBinding
+  io.github.darkryh.katalyst.aot.configfixtures.GoodBinding
+routes
+binding nodes
+analyzer probes
+validation passed
+computed order
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.aot.relink.one
+probe container empty
+category repositories
+category components
+  io.github.darkryh.katalyst.aot.relink.one.OneComponent
+  io.github.darkryh.katalyst.aot.relink.one.OneConsumer
+  io.github.darkryh.katalyst.aot.relink.one.OneService
+category services
+  io.github.darkryh.katalyst.aot.relink.one.OneConsumer
+  io.github.darkryh.katalyst.aot.relink.one.OneService
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.aot.relink.one.OneComponent constructor=(Lio/github/darkryh/katalyst/aot/relink/RelinkRootService;Lio/github/darkryh/katalyst/aot/relink/one/OneService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency root type=io.github.darkryh.katalyst.aot.relink.RelinkRootService requested=io.github.darkryh.katalyst.aot.relink.RelinkRootService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
+    dependency one type=io.github.darkryh.katalyst.aot.relink.one.OneService requested=io.github.darkryh.katalyst.aot.relink.one.OneService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.RelinkRootService, io.github.darkryh.katalyst.aot.relink.one.OneService
+  io.github.darkryh.katalyst.aot.relink.one.OneConsumer constructor=(Lio/github/darkryh/katalyst/aot/relink/RelinkContract;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency contract type=io.github.darkryh.katalyst.aot.relink.RelinkContract requested=io.github.darkryh.katalyst.aot.relink.RelinkContract qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.RelinkContract
+  io.github.darkryh.katalyst.aot.relink.one.OneService constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=io.github.darkryh.katalyst.aot.relink.RelinkContract
+    analyzer aliases=io.github.darkryh.katalyst.aot.relink.RelinkContract
+    multibindings=
+    edges=
+analyzer probes
+  contains io.github.darkryh.katalyst.aot.relink.RelinkRootService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.one.OneService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.RelinkContract qualifier=null -> false
+validation failed
+  MissingDependencyError Component OneComponent requires RelinkRootService for parameter 'root' which is not available
+  SecondaryTypeBindingError Component OneComponent requires RelinkRootService for parameter 'root' which is not provided by any discovered component
+computed order
+  io.github.darkryh.katalyst.aot.relink.one.OneService
+  io.github.darkryh.katalyst.aot.relink.one.OneComponent
+  io.github.darkryh.katalyst.aot.relink.one.OneConsumer
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.aot.relink.two
+probe container empty
+category repositories
+category components
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepService
+  io.github.darkryh.katalyst.aot.relink.two.TwoService
+  io.github.darkryh.katalyst.aot.relink.two.TwoComponent
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepComponent
+category services
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepService
+  io.github.darkryh.katalyst.aot.relink.two.TwoService
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepService constructor=(Lio/github/darkryh/katalyst/aot/relink/two/TwoService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency two type=io.github.darkryh.katalyst.aot.relink.two.TwoService requested=io.github.darkryh.katalyst.aot.relink.two.TwoService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.two.TwoService
+  io.github.darkryh.katalyst.aot.relink.two.TwoService constructor=(Lio/github/darkryh/katalyst/aot/relink/one/OneService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency one type=io.github.darkryh.katalyst.aot.relink.one.OneService requested=io.github.darkryh.katalyst.aot.relink.one.OneService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
+    edges=io.github.darkryh.katalyst.aot.relink.one.OneService
+  io.github.darkryh.katalyst.aot.relink.two.TwoComponent constructor=(Lio/github/darkryh/katalyst/aot/relink/two/TwoService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency two type=io.github.darkryh.katalyst.aot.relink.two.TwoService requested=io.github.darkryh.katalyst.aot.relink.two.TwoService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.two.TwoService
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepComponent constructor=(Lio/github/darkryh/katalyst/aot/relink/two/deep/DeepService;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency deep type=io.github.darkryh.katalyst.aot.relink.two.deep.DeepService requested=io.github.darkryh.katalyst.aot.relink.two.deep.DeepService qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.aot.relink.two.deep.DeepService
+analyzer probes
+  contains io.github.darkryh.katalyst.aot.relink.two.TwoService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.one.OneService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.two.TwoService qualifier=null -> false
+  contains io.github.darkryh.katalyst.aot.relink.two.deep.DeepService qualifier=null -> false
+validation failed
+  MissingDependencyError Component TwoService requires OneService for parameter 'one' which is not available
+  SecondaryTypeBindingError Component TwoService requires OneService for parameter 'one' which is not provided by any discovered component
+computed order
+  io.github.darkryh.katalyst.aot.relink.two.TwoService
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepService
+  io.github.darkryh.katalyst.aot.relink.two.TwoComponent
+  io.github.darkryh.katalyst.aot.relink.two.deep.DeepComponent

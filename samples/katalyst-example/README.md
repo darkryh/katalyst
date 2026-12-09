@@ -1,5 +1,7 @@
 # Katalyst Example – Testing Playbook
 
+Run the sample build, installed launcher, and packaged JAR with JDK 25.
+
 The example application now includes executable tests that demonstrate how to
 exercise the Katalyst toolchain (automatic DI, migrations, scheduler, events)
 without booting the full Ktor server.

@@ -42,6 +42,8 @@ import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.EmbeddedServer
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -156,7 +158,10 @@ class KatalystApplicationBuilder(
     }
 
     /**
-     * Configure packages that should be scanned for services, repositories, and validators.
+     * Sets the application discovery roots. Each root includes its package and descendants.
+     *
+     * If called more than once, the final call supplies the complete root set. For a linked
+     * production launch, the set must contain at least one valid package and match the build plan.
      */
     fun scanPackages(vararg packages: String): KatalystApplicationBuilder {
         logger.debug("Setting component scan packages: {}", packages.joinToString(", "))
@@ -579,6 +584,10 @@ fun katalystApplication(
             logger.info(
                 "Application startup complete: ready for traffic (server + runtime-ready lifecycle initialized)"
             )
+            System.getProperty("katalyst.aot-cache.ready-file")?.let { file ->
+                Files.createFile(Path.of(file))
+                ApplicationShutdown.request("JVM AOT cache training")
+            }
         }
 
         // ApplicationStopped, NOT ApplicationStopping. Ktor's destroyApplication() runs

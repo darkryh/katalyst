@@ -33,6 +33,7 @@ import io.github.darkryh.katalyst.initializr.model.deriveArtifactId
 import io.github.darkryh.katalyst.initializr.model.deriveGroupId
 import io.github.darkryh.katalyst.initializr.model.isCapabilityOn
 import io.github.darkryh.katalyst.initializr.model.toggleCapability
+import io.github.darkryh.katalyst.initializr.template.StarterTemplate
 
 // ---------------- simple screen: capability cards ----------------
 
@@ -288,7 +289,7 @@ fun ToolchainPanel(katalystVersion: String) {
     Panel(icon = KIcons.Tag, title = "Toolchain", sub = "read-only") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Chip("Katalyst", katalystVersion)
-            Chip("JDK", "21")
+            Chip("JDK", StarterTemplate.JVM_TARGET)
             Chip("Kotlin", "2.5.0")
         }
         VGap(9)

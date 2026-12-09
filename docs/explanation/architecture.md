@@ -56,12 +56,13 @@ Two things follow directly from this ordering:
 
 ## Discovery and the dependency graph
 
-Discovery is structural, not annotation-based. A class is a service because it implements
-`Service`; a repository because it implements `CrudRepository`; a route because the function
-calls `katalystRouting`. Katalyst reads each discovered class's constructor and treats every
-parameter as a dependency edge. From those edges it builds a `DependencyGraph`, validates it
-(`DependencyValidator`), and computes an instantiation order (`ComponentOrderComputer`) so a
-component is always built after the things it needs.
+Discovery is structural, not annotation-based, and it happens at build time. A class is a service
+because it implements `Service`; a repository because it implements `CrudRepository`; a route
+because the function calls `katalystRouting`. The Katalyst linker (run by the Gradle plugin) reads
+each class's constructor, treats every parameter as a dependency edge, validates the graph, and
+writes the instantiation order into the boot plan, so a component is always built after the
+things it needs. At boot the application only reads that plan; nothing is scanned at runtime.
+The same graph, with its diagnostics, is exported to `katalyst-graph.json`.
 
 Because the graph is known before anything is instantiated, whole classes of failure are
 caught at startup rather than at the first request: a missing binding

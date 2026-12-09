@@ -23,7 +23,7 @@ group = "io.github.darkryh.katalyst"
 version = providers.gradleProperty("katalystVersion").get()
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(25)
 }
 
 val moduleName = project.name

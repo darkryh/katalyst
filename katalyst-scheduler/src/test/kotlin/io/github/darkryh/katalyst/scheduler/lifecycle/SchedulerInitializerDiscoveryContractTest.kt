@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
+import io.github.darkryh.katalyst.di.aot.AotPlanAccess
 import io.github.darkryh.katalyst.di.internal.ServiceRegistry
 import io.github.darkryh.katalyst.scheduler.TestSchedulerContainer
 import io.github.darkryh.katalyst.scheduler.exception.SchedulerInvocationException
@@ -13,6 +14,8 @@ import io.github.darkryh.katalyst.scheduler.extension.ServiceScheduler
 import io.github.darkryh.katalyst.scheduler.extension.requireScheduler
 import io.github.darkryh.katalyst.scheduler.job.SchedulerJobHandle
 import io.github.darkryh.katalyst.scheduler.service.SchedulerService
+import io.github.darkryh.katalyst.scheduler.telemetry.SchedulerTelemetry
+import io.github.darkryh.katalyst.golden.assertDiscoveryGolden
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.slf4j.LoggerFactory
@@ -35,17 +38,19 @@ import kotlin.test.assertTrue
  */
 class SchedulerInitializerDiscoveryContractTest {
 
+    private lateinit var scheduler: SchedulerService
     private val initializerLogger = LoggerFactory.getLogger("SchedulerInitializer") as Logger
     private val appender = ListAppender<ILoggingEvent>()
     private var previousLevel: Level? = null
 
     @BeforeTest
     fun setUp() {
-        KatalystContainerProvider.set(
-            TestSchedulerContainer(
-                mapOf(SchedulerService::class to SchedulerService())
-            )
+        scheduler = SchedulerService()
+        // The services' reflection and bytecode work is answered by the plan the build-side contributor produces.
+        SchedulerPlanSupport.install(
+            SchedulerPlanSupport.generate(SchedulerPlanSupport.serviceClasses { it.startsWith("io.github.darkryh.katalyst.scheduler.lifecycle.") }),
         )
+        KatalystContainerProvider.set(TestSchedulerContainer(mapOf(SchedulerService::class to scheduler)))
         ServiceRegistry.clear()
 
         previousLevel = initializerLogger.level
@@ -62,6 +67,8 @@ class SchedulerInitializerDiscoveryContractTest {
         appender.list.clear()
         initializerLogger.level = previousLevel
 
+        scheduler.close()
+        AotPlanAccess.reset()
         ServiceRegistry.clear()
         KatalystContainerProvider.reset()
     }
@@ -219,6 +226,30 @@ class SchedulerInitializerDiscoveryContractTest {
             message.contains("(): null"),
             "the aggregate failure must never degrade to a literal null, got: $message"
         )
+    }
+
+    @Test
+    fun `scheduler fixture cohort retains its jobs, diagnostics and failure cause`() = runTest {
+        val fixtures = listOf(
+            InheritingSchedulerService(), DelegatingSchedulerService(), InternalSchedulerService(),
+            DeepestAllowedDelegationService(), TooDeepDelegationService(), CyclicDelegationService(),
+            NonSchedulingService(), PrivateSchedulerService(), SuspendSchedulerService(), NullMessageFailureService(),
+        )
+        fixtures.forEach(ServiceRegistry::register)
+        val oldJobs = SchedulerTelemetry.jobs().associate { it.name to it.job }
+        val failure = assertFailsWith<SchedulerInvocationException> { SchedulerInitializer().onReady() }
+        val snapshot = buildString {
+            appendLine("# scheduler discovery contract v1")
+            appendLine("failure ${failure.message}")
+            appender.list.asSequence()
+                .filter { it.level.isGreaterOrEqual(Level.INFO) || it.formattedMessage.startsWith("Invoking scheduler") }
+                .forEach { appendLine("${it.level} ${it.formattedMessage}") }
+            // The telemetry map has no ordering contract. The invocation lines above retain order.
+            SchedulerTelemetry.jobs().filter { oldJobs[it.name] !== it.job }.sortedBy { it.name }.forEach {
+                appendLine("job ${it.name} ${it.kind} ${it.scheduleDescriptor}")
+            }
+        }
+        assertDiscoveryGolden("scheduler-discovery-contract", snapshot)
     }
 
     private fun warnings(): List<String> =

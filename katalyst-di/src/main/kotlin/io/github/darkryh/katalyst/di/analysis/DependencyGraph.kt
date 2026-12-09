@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.di.analysis
 
+import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.di.extension.ExtensionPoints
 
 import org.slf4j.LoggerFactory
@@ -163,46 +164,7 @@ data class DependencyGraph(
                 migrationsFound.joinToString(", ") { it.simpleName.toString() })
         }
 
-        val inDegree = mutableMapOf<KClass<*>, Int>()
-        val adjList = mutableMapOf<KClass<*>, MutableSet<KClass<*>>>()
-
-        // Initialize - only for non-migration components
-        componentsToSort.forEach { node ->
-            inDegree[node] = 0
-            adjList[node] = mutableSetOf()
-        }
-
-        // Build adjacency list and in-degrees
-        // Only include edges between non-migration components
-        // IMPORTANT: edges[A] = {B, C} means "A depends on B and C"
-        // For Kahn's algorithm:
-        // - inDegree[A] = number of things A depends on
-        // - adjList[B] should contain A (because A depends on B, so B comes before A)
-        edges.forEach { (from, _) ->
-            if (from in componentsToSort) {
-                getDependencyNodes(from).filter { it in componentsToSort }.forEach { to ->
-                    // from depends on to, so:
-                    adjList.getOrPut(to) { mutableSetOf() }.add(from)  // to comes before from
-                    inDegree[from] = (inDegree[from] ?: 0) + 1  // from depends on something
-                }
-            }
-        }
-
-        // Kahn's algorithm for topological sort
-        val queue = inDegree.filter { it.value == 0 }.map { it.key }.toMutableList()
-        val result = mutableListOf<KClass<*>>()
-
-        while (queue.isNotEmpty()) {
-            val current = queue.removeAt(0)
-            result.add(current)
-
-            adjList[current]?.forEach { neighbor ->
-                inDegree[neighbor] = (inDegree[neighbor] ?: 0) - 1
-                if (inDegree[neighbor] == 0) {
-                    queue.add(neighbor)
-                }
-            }
-        }
+        val result = DiscoveryRules.topologicalPrefix(componentsToSort, ::getDependencyNodes)
 
         if (result.size != componentsToSort.size) {
             logger.error("Expected {} components but got {} in sorted order", componentsToSort.size, result.size)

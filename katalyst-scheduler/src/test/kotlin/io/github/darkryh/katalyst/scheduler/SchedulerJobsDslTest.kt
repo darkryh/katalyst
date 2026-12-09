@@ -2,10 +2,12 @@ package io.github.darkryh.katalyst.scheduler
 
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
+import io.github.darkryh.katalyst.di.aot.AotPlanAccess
 import io.github.darkryh.katalyst.di.internal.ServiceRegistry
 import io.github.darkryh.katalyst.scheduler.config.ScheduleConfig
 import io.github.darkryh.katalyst.scheduler.extension.requireScheduler
 import io.github.darkryh.katalyst.scheduler.lifecycle.SchedulerInitializer
+import io.github.darkryh.katalyst.scheduler.lifecycle.SchedulerPlanSupport
 import io.github.darkryh.katalyst.scheduler.service.SchedulerService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -29,6 +31,7 @@ class SchedulerJobsDslTest {
 
     @AfterTest
     fun tearDown() {
+        AotPlanAccess.reset()
         ServiceRegistry.clear()
         KatalystContainerProvider.reset()
     }
@@ -68,6 +71,7 @@ class SchedulerJobsDslTest {
         )
         val service = ExplicitOneTimeSchedulerService()
         ServiceRegistry.register(service)
+        SchedulerPlanSupport.install(SchedulerPlanSupport.generate(listOf(ExplicitOneTimeSchedulerService::class.java.name)))
 
         SchedulerInitializer().onReady()
         advanceUntilIdle()

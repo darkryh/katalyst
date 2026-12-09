@@ -1,14 +1,15 @@
 plugins {
     id("io.github.darkryh.katalyst.conventions.common")
+    id("io.github.darkryh.katalyst.conventions.test-plans")
 }
 
 dependencies {
     // Katalyst modules orchestrated by DI
     implementation(projects.katalystConventions)
+    implementation(projects.katalystDiscoveryModel)
     implementation(projects.katalystCore)
     implementation(projects.katalystTransactions)
     implementation(projects.katalystPersistence)
-    implementation(projects.katalystScanner)
     implementation(projects.katalystKtor)
     implementation(projects.katalystConfigProvider)
     implementation(projects.katalystConfigSpi)
@@ -32,10 +33,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.slf4j.api)
 
-    // Diagnostics & reflection aids
-    implementation(libs.reflections)
-    implementation(libs.asm)
-
     // Testing
     testImplementation(libs.exposed.core)
     testImplementation(libs.exposed.dao)
@@ -50,6 +47,7 @@ dependencies {
     // (BeanEngineCloseContractTest) must run against the real KoinBeanEngine as well as the
     // in-module TestBeanEngine, so it needs the type at compile time.
     testImplementation(projects.katalystKoinBean)
+    testImplementation(projects.katalystAot)
     testImplementation(projects.katalystConfigYaml)
     testImplementation(libs.logback)
 }
@@ -63,4 +61,13 @@ kover {
             }
         }
     }
+}
+
+kotlin.sourceSets.test {
+    kotlin.srcDir(rootProject.file("harness/discovery-snapshots/src/test/kotlin"))
+}
+
+// Deliberately unlinkable fixtures are exercised through the linker's diagnostics, not linked into the suite's plan.
+katalystTestPlans {
+    excludeRoots("exactmember.unsupported")
 }

@@ -3,7 +3,6 @@ plugins {
 }
 
 dependencies {
-    implementation(kotlin("reflect"))
 
     // Internal modules
     implementation(projects.katalystCore)
@@ -15,6 +14,7 @@ dependencies {
 
     testImplementation(projects.katalystTestingCore)
     testImplementation(libs.kotlinx.coroutines.test)
+    testRuntimeOnly(libs.postgresql)
 }
 
 // Per-module coverage floor (ratchet — raise as coverage grows; never lower). See TESTING_STRATEGY.md.

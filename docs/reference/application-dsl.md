@@ -97,8 +97,19 @@ scanPackages("com.example", "com.example.billing")
 ```
 
 **Required.** The package roots Katalyst scans for components, services, repositories, tables,
-routes, middleware, event handlers, scheduled jobs, migrations, and config loaders. Everything
-discovered must live under one of these roots.
+routes, middleware, event handlers, scheduled jobs, migrations, and config loaders. Each root
+includes its package and descendants across application code and runtime dependencies. If the
+DSL calls `scanPackages` more than once, the final call supplies the complete set.
+
+A linked production launch requires at least one valid package. When the linker cannot infer
+the final literal set from the configured main class, declare the exact roots in the Gradle
+`katalyst` block. The final DSL roots must match the linked roots at boot.
+
+```kotlin
+katalyst {
+    scanPackages = listOf("com.example", "com.example.billing")
+}
+```
 
 ## schema
 

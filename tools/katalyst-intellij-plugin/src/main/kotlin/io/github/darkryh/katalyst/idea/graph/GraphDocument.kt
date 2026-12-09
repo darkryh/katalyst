@@ -2,7 +2,7 @@ package io.github.darkryh.katalyst.idea.graph
 
 /**
  * Vendored mirror of `io.github.darkryh.katalyst.analysis.export.GraphDocument` — the schema of
- * `katalyst-graph.json` written by `katalyst-analysis`.
+ * `katalyst-graph.json` written by the build-time linker.
  *
  * The plugin reads (never writes) this document for whole-app features that PSI alone cannot
  * compute: navigation between graph nodes and surfacing dependency diagnostics. Keeping it as plain

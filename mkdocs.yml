@@ -92,6 +92,7 @@ nav:
       - reference/index.md
       - Module map: reference/modules.md
       - Application DSL: reference/application-dsl.md
+      - Gradle plugin: reference/gradle-plugin.md
       - DI and auto-wiring: reference/di-auto-wiring.md
       - Configuration: reference/configuration.md
       - Persistence: reference/persistence.md

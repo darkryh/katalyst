@@ -36,7 +36,7 @@ sensible defaults — but it stays idiomatic Kotlin and runs on Ktor:
 
 ## Installation
 
-Requires JDK 21+, Kotlin 2.4.x, and Ktor 3.5.x. The fastest start is the
+Requires JDK 25+, Kotlin 2.5.x, and Ktor 3.6.x. The fastest start is the
 [project generator](https://darkryh.github.io/katalyst/new/); to wire it up by hand, use the
 current version shown on the Maven Central badge above:
 

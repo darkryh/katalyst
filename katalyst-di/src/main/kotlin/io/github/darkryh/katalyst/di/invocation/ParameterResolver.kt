@@ -2,8 +2,8 @@ package io.github.darkryh.katalyst.di.invocation
 
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.exception.DependencyInjectionException
+import io.github.darkryh.katalyst.di.aot.AotSkipped
 import io.github.darkryh.katalyst.di.injection.InjectNamed
-import io.github.darkryh.katalyst.di.injection.internal.DependencyRequest
 import io.github.darkryh.katalyst.di.injection.internal.parseDependencyRequest
 import org.slf4j.LoggerFactory
 import kotlin.reflect.KClass
@@ -37,8 +37,8 @@ class ParameterResolver(
             if (parameter.kind != KParameter.Kind.VALUE) return@forEach
 
             val resolved = resolveValueParameter(parameter, ownerDescription)
-            if (resolved.shouldSupply) {
-                args[parameter] = resolved.value
+            if (resolved !== AotSkipped) {
+                args[parameter] = resolved
             }
         }
 
@@ -48,106 +48,121 @@ class ParameterResolver(
     private fun resolveValueParameter(
         parameter: KParameter,
         ownerDescription: String
-    ): ResolvedParameter {
+    ): Any? {
         val request = parseDependencyRequest(parameter.type)
-        val qualifierName = parameter.findAnnotation<InjectNamed>()?.value
-
-        var resolutionFailure: Throwable? = null
-        val resolved = try {
-            @Suppress("UNCHECKED_CAST")
-            container.get(request.targetType as KClass<Any>, qualifier = qualifierName)
-        } catch (e: Exception) {
-            // The binding may genuinely be absent (fall back to default/null below), or the
-            // container may have failed while actually constructing/resolving the binding
-            // (a real DI failure). Either way we don't swallow it here: if resolution ends up
-            // required and non-nullable, this becomes the cause of the exception thrown below
-            // so the real failure surfaces instead of being masked by a generic message.
-            resolutionFailure = e
-            null
-        }
-        if (resolved != null) return ResolvedParameter.supply(resolved)
-
-        if (parameter.isOptional) {
-            reportDroppedFailure(
-                failure = resolutionFailure,
-                parameter = parameter,
-                request = request,
-                qualifierName = qualifierName,
-                ownerDescription = ownerDescription,
-                fallbackDescription = "its declared Kotlin default",
-            )
-            return ResolvedParameter.skipDefault()
-        }
-
-        if (request.targetNullable) {
-            reportDroppedFailure(
-                failure = resolutionFailure,
-                parameter = parameter,
-                request = request,
-                qualifierName = qualifierName,
-                ownerDescription = ownerDescription,
-                fallbackDescription = "null",
-            )
-            return ResolvedParameter.supply(null)
-        }
-
-        val parameterName = parameter.name?.let { " parameter '$it'" } ?: " parameter"
-        val qualifierHint = qualifierName?.let { " with qualifier '$it'" } ?: ""
-        throw DependencyInjectionException(
-            "Cannot resolve${parameterName} of type ${request.targetType.qualifiedName}$qualifierHint for $ownerDescription",
-            cause = resolutionFailure
+        return resolveParameterValue(
+            container, request.targetType, parameter.name, parameter.findAnnotation<InjectNamed>()?.value,
+            parameter.isOptional, request.targetNullable, { ownerDescription },
         )
     }
+}
 
-    /**
-     * Reports a container failure that the optional/nullable fallback is about to discard.
-     *
-     * An optional or nullable parameter exists so a component can be built *without* a
-     * dependency, so "nothing is bound for this type" is routine and stays at DEBUG. A binding
-     * that exists and blows up while being produced is not routine: the component is built
-     * anyway, with a default or `null` in place of a service that was supposed to be there, and
-     * before this the captured failure was thrown away with no output at any level.
-     */
-    private fun reportDroppedFailure(
-        failure: Throwable?,
-        parameter: KParameter,
-        request: DependencyRequest,
-        qualifierName: String?,
-        ownerDescription: String,
-        fallbackDescription: String,
-    ) {
-        if (failure == null) return
+/** Resolves a live request for either invocation path. [AotSkipped] selects a Kotlin default. */
+internal fun resolveParameterValue(
+    container: KatalystContainer,
+    targetType: KClass<*>,
+    name: String?,
+    qualifierName: String?,
+    optional: Boolean,
+    nullable: Boolean,
+    ownerDescription: () -> String,
+): Any? {
+    var resolutionFailure: Throwable? = null
+    val resolved = try {
+        @Suppress("UNCHECKED_CAST")
+        container.get(targetType as KClass<Any>, qualifier = qualifierName)
+    } catch (e: Exception) {
+        // The binding may genuinely be absent (fall back to default/null below), or the
+        // container may have failed while actually constructing/resolving the binding
+        // (a real DI failure). Either way we don't swallow it here: if resolution ends up
+        // required and non-nullable, this becomes the cause of the exception thrown below
+        // so the real failure surfaces instead of being masked by a generic message.
+        resolutionFailure = e
+        null
+    }
+    if (resolved != null) return resolved
 
-        val parameterName = parameter.name ?: "<unnamed>"
-        val targetType = request.targetType.qualifiedName ?: request.targetType.simpleName
-        val qualifierHint = qualifierName?.let { " with qualifier '$it'" } ?: ""
+    if (optional) {
+        reportDroppedFailure(
+            failure = resolutionFailure,
+            name = name,
+            targetType = targetType,
+            qualifierName = qualifierName,
+            ownerDescription = ownerDescription,
+            fallbackDescription = "its declared Kotlin default",
+        )
+        return AotSkipped
+    }
 
-        if (failure.isMissingBindingFailure()) {
-            logger.debug(
-                "No binding for parameter '{}' of type {}{} for {}; using {}",
-                parameterName,
-                targetType,
-                qualifierHint,
-                ownerDescription,
-                fallbackDescription,
-            )
-            return
-        }
+    if (nullable) {
+        reportDroppedFailure(
+            failure = resolutionFailure,
+            name = name,
+            targetType = targetType,
+            qualifierName = qualifierName,
+            ownerDescription = ownerDescription,
+            fallbackDescription = "null",
+        )
+        return null
+    }
 
-        logger.warn(
-            "Parameter '{}' of type {}{} for {} failed to resolve and was replaced by {}: {}: {}. " +
-                "{} was built without it.",
+    val parameterName = name?.let { " parameter '$it'" } ?: " parameter"
+    val qualifierHint = qualifierName?.let { " with qualifier '$it'" } ?: ""
+    throw DependencyInjectionException(
+        "Cannot resolve${parameterName} of type ${targetType.qualifiedName}$qualifierHint for ${ownerDescription()}",
+        cause = resolutionFailure
+    )
+}
+
+/**
+ * Reports a container failure that the optional/nullable fallback is about to discard.
+ *
+ * An optional or nullable parameter exists so a component can be built *without* a
+ * dependency, so "nothing is bound for this type" is routine and stays at DEBUG. A binding
+ * that exists and blows up while being produced is not routine: the component is built
+ * anyway, with a default or `null` in place of a service that was supposed to be there, and
+ * before this the captured failure was thrown away with no output at any level.
+ */
+private fun reportDroppedFailure(
+    failure: Throwable?,
+    name: String?,
+    targetType: KClass<*>,
+    qualifierName: String?,
+    ownerDescription: () -> String,
+    fallbackDescription: String,
+) {
+    if (failure == null) return
+    val ownerDescription = ownerDescription()
+
+    val parameterName = name ?: "<unnamed>"
+    val targetName = targetType.qualifiedName ?: targetType.simpleName
+    val qualifierHint = qualifierName?.let { " with qualifier '$it'" } ?: ""
+
+    if (failure.isMissingBindingFailure()) {
+        logger.debug(
+            "No binding for parameter '{}' of type {}{} for {}; using {}",
             parameterName,
-            targetType,
+            targetName,
             qualifierHint,
             ownerDescription,
             fallbackDescription,
-            failure::class.simpleName,
-            failure.message,
-            ownerDescription,
-            failure,
         )
+        return
     }
+
+    logger.warn(
+        "Parameter '{}' of type {}{} for {} failed to resolve and was replaced by {}: {}: {}. " +
+            "{} was built without it.",
+        parameterName,
+        targetName,
+        qualifierHint,
+        ownerDescription,
+        fallbackDescription,
+        failure::class.simpleName,
+        failure.message,
+        ownerDescription,
+        failure,
+    )
 }
 
 /**
@@ -231,14 +246,4 @@ internal fun Throwable.isMissingBindingFailure(): Boolean {
     return message.contains("No definition found", ignoreCase = true) ||
         message.contains("No bean registered", ignoreCase = true) ||
         message.contains("No binding registered", ignoreCase = true)
-}
-
-private data class ResolvedParameter(
-    val shouldSupply: Boolean,
-    val value: Any?
-) {
-    companion object {
-        fun supply(value: Any?): ResolvedParameter = ResolvedParameter(true, value)
-        fun skipDefault(): ResolvedParameter = ResolvedParameter(false, null)
-    }
 }

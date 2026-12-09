@@ -17,7 +17,7 @@ directory in `settings.gradle.kts`; never rename the project.**
 
 ```
 katalyst/
-├── katalyst-core/  katalyst-di/  katalyst-scanner/  katalyst-koin-bean/
+├── katalyst-core/  katalyst-di/  katalyst-koin-bean/
 ├── katalyst-conventions/  katalyst-events/  katalyst-events-bus/  katalyst-scheduler/
 │                                     framework core — what an application boots on
 ├── http/          katalyst-ktor, katalyst-ktor-engine-{netty,jetty,cio}, katalyst-websockets
@@ -28,7 +28,7 @@ katalyst/
 ├── starter/       katalyst-starter-{core,web,persistence,migrations,scheduler,websockets,
 │                                    test,observability,engine-netty,engine-jetty,engine-cio}
 ├── platform/      katalyst-bom, katalyst-gradle-plugin        packaging, not runtime code
-├── tools/         katalyst-analysis, katalyst-intellij-plugin  developer tooling
+├── tools/         katalyst-intellij-plugin                     developer tooling
 ├── web/           initializr                                   the browser project generator
 ├── harness/       consumer-smoke, memory-profile               verification outside `check`
 ├── samples/       katalyst-example                             runnable reference application
@@ -46,6 +46,8 @@ samples/plugin composites with `-PincludeSamplesComposite=true` /
 outside the namespace keeps a never-published module out of the BOM by construction.
 
 ## Build, Test, and Development Commands
+Use JDK 25 to run the Gradle build and its application tests.
+
 - `./gradlew build` — compiles every module and runs checks (tests, public-API compatibility).
 - `./gradlew test` — runs the full test suite across modules.
 - `./gradlew :katalyst-scheduler:test` (or any `:module:test`) — targets a single module.

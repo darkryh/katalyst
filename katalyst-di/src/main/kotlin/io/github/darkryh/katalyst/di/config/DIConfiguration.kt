@@ -1,11 +1,12 @@
 package io.github.darkryh.katalyst.di.config
 
+import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
-import io.github.darkryh.katalyst.scanner.scanner.ReflectionsTypeScanner
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.core.di.get
 import io.github.darkryh.katalyst.core.di.getOrNull
 import io.github.darkryh.katalyst.core.lifecycle.ApplicationShutdown
@@ -28,6 +29,7 @@ import io.github.darkryh.katalyst.di.lifecycle.ReadyHookRunner
 import io.github.darkryh.katalyst.di.lifecycle.ShutdownHookRunner
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarningsAggregator
+import io.github.darkryh.katalyst.di.module.PendingDatabaseFactory
 import io.github.darkryh.katalyst.di.module.coreDIModule
 import io.github.darkryh.katalyst.di.registry.RegistryManager
 import io.github.darkryh.katalyst.events.bus.ApplicationEventBus
@@ -47,7 +49,7 @@ import kotlin.time.toDuration
 /**
  * Complete DI Configuration for the Katalyst Application.
  *
- * Orchestrates the core modules (core + scanner) and provides
+ * Orchestrates the core modules and provides
  * convenient initialization methods. Optional subsystems (scheduler, events,
  * websockets, etc.) plug in via [KatalystFeature] implementations.
  */
@@ -68,6 +70,9 @@ private val shutdownLock = Any()
  */
 @Volatile
 private var activeFeatures: List<KatalystFeature> = emptyList()
+
+/** The pool of the bootstrap in progress while it may still be unclaimed; see [PendingDatabaseFactory]. */
+private var pendingDatabaseFactory: PendingDatabaseFactory? = null
 
 /**
  * Configuration options for Katalyst dependency injection.
@@ -120,10 +125,10 @@ data class KatalystDIOptions(
  * Bootstraps Katalyst dependency injection with automatic component discovery.
  *
  * This is the core initialization function that:
- * 1. Loads all Katalyst modules (core, scanner, scheduler if enabled)
+ * 1. Loads the boot plan the build linked for this launch (a launch without one does not boot) and all Katalyst modules
  * 2. Starts or augments the installed bean container
- * 3. Performs automatic discovery and registration of components
- * 4. Discovers and registers database tables
+ * 3. Registers the components, configurations and routes the plan selected
+ * 4. Registers the database tables the plan selected
  * 5. Initializes the database schema with discovered tables
  *
  * **Component Discovery:**
@@ -141,7 +146,7 @@ data class KatalystDIOptions(
  * creating a new one.
  *
  * @param databaseConfig Database connection configuration
- * @param scanPackages Package names to scan for components
+ * @param scanPackages Package names the launch scans; they must equal the roots the boot plan was linked for
  * @param features Optional feature set (scheduler, events, websockets, etc.)
  * @return The active Katalyst container facade with all modules loaded
  */
@@ -177,17 +182,29 @@ internal fun bootstrapKatalystContainerInternal(
     // that threw before completing never reaches shutdown, so entering a fresh boot with
     // leftovers from a previous (possibly failed) one must not be possible.
     resetBootScopedGlobals()
-
-    val selectedBeanEngine = KatalystBeanEngines.activate(
-        beanEngine ?: error(
-            "No Katalyst bean engine was selected. Call beanEngine(...) in katalystApplication { } " +
-                "before starting the server. For Koin, add `io.github.darkryh.katalyst:katalyst-koin-bean` " +
-                "and call `beanEngine(KoinBeanEngine)`."
+    // The database settings are final here, so the pool opens on its own thread while the plan is loaded and the
+    // features are set up. It is joined where the container resolves the database factory, and closed if the
+    // bootstrap ends before anything asked for it.
+    val pendingDatabase = databaseConfig?.let(::PendingDatabaseFactory)
+    pendingDatabaseFactory = pendingDatabase
+    val aotPlan: LoadedPlan
+    val selectedBeanEngine: KatalystBeanEngine
+    try {
+        aotPlan = LoadedPlan.select(scanPackages)
+        selectedBeanEngine = KatalystBeanEngines.activate(
+            beanEngine ?: error(
+                "No Katalyst bean engine was selected. Call beanEngine(...) in katalystApplication { } " +
+                    "before starting the server. For Koin, add `io.github.darkryh.katalyst:katalyst-koin-bean` " +
+                    "and call `beanEngine(KoinBeanEngine)`."
+            )
         )
-    )
+    } catch (failure: Throwable) {
+        pendingDatabase?.discard()
+        throw failure
+    }
 
     val modules = mutableListOf<KatalystBeanModule>()
-    if (databaseConfig != null) modules += coreDIModule(databaseConfig)
+    if (databaseConfig != null) modules += coreDIModule(databaseConfig, databaseFactory = checkNotNull(pendingDatabase)::await)
 
 
     // Register ServerConfiguration and engine as singletons for DI injection
@@ -214,6 +231,7 @@ internal fun bootstrapKatalystContainerInternal(
             selectedBeanEngine.start(modules, allowOverrides = allowOverrides)
         }
     } catch (e: Exception) {
+        pendingDatabase?.discard()
         BootstrapProgress.failLifecycle(BootstrapLifecycle.BEAN_CONTAINER_BOOTSTRAP, e)
         throw e
     }
@@ -231,27 +249,26 @@ internal fun bootstrapKatalystContainerInternal(
         val orchestrator = ComponentRegistrationOrchestrator(
             container,
             selectedBeanEngine,
-            scanPackages,
             enabledFeatureIds = features.map { it.id }.toSet(),
         )
         val persistenceBindings = modules.flatMap { it.definitions }
             .filter { it.qualifier == null && it.type in KnownPlatformTypes.persistenceContracts }
             .map { it.type }
             .toSet()
-        orchestrator.registerAllWithValidation(persistenceBindings)
+        orchestrator.registerPlan(aotPlan, persistenceBindings)
         logger.info("ComponentRegistrationOrchestrator completed with full validation")
         BootstrapProgress.completeLifecycle(
             BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION,
             "Discovered repositories, services, components, and validators with dependency validation"
         )
-    } catch (e: FatalDependencyValidationException) {
-        logger.error(e.renderReport())
-        BootstrapProgress.failLifecycle(BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION, e)
-        throw e
-    } catch (e: Exception) {
-        logger.error("✗ Error during component registration: {}", e.message)
-        BootstrapProgress.failLifecycle(BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION, e)
-        throw e
+    } catch (failure: Throwable) {
+        if (failure is FatalDependencyValidationException) logger.error(failure.renderReport())
+        else logger.error("✗ Error during component registration: {}", failure.message)
+        BootstrapProgress.failLifecycle(BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION, failure)
+        runCatching { stopKatalystStandalone() }.onFailure { cleanup ->
+            if (cleanup !== failure) failure.addSuppressed(cleanup)
+        }
+        throw failure
     }
 
     if (databaseConfig == null) {
@@ -353,7 +370,9 @@ internal fun bootstrapKatalystContainerInternal(
                             }
 
                             if (exposedTables.isNotEmpty()) {
-                                databaseFactory.createTable(*exposedTables, inBatch = exposedTables.size > 1)
+                                StartupPhaseTimer.measure("schema-create-tables") {
+                                    databaseFactory.createTable(*exposedTables, inBatch = exposedTables.size > 1)
+                                }
                                 logger.info("Created {} table(s)", exposedTables.size)
 
                                 // "Missing" has to mean the same thing for a column as it does for
@@ -364,7 +383,9 @@ internal fun bootstrapKatalystContainerInternal(
                                 // DatabaseFactory.addMissingColumns — and switchable for schemas
                                 // whose columns are owned by migrations.
                                 if (schemaManagement.createMissingColumns) {
-                                    addMissingColumns(databaseFactory, exposedTables)
+                                    StartupPhaseTimer.measure("schema-add-columns") {
+                                        addMissingColumns(databaseFactory, exposedTables)
+                                    }
                                 } else {
                                     logger.debug(
                                         "createMissingColumns = false - leaving columns of existing tables alone"
@@ -591,7 +612,8 @@ private fun resetBootScopedGlobals() {
     // shutdown seam for a container that is already gone.
     ApplicationShutdown.uninstall()
     activeFeatures = emptyList()
-    ReflectionsTypeScanner.resetCache()
+    pendingDatabaseFactory?.discard()
+    pendingDatabaseFactory = null
     RegistryManager.resetAll()
     GlobalEventHandlerRegistry.consumeAll()
     BootstrapProgress.clear()

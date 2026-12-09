@@ -39,12 +39,12 @@ class ExtensionPointCatalogTest {
     }
 
     // ---------------------------------------------------------------------------------
-    // Parity with the static-analysis source of truth
+    // Agreement with the static-analysis source of truth
     // ---------------------------------------------------------------------------------
 
     /**
      * `KatalystConventions` is the dependency-free description of the same rules, consumed by
-     * `katalyst-analysis` and the IntelliJ plugin. If the runtime catalog and the conventions
+     * the linker and the IntelliJ plugin. If the runtime catalog and the conventions
      * disagree, the IDE and the Gradle analysis silently stop matching what actually boots.
      */
     @Test
@@ -165,7 +165,7 @@ class ExtensionPointCatalogTest {
 
     @Test
     fun `registered multibinding instances are reachable through getAll for every shape`() {
-        val registrar = AutoBindingRegistrar(engine.container, engine, arrayOf("io.github.darkryh.katalyst"))
+        val registrar = AutoBindingRegistrar(engine.container, engine)
 
         val instances = listOf(
             MigrationViaDirectInterface(),
@@ -174,11 +174,8 @@ class ExtensionPointCatalogTest {
         )
 
         instances.forEach { instance ->
-            registrar.registerInstance(
-                instance,
-                instance::class,
-                registrar.computeSecondaryTypes(instance::class, KatalystMigration::class)
-            )
+            // The marker is derived from the instance, so no secondary type has to be supplied.
+            registrar.registerInstance(instance, instance::class, emptyList())
         }
 
         val found = engine.container.getAll(KatalystMigration::class)

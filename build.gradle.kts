@@ -41,7 +41,24 @@ apiValidation {
         "katalyst-starter-engine-jetty",
         "katalyst-starter-engine-cio",
         "katalyst-gradle-plugin",
+        "katalyst-aot",
+        "katalyst-aot-spi",
+        "katalyst-scheduler-aot",
+        "katalyst-discovery-model",
     )
+}
+
+// The validator's isolated worker defaults to ASM 9.6, which cannot read Java 25 class files.
+val apiValidatorAsmVersion = libs.versions.asm.get()
+subprojects {
+    configurations.configureEach {
+        if (name == "bcv-rt-jvm-cp-resolver") {
+            resolutionStrategy.force(
+                "org.ow2.asm:asm:$apiValidatorAsmVersion",
+                "org.ow2.asm:asm-tree:$apiValidatorAsmVersion",
+            )
+        }
+    }
 }
 
 tasks.register("memoryBaseline") {
@@ -127,7 +144,6 @@ dependencies {
     kover(project(":katalyst-core"))
     kover(project(":katalyst-di"))
     kover(project(":katalyst-koin-bean"))
-    kover(project(":katalyst-scanner"))
     kover(project(":katalyst-persistence"))
     kover(project(":katalyst-transactions"))
     kover(project(":katalyst-migrations"))

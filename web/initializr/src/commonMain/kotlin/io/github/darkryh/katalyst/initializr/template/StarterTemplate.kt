@@ -31,7 +31,7 @@ object StarterTemplate {
     const val GRADLE_VERSION: String = "9.9.3"
 
     /** JVM toolchain the generated project compiles against. */
-    const val JVM_TARGET: String = "21"
+    const val JVM_TARGET: String = "25"
 
     private const val PKG = "src/main/kotlin/{{PACKAGE_PATH}}"
 
@@ -203,6 +203,8 @@ object StarterTemplate {
             add("")
             add("## Run it")
             add("")
+            add("Use JDK {{JVM}} to build and run the application.")
+            add("")
             if (sel.isEnabled(Feature.OBSERVABILITY)) {
                 add("A terminal UI needs a real TTY, so launch with the bundled `run.sh`: it installs a native")
                 add("launcher with `installDist` and execs it directly. Run it from a **real terminal**")
@@ -308,8 +310,6 @@ object StarterTemplate {
             <root level="{{D}}{ROOT_LOG_LEVEL}">
                 <appender-ref ref="STDOUT"/>
             </root>
-
-            <logger name="org.reflections" level="WARN"/>
         </configuration>
         """.trimIndent() + "\n"
 

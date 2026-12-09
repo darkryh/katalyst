@@ -1,5 +1,6 @@
 plugins {
     id("io.github.darkryh.katalyst.conventions.testing")
+    id("io.github.darkryh.katalyst.conventions.test-plans")
 }
 
 dependencies {

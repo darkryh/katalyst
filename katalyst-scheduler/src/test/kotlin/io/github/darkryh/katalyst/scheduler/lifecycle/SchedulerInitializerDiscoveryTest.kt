@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.scheduler.lifecycle
 
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
+import io.github.darkryh.katalyst.di.aot.AotPlanAccess
 import io.github.darkryh.katalyst.di.internal.ServiceRegistry
 import io.github.darkryh.katalyst.scheduler.TestSchedulerContainer
 import io.github.darkryh.katalyst.scheduler.exception.SchedulerInvocationException
@@ -11,7 +12,6 @@ import io.github.darkryh.katalyst.scheduler.service.SchedulerService
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
-import kotlin.reflect.KFunction
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -19,8 +19,13 @@ import kotlin.time.Duration.Companion.minutes
 
 class SchedulerInitializerDiscoveryTest {
 
+    private val plan = SchedulerPlanSupport.generate(
+        SchedulerPlanSupport.serviceClasses { it.startsWith("io.github.darkryh.katalyst.scheduler.lifecycle.") },
+    )
+
     @BeforeTest
     fun setUp() {
+        SchedulerPlanSupport.install(plan)
         KatalystContainerProvider.set(
             TestSchedulerContainer(
                 mapOf(
@@ -34,54 +39,26 @@ class SchedulerInitializerDiscoveryTest {
 
     @AfterTest
     fun tearDown() {
+        AotPlanAccess.reset()
         ServiceRegistry.clear()
         KatalystContainerProvider.reset()
     }
 
     @Test
-    fun `discoverCandidateMethods keeps multiple scheduler methods from the same service`() {
-        val initializer = SchedulerInitializer()
-        val services = listOf(MultiJobService())
-
-        val candidates = discoverCandidates(initializer, services)
-        val methodNames = extractMethodNames(candidates).toSet()
-
+    fun `the plan keeps and accepts multiple scheduler methods from the same service`() {
         assertEquals(
             setOf("firstJob", "secondJob"),
-            methodNames,
-            "All scheduler registration methods from the same service should be retained"
+            acceptedMethods(MultiJobService::class.java),
+            "All scheduler registration methods from the same service should be retained and accepted"
         )
     }
 
     @Test
-    fun `validateCandidatesByBytecode validates all scheduler methods from the same service`() {
-        val initializer = SchedulerInitializer()
-        val services = listOf(MultiJobService())
-
-        val candidates = discoverCandidates(initializer, services)
-        val validated = validateCandidates(initializer, candidates)
-        val methodNames = extractMethodNames(validated).toSet()
-
-        assertEquals(
-            setOf("firstJob", "secondJob"),
-            methodNames,
-            "Bytecode validation should preserve all valid methods from a service"
-        )
-    }
-
-    @Test
-    fun `validateCandidatesByBytecode handles Kotlin-mangled scheduler method names`() {
-        val initializer = SchedulerInitializer()
-        val services = listOf(MangledMethodService())
-
-        val candidates = discoverCandidates(initializer, services)
-        val validated = validateCandidates(initializer, candidates)
-        val methodNames = extractMethodNames(validated).toSet()
-
+    fun `the plan accepts scheduler DSL calls in Kotlin-mangled scheduler method names`() {
         assertEquals(
             setOf("fixedDelayJob"),
-            methodNames,
-            "Bytecode validation should accept scheduler DSL calls"
+            acceptedMethods(MangledMethodService::class.java),
+            "The bytecode proof should accept scheduler DSL calls"
         )
     }
 
@@ -144,41 +121,9 @@ class SchedulerInitializerDiscoveryTest {
         )
     }
 
-    private fun discoverCandidates(
-        initializer: SchedulerInitializer,
-        services: List<Service>
-    ): List<*> {
-        val method = SchedulerInitializer::class.java.getDeclaredMethod(
-            "discoverCandidateMethods",
-            List::class.java
-        )
-        method.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        return method.invoke(initializer, services) as List<*>
-    }
-
-    private fun validateCandidates(
-        initializer: SchedulerInitializer,
-        candidates: List<*>
-    ): List<*> {
-        val method = SchedulerInitializer::class.java.getDeclaredMethod(
-            "validateCandidatesByBytecode",
-            List::class.java
-        )
-        method.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        return method.invoke(initializer, candidates) as List<*>
-    }
-
-    private fun extractMethodNames(candidates: List<*>): List<String> {
-        return candidates.mapNotNull { candidate ->
-            if (candidate == null) return@mapNotNull null
-            val methodField = candidate::class.java.getDeclaredField("method")
-            methodField.isAccessible = true
-            val method = methodField.get(candidate) as KFunction<*>
-            method.name
-        }
-    }
+    /** The scheduler methods the plan accepted for [type], as the build-side contributor decided them. */
+    private fun acceptedMethods(type: Class<*>): Set<String> =
+        plan.decoded.services.single { it.type == type.name }.methods.filter { it.accepted }.map { it.name }.toSet()
 }
 
 private class MultiJobService : Service {

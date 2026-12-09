@@ -9,7 +9,7 @@ import org.koin.core.error.NoDefinitionFoundException
 import org.koin.core.qualifier.named
 import java.util.IdentityHashMap
 import kotlin.reflect.KClass
-import kotlin.reflect.full.cast
+import kotlin.jvm.javaObjectType
 
 /**
  * Koin-backed implementation of [KatalystContainer].
@@ -63,7 +63,13 @@ class KoinKatalystContainer(
         return koin.scopeRegistry.rootScope.getAll<Any>(type)
             .sortedBy(KoinRegistrationOrder::sequenceOf)
             .filter { instance -> seen.put(instance, true) == null }
-            .map { instance -> type.cast(instance) }
+            .map { instance ->
+                if (!type.javaObjectType.isInstance(instance)) {
+                    throw TypeCastException("Value cannot be cast to ${type.qualifiedName}")
+                }
+                @Suppress("UNCHECKED_CAST")
+                instance as T
+            }
     }
 
     override fun contains(type: KClass<*>, qualifier: String?): Boolean =

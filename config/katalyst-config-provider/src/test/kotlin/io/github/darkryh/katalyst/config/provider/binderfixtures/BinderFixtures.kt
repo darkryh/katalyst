@@ -6,9 +6,8 @@ import io.github.darkryh.katalyst.config.provider.booleanOrNull
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 
 /**
- * Top-level fixtures in a dedicated package so [ConfigBinder.discoverConfigTypes] /
- * [ConfigBinder.bindAll] can find them by classpath scanning. Kept all-optional so
- * binding succeeds with any provider.
+ * Top-level fixtures in a dedicated package, bound by the tests through the manual [ConfigBinder] API. Kept
+ * all-optional so binding succeeds with any provider.
  */
 @ConfigPrefix("alpha")
 data class AlphaConfig(

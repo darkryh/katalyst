@@ -23,11 +23,11 @@ class BaseConventionPlugin : Plugin<Project> {
             pluginManager.apply("com.vanniktech.maven.publish")
 
             extensions.configure<JavaPluginExtension> {
-                toolchain.languageVersion.set(org.gradle.jvm.toolchain.JavaLanguageVersion.of(21))
+                toolchain.languageVersion.set(org.gradle.jvm.toolchain.JavaLanguageVersion.of(25))
             }
 
             extensions.configure<KotlinJvmProjectExtension> {
-                jvmToolchain(21)
+                jvmToolchain(25)
             }
 
             // Keep the coverage gate fast and deterministic: the benchmark/load suites must not be

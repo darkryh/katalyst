@@ -1,0 +1,4 @@
+# sample boot v1
+job authentication.broadcast CRON 0 0/1 * * * ? tags=[demo] active=true cancelledAfterClose=true
+job profiles.broadcast CRON 0 0/1 * * * ? tags=[demo] active=true cancelledAfterClose=true
+container after close false

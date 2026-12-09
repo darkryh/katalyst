@@ -4,11 +4,15 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
+import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.database.DatabaseFactory.Companion.create
 import org.jetbrains.annotations.TestOnly
 import org.jetbrains.exposed.v1.core.DatabaseConfig as ExposedDatabaseConfig
 import org.jetbrains.exposed.v1.core.Schema
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
+import org.jetbrains.exposed.v1.core.vendors.currentDialect
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.exists
@@ -216,17 +220,17 @@ class DatabaseFactory private constructor(
             // emitting the DDL anyway would just trade a missing column for a boot failure.
             if (!db.supportsAlterTableWithAddColumn) return@transaction emptyList()
 
-            val existingTables = table.filter { it.exists() }
+            val existingTables = StartupPhaseTimer.measure("schema-table-exists") { table.filter { it.exists() } }
             if (existingTables.isEmpty()) return@transaction emptyList()
 
-            val liveColumns = currentDialectMetadata.tableColumns(*existingTables.toTypedArray())
+            val liveColumns = StartupPhaseTimer.measure("schema-column-read") { liveColumnNames(existingTables) }
             val statements = buildList {
                 existingTables.forEach { target ->
                     val live = liveColumns[target].orEmpty()
                     if (live.isEmpty()) return@forEach
 
                     val missing = target.columns.filter { column ->
-                        live.none { it.name.equals(column.nameUnquoted(), ignoreCase = true) }
+                        live.none { it.equals(column.nameUnquoted(), ignoreCase = true) }
                     }
                     if (missing.isEmpty()) return@forEach
 
@@ -244,6 +248,31 @@ class DatabaseFactory private constructor(
             }
             statements
         }
+    }
+
+    /**
+     * The live column names of each of [tables], which must all exist.
+     *
+     * Exposed's `tableColumns` asks the driver for each table separately, one catalog round trip per
+     * table. On PostgreSQL a schema's columns are read with a single `getColumns` call instead, which
+     * returns exactly the same names for the tables that matter: the result is matched to each table
+     * by its exact name, and only the names are used. Every other database keeps Exposed's own
+     * per-table reader, and a schema holding a single table of ours is not worth a bulk read.
+     */
+    private fun JdbcTransaction.liveColumnNames(tables: List<Table>): Map<Table, List<String>> {
+        if (currentDialect !is PostgreSQLDialect) {
+            return currentDialectMetadata.tableColumns(*tables.toTypedArray())
+                .mapValues { (_, columns) -> columns.map { it.name } }
+        }
+        val jdbc = connection.connection as Connection
+        val identifiers = db.identifierManager
+        val schemaOf = { table: Table -> identifiers.inProperCase(table.schemaName ?: jdbc.schema.orEmpty()) }
+        val names = readPostgresColumnNames(jdbc, tables.mapTo(linkedSetOf(), schemaOf))
+        val result = HashMap<Table, List<String>>()
+        for (table in tables) {
+            result[table] = names[schemaOf(table) to table.nameInDatabaseCaseUnquoted()].orEmpty()
+        }
+        return result
     }
 
     /**
@@ -380,3 +409,49 @@ data class DatabasePoolSnapshot(
     val total: Int,
     val closed: Boolean,
 )
+
+/**
+ * Every table of [schema] with its column names, from one `getColumns` call. The schema is matched literally:
+ * JDBC treats it as a pattern, so its `_` and `%` are escaped.
+ */
+internal fun readSchemaColumnNames(connection: Connection, schema: String): Map<String, List<String>> {
+    val metadata = connection.metaData
+    val escape = metadata.searchStringEscape.orEmpty()
+    val literal = if (escape.isEmpty()) schema else schema.replace(escape, escape + escape)
+        .replace("_", escape + "_").replace("%", escape + "%")
+    val names = LinkedHashMap<String, MutableList<String>>()
+    metadata.getColumns(connection.catalog, literal, "%", "%").use { rows ->
+        while (rows.next()) {
+            names.getOrPut(rows.getString("TABLE_NAME")) { mutableListOf() } += rows.getString("COLUMN_NAME")
+        }
+    }
+    return names
+}
+
+/**
+ * The columns of every ordinary or partitioned table in [schemas] from one catalog query, keyed by schema and table
+ * name. A dropped column is not a column, exactly as in `DatabaseMetaData.getColumns`.
+ */
+internal fun readPostgresColumnNames(connection: Connection, schemas: Collection<String>): Map<Pair<String, String>, List<String>> {
+    val names = LinkedHashMap<Pair<String, String>, MutableList<String>>()
+    val array = connection.createArrayOf("text", schemas.toTypedArray())
+    try {
+        connection.prepareStatement(
+            "SELECT n.nspname, c.relname, a.attname FROM pg_catalog.pg_attribute a " +
+                "JOIN pg_catalog.pg_class c ON c.oid = a.attrelid " +
+                "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
+                "WHERE n.nspname = ANY (?) AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped " +
+                "ORDER BY n.nspname, c.relname, a.attnum",
+        ).use { statement ->
+            statement.setArray(1, array)
+            statement.executeQuery().use { rows ->
+                while (rows.next()) {
+                    names.getOrPut(rows.getString(1) to rows.getString(2)) { mutableListOf() } += rows.getString(3)
+                }
+            }
+        }
+    } finally {
+        array.free()
+    }
+    return names
+}

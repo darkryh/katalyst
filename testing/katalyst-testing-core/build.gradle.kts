@@ -1,5 +1,6 @@
 plugins {
     id("io.github.darkryh.katalyst.conventions.testing")
+    id("io.github.darkryh.katalyst.conventions.test-plans")
 }
 
 dependencies {
@@ -25,6 +26,8 @@ dependencies {
     runtimeOnly(libs.h2)
 
     testImplementation(kotlin("test"))
+    // The suite asserts on the identity of the plan its build linked for it.
+    testImplementation(project(":katalyst-discovery-model"))
     testImplementation(libs.kotlinx.coroutines.test)
     // Migration regression fixtures execute SQL through Exposed, and the boot tests assert
     // against the resulting schema.
@@ -46,4 +49,8 @@ dependencies {
     // flavour of kotlin.test and the marker types the contract is stated over.
     testFixturesImplementation(libs.kotlin.test.junit5)
     testFixturesImplementation(project(":katalyst-events"))
+}
+
+kotlin.sourceSets.test {
+    kotlin.srcDir(rootProject.file("harness/discovery-snapshots/src/test/kotlin"))
 }

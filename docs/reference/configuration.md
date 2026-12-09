@@ -8,6 +8,13 @@ every recognized key.
 For task-oriented help, see [Configure with YAML](../how-to/configure-yaml.md) and
 [Add typed service configuration](../how-to/add-service-config.md).
 
+## Gradle application roots
+
+Use `katalyst { scanPackages = listOf(...) }` in the application's Gradle build to declare the
+production roots when the application DSL calculates them dynamically. The declared set must
+match the final [application DSL roots](application-dsl.md#scanpackages). Link each launch that
+uses a different set with its own declaration.
+
 ## ConfigProvider
 
 The runtime configuration tree. Inject it into any component to read keys directly.
@@ -53,8 +60,8 @@ infrastructure config needed before DI starts.
 | Validation | `init { require(...) }` on the data class | Whatever the constructor body does |
 | Use case | Straightforward key-per-property config | Derived defaults, cross-key validation, or custom parsing |
 
-Both styles are discovered by `ConfigBinder.discoverConfigTypes(scanPackages)`, bound by
-`ConfigBinder.bindAll(...)`, and registered as a singleton in the container — inject the
+Both styles are discovered by the build-time linker, bound by generated binders at boot, and
+registered as a singleton in the container — inject the
 config type as a constructor parameter like any other dependency.
 
 ### Annotation-driven: @ConfigPrefix / @ConfigKey

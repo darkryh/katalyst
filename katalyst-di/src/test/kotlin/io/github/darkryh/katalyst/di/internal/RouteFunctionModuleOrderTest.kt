@@ -1,5 +1,7 @@
 package io.github.darkryh.katalyst.di.internal
 
+import io.github.darkryh.katalyst.di.aot.LinkedMembers
+import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.di.registry.RegistryManager
 import io.github.darkryh.katalyst.di.test.TestBeanEngine
 import io.github.darkryh.katalyst.ktor.builder.katalystRouting
@@ -34,15 +36,15 @@ class RouteFunctionModuleOrderTest {
         engine.stop()
     }
 
+    /** Registers the route functions the suite's plan links for this package, as a boot of that package would. */
+    private fun registerPlannedRoutes() {
+        val plan = LoadedPlan.load(listOf("io.github.darkryh.katalyst.di.internal"))
+        AutoBindingRegistrar(engine.container, engine).registerPlannedRoutes(plan, LinkedMembers(plan))
+    }
+
     @Test
     fun `middleware installs before routing regardless of naming`() {
-        val registrar = AutoBindingRegistrar(
-            container = engine.container,
-            beanEngine = engine,
-            scanPackages = arrayOf("io.github.darkryh.katalyst.di.internal")
-        )
-
-        registrar.registerRouteFunctions()
+        registerPlannedRoutes()
 
         val modules = KtorModuleRegistry.consume().sortedBy { it.order }
 
@@ -52,13 +54,7 @@ class RouteFunctionModuleOrderTest {
 
     @Test
     fun `route function installation injects service parameters`() = testApplication {
-        val registrar = AutoBindingRegistrar(
-            container = engine.container,
-            beanEngine = engine,
-            scanPackages = arrayOf("io.github.darkryh.katalyst.di.internal")
-        )
-
-        registrar.registerRouteFunctions()
+        registerPlannedRoutes()
         application {
             KtorModuleRegistry.consume()
                 .sortedBy { it.order }

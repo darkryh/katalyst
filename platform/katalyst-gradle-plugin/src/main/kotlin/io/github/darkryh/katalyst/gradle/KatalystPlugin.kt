@@ -12,7 +12,9 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
  *  - `org.jetbrains.kotlin.jvm` — the project is Kotlin/JVM.
  *  - `org.jetbrains.kotlin.plugin.serialization` — `@Serializable` DTOs used with Ktor content
  *    negotiation (a compiler plugin, which can only be delivered through a Gradle plugin).
- *  - `application` — the `run`/distribution tasks for the app's `main`.
+ *  - `application` — the `run`/distribution tasks for the app's `main` (skipped when `java-library` is already
+ *    applied: a library module gets test plans only, no application wiring).
+ *  - `io.github.darkryh.katalyst.aot` — links the boot plan of the launch and of every `Test` task.
  *
  * It deliberately does NOT add dependencies: the consumer declares the Katalyst BOM plus the
  * katalyst-* starters (which transitively provide Ktor, Exposed, Koin, etc.), so Ktor and Exposed
@@ -23,11 +25,12 @@ class KatalystPlugin : Plugin<Project> {
         with(target.pluginManager) {
             apply("org.jetbrains.kotlin.jvm")
             apply("org.jetbrains.kotlin.plugin.serialization")
-            apply("application")
+            if (!hasPlugin("java-library")) apply("application")
+            apply("io.github.darkryh.katalyst.aot")
         }
 
-        // Katalyst is built and runs on Java 21; pin the consumer's Kotlin toolchain to match the
+        // Katalyst is built and runs on Java 25; pin the consumer's Kotlin toolchain to match the
         // framework bytecode it links against.
-        target.extensions.getByType(KotlinJvmProjectExtension::class.java).jvmToolchain(21)
+        target.extensions.getByType(KotlinJvmProjectExtension::class.java).jvmToolchain(25)
     }
 }

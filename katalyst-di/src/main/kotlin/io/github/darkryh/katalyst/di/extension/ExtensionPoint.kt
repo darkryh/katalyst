@@ -1,6 +1,7 @@
 package io.github.darkryh.katalyst.di.extension
 
 import io.github.darkryh.katalyst.conventions.KatalystConventions
+import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.di.lifecycle.ReadyHook
@@ -95,93 +96,28 @@ internal data class ExtensionPoint(
  * reason [KatalystMigration] itself lives here.
  *
  * This is the runtime twin of [KatalystConventions], which encodes the same rules for static
- * analysis and the IntelliJ plugin. `ExtensionPointCatalogParityTest` asserts the two agree,
+ * analysis and the IntelliJ plugin. `ExtensionPointCatalogTest` asserts the two agree,
  * so the runtime, the analysis layer and the IDE cannot drift apart.
  */
 internal object ExtensionPoints {
 
-    val all: List<ExtensionPoint> = listOf(
+    private val markerTypes = listOf(
+        CrudRepository::class, Component::class, Service::class, EventHandler::class, KtorModule::class,
+        KatalystMigration::class, StartupHook::class, ReadyHook::class, ShutdownHook::class,
+    ).associateBy { it.java.name }
+
+    val all: List<ExtensionPoint> = DiscoveryRules.categories.map { category ->
         ExtensionPoint(
-            id = "repositories",
-            type = CrudRepository::class,
-            cardinality = Cardinality.SINGLE,
-            optionalDiscovery = false,
-            joinsDependencyGraph = true,
-            registrationPhase = RegistrationPhase.WITH_COMPONENTS,
-        ),
-        ExtensionPoint(
-            id = "components",
-            type = Component::class,
-            cardinality = Cardinality.SINGLE,
-            optionalDiscovery = false,
-            joinsDependencyGraph = true,
-            registrationPhase = RegistrationPhase.WITH_COMPONENTS,
-        ),
-        ExtensionPoint(
-            id = "services",
-            type = Service::class,
-            cardinality = Cardinality.SINGLE,
-            optionalDiscovery = false,
-            joinsDependencyGraph = true,
-            registrationPhase = RegistrationPhase.WITH_COMPONENTS,
-        ),
-        // Many handlers legitimately coexist — that is the whole point of an event bus — so
-        // this is MULTI, and every handler is reachable through getAll. Call sites that union
-        // the container with GlobalEventHandlerRegistry must deduplicate by identity, since a
-        // scanned handler appears in both and EventTopology subscribes whatever it is handed.
-        ExtensionPoint(
-            id = "event handlers",
-            type = EventHandler::class,
-            cardinality = Cardinality.MULTI,
-            optionalDiscovery = false,
-            joinsDependencyGraph = true,
-            registrationPhase = RegistrationPhase.WITH_COMPONENTS,
-            featureId = "events",
-            enableHint = "features { enableEvents() }",
-        ),
-        ExtensionPoint(
-            id = "ktor modules",
-            type = KtorModule::class,
-            cardinality = Cardinality.SINGLE,
-            optionalDiscovery = true,
-            joinsDependencyGraph = true,
-            registrationPhase = RegistrationPhase.WITH_COMPONENTS,
-        ),
-        ExtensionPoint(
-            id = "migrations",
-            type = KatalystMigration::class,
-            cardinality = Cardinality.MULTI,
-            optionalDiscovery = true,
-            joinsDependencyGraph = false,
-            registrationPhase = RegistrationPhase.AFTER_COMPONENTS,
-            featureId = "migrations",
-            enableHint = "features { enableMigrations() }",
-        ),
-        ExtensionPoint(
-            id = "startup hooks",
-            type = StartupHook::class,
-            cardinality = Cardinality.MULTI,
-            optionalDiscovery = true,
-            joinsDependencyGraph = true,
-            registrationPhase = RegistrationPhase.WITH_COMPONENTS,
-        ),
-        ExtensionPoint(
-            id = "ready hooks",
-            type = ReadyHook::class,
-            cardinality = Cardinality.MULTI,
-            optionalDiscovery = true,
-            joinsDependencyGraph = true,
-            registrationPhase = RegistrationPhase.WITH_COMPONENTS,
-        ),
-        ExtensionPoint(
-            id = "shutdown hooks",
-            type = ShutdownHook::class,
-            cardinality = Cardinality.MULTI,
-            optionalDiscovery = true,
-            joinsDependencyGraph = true,
-            registrationPhase = RegistrationPhase.WITH_COMPONENTS,
-        ),
-    )
+            id = category.id,
+            type = markerTypes.getValue(category.marker),
+            cardinality = if (category.multi) Cardinality.MULTI else Cardinality.SINGLE,
+            optionalDiscovery = category.optional,
+            joinsDependencyGraph = !category.deferred,
+            registrationPhase = if (category.deferred) RegistrationPhase.AFTER_COMPONENTS else RegistrationPhase.WITH_COMPONENTS,
+            featureId = category.feature,
+            enableHint = category.enableHint,
+        )
+    }
 
     private val byType: Map<KClass<*>, ExtensionPoint> = all.associateBy { it.type }
     private val byId: Map<String, ExtensionPoint> = all.associateBy { it.id }

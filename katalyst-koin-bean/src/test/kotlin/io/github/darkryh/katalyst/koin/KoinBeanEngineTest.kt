@@ -9,10 +9,12 @@ import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.core.definition.indexKey
 import org.koin.dsl.module
+import org.koin.core.qualifier.named
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -57,6 +59,34 @@ class KoinBeanEngineTest {
         runCatching { KoinBeanEngine.stop() }
         KatalystContainerProvider.reset()
         runCatching { stopKoin() }
+    }
+
+    @Test
+    fun `existing Koin lazy definitions are live on every probe`() {
+        var transientAttempts = 0
+        var persistentAttempts = 0
+        startKoin {
+            modules(module {
+                single {
+                    if (++transientAttempts == 1) error("first provider failure")
+                    PreExistingBean("recovered")
+                }
+                single<PreExistingBean>(named("persistent")) {
+                    persistentAttempts++
+                    error("persistent provider failure")
+                }
+            })
+        }
+        val container = KoinBeanEngine.start(emptyList())
+
+        assertFailsWith<Exception> { container.contains(PreExistingBean::class) }
+        assertTrue(container.contains(PreExistingBean::class))
+        assertEquals("recovered", container.get(PreExistingBean::class).id)
+        assertEquals(2, transientAttempts)
+
+        repeat(2) { assertFailsWith<Exception> { container.contains(PreExistingBean::class, "persistent") } }
+        assertEquals(2, persistentAttempts)
+        assertFalse(container.contains(PreExistingBean::class, "absent"))
     }
 
     // ------------------------------------------------------------------ start

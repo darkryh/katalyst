@@ -4,6 +4,8 @@ import io.github.darkryh.katalyst.config.provider.binderfixtures.AlphaConfig
 import io.github.darkryh.katalyst.config.provider.binderfixtures.BetaBinding
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
+import io.github.darkryh.katalyst.golden.assertDiscoveryGolden
+import kotlin.reflect.full.primaryConstructor
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.test.Test
@@ -18,8 +20,7 @@ import kotlin.test.assertTrue
  * Covers: kebab-case key derivation from [ConfigPrefix], Kotlin defaults for absent keys,
  * fail-fast on missing required keys (naming the key), [ConfigKey] absolute overrides,
  * nullable-property null when absent, fail-fast on present-but-malformed values,
- * data-class `init { require(...) }` validation, the [ConfigBinding] escape hatch, and
- * classpath discovery via [ConfigBinder.bindAll].
+ * data-class `init { require(...) }` validation and the [ConfigBinding] escape hatch.
  */
 class ConfigBinderTest {
 
@@ -65,6 +66,78 @@ class ConfigBinderTest {
         val ratio: Double, val fraction: Float, val mode: Mode, val timeout: Duration,
         val labels: List<String>, val optional: String?, val fallback: Int = 7,
     )
+
+    @Test
+    fun `manual binding retains the frozen reads, values and failures`() {
+        val sibling = "io.github.darkryh.katalyst.config.provider"
+        // The frozen fixtures, in the order the former runtime discovery listed them.
+        val roots = linkedMapOf(
+            "$sibling.charfixtures" to listOf(
+                "$sibling.charfixtures.AnnotatedBinding",
+                "$sibling.charfixtures.ConfigHolder\$NestedPrefixed",
+                "$sibling.charfixtures.ConcretePrefixed",
+                "$sibling.charfixtures.ConcreteBinding",
+                "$sibling.charfixtures.ConfigFactory\$anonymous\$1",
+            ),
+            "$sibling.binderfixtures" to listOf("$sibling.binderfixtures.AlphaConfig", "$sibling.binderfixtures.BetaBinding"),
+        )
+        val snapshot = buildString {
+            for ((root, names) in roots) {
+                appendLine("root $root")
+                for (type in names.map { Class.forName(it).kotlin }) {
+                    appendLine("  ${type.java.name} ctor=${type.primaryConstructor?.parameters?.joinToString { it.type.toString() }}")
+                    appendBindingOutcome {
+                        if (ConfigBinding::class.java.isAssignableFrom(type.java)) {
+                            ConfigBinder.bindBinding(type.java.asSubclass(ConfigBinding::class.java).kotlin, FakeConfigProvider())
+                        } else {
+                            ConfigBinder.bind(type, FakeConfigProvider())
+                        }
+                    }
+                }
+            }
+            val scenarios = mapOf(
+                "defaults" to emptyMap(),
+                "valid" to mapOf("db.url" to "test-db", "custom.timeout.ms" to 42L, "db.pool-size" to 4),
+                "malformed" to mapOf("db.url" to "test-db", "db.pool-size" to "invalid"),
+            )
+            for ((label, values) in scenarios) {
+                val calls = mutableListOf<String>()
+                val underlying = FakeConfigProvider(values)
+                val provider = object : ConfigProvider by underlying {
+                    override fun hasKey(key: String): Boolean =
+                        underlying.hasKey(key).also { calls += "hasKey $key -> $it" }
+
+                    override fun <T> get(key: String, defaultValue: T?): T? =
+                        underlying.get(key, defaultValue).also { calls += "get $key -> $it" }
+
+                    override fun getAllKeys(): Set<String> =
+                        underlying.getAllKeys().also { calls += "getAllKeys" }
+                }
+                appendLine("bind DbConfig $label")
+                appendBindingOutcome { ConfigBinder.bind(DbConfig::class, provider) }
+                calls.forEach { appendLine("    $it") }
+            }
+            appendLine("bind ValidatedConfig invalid constructor value")
+            appendBindingOutcome { ConfigBinder.bind(ValidatedConfig::class, FakeConfigProvider(mapOf("v.port" to 70000))) }
+        }
+        assertDiscoveryGolden("runtime-config-binding", snapshot)
+    }
+
+    private fun StringBuilder.appendBindingOutcome(bind: () -> Any) {
+        try {
+            val bound = bind()
+            val description = when (bound) {
+                is AlphaConfig, is DbConfig, is ValidatedConfig -> bound.toString()
+                is BetaBinding -> "flag=${bound.flag}"
+                else -> bound.javaClass.name
+            }
+            appendLine("    bound $description")
+        } catch (failure: Exception) {
+            generateSequence<Throwable>(failure) { it.cause }.forEach {
+                appendLine("    ${it.javaClass.name}: ${it.message}")
+            }
+        }
+    }
 
     @Test
     fun `binds extended types and acronym keys`() {
@@ -167,50 +240,9 @@ class ConfigBinderTest {
     }
 
     @Test
-    fun `bindAll discovers annotated classes and ConfigBinding implementors`() {
-        val provider = FakeConfigProvider(
-            mapOf("alpha.name" to "x", "alpha.size" to 99, "beta.flag" to true)
-        )
-        val bound = ConfigBinder.bindAll(
-            arrayOf("io.github.darkryh.katalyst.config.provider.binderfixtures"),
-            provider,
-        )
-        val alpha = bound[AlphaConfig::class] as? AlphaConfig
-        val beta = bound[BetaBinding::class] as? BetaBinding
-        assertEquals(AlphaConfig(name = "x", size = 99), alpha)
-        assertEquals(true, beta?.flag)
-    }
-
-    @Test
-    fun `bindAll(types, provider) produces identical bindings to bindAll(scanPackages, provider)`() {
-        val provider = FakeConfigProvider(
-            mapOf("alpha.name" to "x", "alpha.size" to 99, "beta.flag" to true)
-        )
-        val scanPackages = arrayOf("io.github.darkryh.katalyst.config.provider.binderfixtures")
-
-        // Simulates a caller (e.g. DI bootstrap) that already ran discoverConfigTypes and hands
-        // the resulting Set straight to bindAll, instead of letting bindAll re-scan internally.
-        val preDiscoveredTypes = ConfigBinder.discoverConfigTypes(scanPackages)
-        val fromPreDiscoveredTypes = ConfigBinder.bindAll(preDiscoveredTypes, provider)
-        val fromScanPackages = ConfigBinder.bindAll(scanPackages, provider)
-
-        assertEquals(fromScanPackages.keys, fromPreDiscoveredTypes.keys)
-        assertEquals(fromScanPackages[AlphaConfig::class], fromPreDiscoveredTypes[AlphaConfig::class])
-        assertEquals(
-            (fromScanPackages[BetaBinding::class] as BetaBinding).flag,
-            (fromPreDiscoveredTypes[BetaBinding::class] as BetaBinding).flag,
-        )
-    }
-
-    @Test
-    fun `bindAll(types, provider) binds directly from the given set without its own classpath scan`() {
-        // MailConfig lives in this test's own package (not the binderfixtures package scanned by
-        // discoverConfigTypes above) and is handed in as a manually-assembled Set - not the
-        // result of any scan. This overload has no scanPackages parameter at all, so there is
-        // nothing for it to (re-)scan: it can only bind from what was passed in.
+    fun `bind binds a class that lives outside any scanned package`() {
         val provider = FakeConfigProvider(mapOf("mail.webhook-secret" to "ws", "mail.replay-secret" to "rs"))
-        val bound = ConfigBinder.bindAll(setOf(MailConfig::class), provider)
-        val mail = bound[MailConfig::class] as? MailConfig
+        val mail = ConfigBinder.bind(MailConfig::class, provider) as? MailConfig
         assertEquals(MailConfig(webhookSecret = "ws", replaySecret = "rs", maxRetries = 3), mail)
     }
 }

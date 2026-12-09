@@ -22,5 +22,4 @@
            <logger name="io.github.darkryh.katalyst" level="DEBUG"/>
            <logger name="ServiceRegistry" level="DEBUG"/>
          Raise everything at once with -DROOT_LOG_LEVEL=DEBUG. -->
-    <logger name="org.reflections" level="WARN"/>
 </configuration>

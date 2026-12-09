@@ -1,0 +1,337 @@
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.lifecyclehooks
+probe container empty
+category repositories
+category components
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.ComponentMarkedStartupHook
+category services
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.LateStartupHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.InjectingStartupHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.BareStartupHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.ComponentMarkedStartupHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.EarlyStartupHook
+category ready hooks
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.InjectingReadyHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.BareReadyHook
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    edges=
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.ComponentMarkedStartupHook constructor=(Lio/github/darkryh/katalyst/testing/core/lifecyclehooks/HookDependency;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    dependency dependency type=io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency requested=io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.LateStartupHook constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    edges=
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.InjectingStartupHook constructor=(Lio/github/darkryh/katalyst/testing/core/lifecyclehooks/HookDependency;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    dependency dependency type=io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency requested=io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.BareStartupHook constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    edges=
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.EarlyStartupHook constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    edges=
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.InjectingReadyHook constructor=(Lio/github/darkryh/katalyst/testing/core/lifecyclehooks/HookDependency;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
+    multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
+    dependency dependency type=io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency requested=io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.BareReadyHook constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
+    multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
+    edges=
+analyzer probes
+  contains io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency qualifier=null -> false
+  contains io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency qualifier=null -> false
+  contains io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency qualifier=null -> false
+validation passed
+computed order
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookDependency
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.LateStartupHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.BareStartupHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.EarlyStartupHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.BareReadyHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.ComponentMarkedStartupHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.InjectingStartupHook
+  io.github.darkryh.katalyst.testing.core.lifecyclehooks.InjectingReadyHook
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.brokenhook
+probe container empty
+category repositories
+category components
+category services
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+  io.github.darkryh.katalyst.testing.core.brokenhook.UnsatisfiableStartupHook
+category ready hooks
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.testing.core.brokenhook.UnsatisfiableStartupHook constructor=(Lio/github/darkryh/katalyst/testing/core/brokenhook/UnregisteredCollaborator;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
+    dependency missing type=io.github.darkryh.katalyst.testing.core.brokenhook.UnregisteredCollaborator requested=io.github.darkryh.katalyst.testing.core.brokenhook.UnregisteredCollaborator qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
+    edges=io.github.darkryh.katalyst.testing.core.brokenhook.UnregisteredCollaborator
+analyzer probes
+  contains io.github.darkryh.katalyst.testing.core.brokenhook.UnregisteredCollaborator qualifier=null -> false
+validation failed
+  MissingDependencyError Component UnsatisfiableStartupHook requires UnregisteredCollaborator for parameter 'missing' which is not available
+  SecondaryTypeBindingError Component UnsatisfiableStartupHook requires UnregisteredCollaborator for parameter 'missing' which is not provided by any discovered component
+computed order
+  io.github.darkryh.katalyst.testing.core.brokenhook.UnsatisfiableStartupHook
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.migrations
+probe container empty
+category repositories
+category components
+category services
+category event handlers
+category ktor modules
+category migrations
+  io.github.darkryh.katalyst.testing.core.migrations.DirectInterfaceMigration
+  io.github.darkryh.katalyst.testing.core.migrations.AddWidgetsIndexMigration
+  io.github.darkryh.katalyst.testing.core.migrations.CreateWidgetsMigration
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.testing.core.migrations.DirectInterfaceMigration constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.migrations.KatalystMigration
+    multibindings=io.github.darkryh.katalyst.migrations.KatalystMigration
+    edges=
+  io.github.darkryh.katalyst.testing.core.migrations.AddWidgetsIndexMigration constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=io.github.darkryh.katalyst.migrations.KatalystMigration
+    edges=
+  io.github.darkryh.katalyst.testing.core.migrations.CreateWidgetsMigration constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=io.github.darkryh.katalyst.migrations.KatalystMigration
+    edges=
+analyzer probes
+validation passed
+computed order
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.secondarytypes.appa
+probe container empty
+category repositories
+category components
+  io.github.darkryh.katalyst.testing.core.secondarytypes.appa.StripeGateway
+category services
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.testing.core.secondarytypes.appa.StripeGateway constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=io.github.darkryh.katalyst.testing.core.secondarytypes.PaymentGateway
+    analyzer aliases=io.github.darkryh.katalyst.testing.core.secondarytypes.PaymentGateway
+    multibindings=
+    edges=
+analyzer probes
+validation passed
+computed order
+  io.github.darkryh.katalyst.testing.core.secondarytypes.appa.StripeGateway
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.secondarytypes.appb
+probe container empty
+category repositories
+category components
+  io.github.darkryh.katalyst.testing.core.secondarytypes.appb.PaypalGateway
+category services
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.testing.core.secondarytypes.appb.PaypalGateway constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=io.github.darkryh.katalyst.testing.core.secondarytypes.PaymentGateway
+    analyzer aliases=io.github.darkryh.katalyst.testing.core.secondarytypes.PaymentGateway
+    multibindings=
+    edges=
+analyzer probes
+validation passed
+computed order
+  io.github.darkryh.katalyst.testing.core.secondarytypes.appb.PaypalGateway
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.schemapolicy
+probe container empty
+category repositories
+category components
+category services
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+  io.github.darkryh.katalyst.testing.core.schemapolicy.PolicyWidgetsTable
+configs
+routes
+binding nodes
+analyzer probes
+validation passed
+computed order
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.wellknownproperties
+probe container empty
+category repositories
+category components
+  io.github.darkryh.katalyst.testing.core.wellknownproperties.SchedulerPropertyComponent
+category services
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.testing.core.wellknownproperties.SchedulerPropertyComponent constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=true
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency scheduler type=io.github.darkryh.katalyst.scheduler.service.SchedulerService requested=io.github.darkryh.katalyst.scheduler.service.SchedulerService qualifier=null optional=true nullable=null deferred=false mode=DIRECT source=WELL_KNOWN_PROPERTY resolvable=true
+    edges=
+analyzer probes
+validation passed
+computed order
+  io.github.darkryh.katalyst.testing.core.wellknownproperties.SchedulerPropertyComponent
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.schedulerboot
+probe container empty
+category repositories
+category components
+  io.github.darkryh.katalyst.testing.core.schedulerboot.BootScheduledService
+category services
+  io.github.darkryh.katalyst.testing.core.schedulerboot.BootScheduledService
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+  io.github.darkryh.katalyst.testing.core.schedulerboot.BootApplicationReadyHook
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.testing.core.schedulerboot.BootScheduledService constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    edges=
+  io.github.darkryh.katalyst.testing.core.schedulerboot.BootApplicationReadyHook constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
+    multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
+    edges=
+analyzer probes
+validation passed
+computed order
+  io.github.darkryh.katalyst.testing.core.schedulerboot.BootScheduledService
+  io.github.darkryh.katalyst.testing.core.schedulerboot.BootApplicationReadyHook
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.configfixtures
+probe container empty
+category repositories
+category components
+  io.github.darkryh.katalyst.testing.core.configfixtures.ConfigConsumer
+category services
+  io.github.darkryh.katalyst.testing.core.configfixtures.ConfigConsumer
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+  io.github.darkryh.katalyst.testing.core.configfixtures.AppConfig
+routes
+binding nodes
+  io.github.darkryh.katalyst.testing.core.configfixtures.ConfigConsumer constructor=(Lio/github/darkryh/katalyst/testing/core/configfixtures/AppConfig;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=
+    multibindings=
+    dependency config type=io.github.darkryh.katalyst.testing.core.configfixtures.AppConfig requested=io.github.darkryh.katalyst.testing.core.configfixtures.AppConfig qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
+    edges=io.github.darkryh.katalyst.testing.core.configfixtures.AppConfig
+analyzer probes
+validation passed
+computed order
+  io.github.darkryh.katalyst.testing.core.configfixtures.ConfigConsumer
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.eventhandlers
+probe container empty
+category repositories
+category components
+category services
+category event handlers
+  io.github.darkryh.katalyst.testing.core.eventhandlers.ProbeEventHandler
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.testing.core.eventhandlers.ProbeEventHandler constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.events.EventHandler
+    multibindings=io.github.darkryh.katalyst.events.EventHandler
+    edges=
+analyzer probes
+validation passed
+computed order
+  io.github.darkryh.katalyst.testing.core.eventhandlers.ProbeEventHandler

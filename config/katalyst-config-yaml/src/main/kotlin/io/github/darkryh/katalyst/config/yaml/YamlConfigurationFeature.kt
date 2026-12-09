@@ -37,7 +37,7 @@ private fun yamlConfigurationModule(source: ConfigProvider): KatalystBeanModule 
  *
  * Implements Katalyst's KatalystFeature interface to provide bean modules during Phase 1
  * of DI initialization. Must be explicitly registered via enableYamlConfiguration() in
- * Application.kt (builder pattern - not automatic classpath scanning).
+ * Application.kt (builder pattern).
  *
  * **Lifecycle:**
  * - Phase 1: provideBeanModules() called → returns configProviderModule

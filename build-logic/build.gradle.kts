@@ -5,7 +5,7 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(25)
 }
 
 val libs = the<LibrariesForLibs>()
@@ -41,6 +41,10 @@ gradlePlugin {
         register("katalystScheduler") {
             id = "io.github.darkryh.katalyst.conventions.scheduler"
             implementationClass = "io.github.darkryh.katalyst.buildlogic.SchedulerConventionPlugin"
+        }
+        register("katalystTestPlans") {
+            id = "io.github.darkryh.katalyst.conventions.test-plans"
+            implementationClass = "io.github.darkryh.katalyst.buildlogic.TestPlansConventionPlugin"
         }
         register("katalystTesting") {
             id = "io.github.darkryh.katalyst.conventions.testing"
