@@ -86,6 +86,15 @@ On a Java 25 or newer toolchain, the plugin enables HotSpot compact object heade
 as the installed scripts. Keep the JVM options consistent between training and deployment.
 When launching a JAR directly, supply `-XX:+UseCompactObjectHeaders` yourself to enable it.
 
+## Native access
+
+On the same toolchains, `run` and the installed start scripts also pass
+`--enable-native-access=ALL-UNNAMED`. The terminal libraries under the TUI inspector load native
+code, and Java 24 and newer print a `WARNING: A restricted method ... has been called` block at
+startup for every caller that has not been granted native access. Opt out with
+`katalyst { enableNativeAccess.set(false) }`. When launching a JAR directly, pass the flag yourself
+or add `Enable-Native-Access: ALL-UNNAMED` to the JAR manifest.
+
 ## HotSpot AOT cache
 
 On JDK 25, enable the JVM AOT cache for the default installed application.

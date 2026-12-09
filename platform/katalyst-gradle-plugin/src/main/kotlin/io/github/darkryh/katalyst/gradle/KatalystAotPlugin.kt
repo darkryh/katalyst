@@ -120,31 +120,37 @@ private fun wireApplication(target: Project, extension: KatalystAotExtension, st
 
     // `run` keeps whatever classpath it has; it must be exactly the layout the plan was linked against.
     target.tasks.named("run", JavaExec::class.java).configure { run ->
-        run.jvmArgumentProviders.add(CompactHeaderArguments(compactHeaderOptions(extension, run.javaLauncher)))
+        run.jvmArgumentProviders.add(LaunchJvmArguments(launchJvmOptions(extension, run.javaLauncher)))
         run.doFirst(RequireLinkedJvm(link.flatMap { it.javaVersion }, "run"))
         run.doFirst(RequireLinkedLayout(main.output + runtimeFiles, "run"))
         run.doFirst(RejectAmbiguousPlans(state.knownPlans, "run"))
     }
     qualifyFatArchives(target, extension, planFile)
     target.afterEvaluate {
-        val compactHeaders = compactHeaderOptions(extension, launcher)
+        val launchOptions = launchJvmOptions(extension, launcher)
         target.tasks.named("startScripts", CreateStartScripts::class.java).configure { scripts ->
-            scripts.defaultJvmOpts = compactHeaders.get() + scripts.defaultJvmOpts?.toList().orEmpty()
+            scripts.defaultJvmOpts = launchOptions.get() + scripts.defaultJvmOpts?.toList().orEmpty()
         }
         wireLaunches(target, extension, state, main, runtimeFiles, launcher, plan)
         if (extension.aotCache.enabled.get()) wireAotCache(target, extension.aotCache, launcher)
     }
 }
 
-private fun compactHeaderOptions(
+/** JVM options every application launch gets: compact object headers and native access, each per the extension. */
+private fun launchJvmOptions(
     extension: KatalystAotExtension,
     launcher: Provider<JavaLauncher>,
-): Provider<List<String>> = extension.compactObjectHeaders.zip(launcher) { enabled, java ->
+): Provider<List<String>> = extension.compactObjectHeaders.zip(extension.enableNativeAccess) { compact, native ->
+    compact to native
+}.zip(launcher) { (compact, native), java ->
     if (java.metadata.languageVersion.asInt() < 25) emptyList()
-    else listOf(if (enabled) "-XX:+UseCompactObjectHeaders" else "-XX:-UseCompactObjectHeaders")
+    else buildList {
+        add(if (compact) "-XX:+UseCompactObjectHeaders" else "-XX:-UseCompactObjectHeaders")
+        if (native) add("--enable-native-access=ALL-UNNAMED")
+    }
 }
 
-private class CompactHeaderArguments(@get:Input val options: Provider<List<String>>) : CommandLineArgumentProvider {
+private class LaunchJvmArguments(@get:Input val options: Provider<List<String>>) : CommandLineArgumentProvider {
     override fun asArguments(): Iterable<String> = options.get()
 }
 
@@ -196,7 +202,7 @@ private fun wireLaunches(
             run.classpath = classpath
             run.mainClass.set(launch.mainClass)
             run.javaLauncher.convention(launcher)
-            run.jvmArgumentProviders.add(CompactHeaderArguments(compactHeaderOptions(extension, run.javaLauncher)))
+            run.jvmArgumentProviders.add(LaunchJvmArguments(launchJvmOptions(extension, run.javaLauncher)))
             run.doFirst(RequireLinkedJvm(link.flatMap { it.javaVersion }, "run$label"))
             run.doFirst(RejectAmbiguousPlans(state.knownPlans, "run$label"))
         }

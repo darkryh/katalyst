@@ -38,8 +38,16 @@ abstract class KatalystAotExtension @Inject constructor(objects: ObjectFactory) 
     /** Enables compact object headers for application launches on JDK 25 and newer. Defaults to true. */
     abstract val compactObjectHeaders: Property<Boolean>
 
+    /**
+     * Grants native access to the class path (`--enable-native-access=ALL-UNNAMED`) for application launches.
+     * Defaults to true: the terminal libraries under the TUI inspector load native code, and JDK 24+ prints a
+     * restricted-method warning for every caller that has not been granted it.
+     */
+    abstract val enableNativeAccess: Property<Boolean>
+
     init {
         compactObjectHeaders.convention(true)
+        enableNativeAccess.convention(true)
     }
 
     /** Optional HotSpot AOT cache for the installed application. */
