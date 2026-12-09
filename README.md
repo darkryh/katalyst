@@ -17,7 +17,12 @@ Katalyst wires it in — no annotations, no module files.
 The **[project generator](https://darkryh.github.io/katalyst/new/)** builds a ready-to-run
 Gradle project: name it, pick what it should do, and download it.
 
-[![The Katalyst project generator](docs/assets/initializr-preview.png)](https://darkryh.github.io/katalyst/new/)
+<a href="https://darkryh.github.io/katalyst/new/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/generator-dark.svg">
+    <img alt="Name your service, pick what it does, run it" src="docs/assets/generator-light.svg" width="900">
+  </picture>
+</a>
 
 ## Quick start
 

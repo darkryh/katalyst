@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="206" viewBox="0 0 900 206" role="img" aria-label="Name your service, pick what it does, run it">
+<style>text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif} .m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}</style>
+<rect x="12" y="8" width="264" height="190" rx="16" fill="#12141D" stroke="#232838"/>
+<circle cx="42" cy="38" r="12" fill="#7E8CFF"/>
+<text x="42" y="42.5" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">1</text>
+<text x="64" y="43" font-size="15" font-weight="650" fill="#ECEEF6">Name it</text>
+<rect x="318" y="8" width="264" height="190" rx="16" fill="#12141D" stroke="#232838"/>
+<circle cx="348" cy="38" r="12" fill="#7E8CFF"/>
+<text x="348" y="42.5" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">2</text>
+<text x="370" y="43" font-size="15" font-weight="650" fill="#ECEEF6">Pick what it does</text>
+<rect x="624" y="8" width="264" height="190" rx="16" fill="#12141D" stroke="#232838"/>
+<circle cx="654" cy="38" r="12" fill="#7E8CFF"/>
+<text x="654" y="42.5" text-anchor="middle" font-size="13" font-weight="700" fill="#FFFFFF">3</text>
+<text x="676" y="43" font-size="15" font-weight="650" fill="#ECEEF6">Run it</text>
+<path d="M288 103.0 h16 m-6 -6 l6 6 l-6 6" fill="none" stroke="#3A4056" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M594 103.0 h16 m-6 -6 l6 6 l-6 6" fill="none" stroke="#3A4056" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="32" y="70" font-size="11.5" font-weight="600" fill="#A7AEC4">Project name</text>
+<rect x="32" y="78" width="224" height="34" rx="9" fill="#12141D" stroke="#7E8CFF" stroke-width="1.6"/>
+<text x="44" y="100" font-size="13.5" fill="#ECEEF6">Orders Service</text>
+<text x="32" y="130" font-size="11.5" font-weight="600" fill="#A7AEC4">Package</text>
+<rect x="32" y="138" width="224" height="34" rx="9" fill="#12141D" stroke="#232838" stroke-width="1"/>
+<text x="44" y="160" font-size="13.5" fill="#ECEEF6">com.acme.orders</text>
+<rect x="338" y="62" width="224" height="26" rx="8" fill="#1B2038" stroke="#7E8CFF"/>
+<text x="350" y="79.5" font-size="12.5" font-weight="600" fill="#ECEEF6">Database</text>
+<rect x="538" y="68" width="14" height="14" rx="4" fill="#7E8CFF"/>
+<path d="M541 75.5 l3 3 l5 -6" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="338" y="94" width="224" height="26" rx="8" fill="#1B2038" stroke="#7E8CFF"/>
+<text x="350" y="111.5" font-size="12.5" font-weight="600" fill="#ECEEF6">Scheduled jobs</text>
+<rect x="538" y="100" width="14" height="14" rx="4" fill="#7E8CFF"/>
+<path d="M541 107.5 l3 3 l5 -6" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="338" y="126" width="224" height="26" rx="8" fill="#12141D" stroke="#232838"/>
+<text x="350" y="143.5" font-size="12.5" font-weight="500" fill="#6C7389">Real-time</text>
+<rect x="538" y="132" width="14" height="14" rx="4" fill="none" stroke="#6C7389" stroke-width="1.2"/>
+<rect x="338" y="158" width="224" height="26" rx="8" fill="#1B2038" stroke="#7E8CFF"/>
+<text x="350" y="175.5" font-size="12.5" font-weight="600" fill="#ECEEF6">Monitoring</text>
+<rect x="538" y="164" width="14" height="14" rx="4" fill="#7E8CFF"/>
+<path d="M541 171.5 l3 3 l5 -6" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="644" y="60" width="224" height="118" rx="10" fill="#0B0D14"/>
+<circle cx="658" cy="73" r="4" fill="#FF5F57"/>
+<circle cx="671" cy="73" r="4" fill="#FEBC2E"/>
+<circle cx="684" cy="73" r="4" fill="#28C840"/>
+<text class="m" x="658" y="102" font-size="12.5" fill="#ECEEF6"><tspan fill="#6C7389">$</tspan> ./gradlew run</text>
+<text class="m" x="658" y="140" font-size="12.5" fill="#ECEEF6"><tspan fill="#5FD08A">✓</tspan> Started in 0.6 s</text>
+<text class="m" x="658" y="159" font-size="12.5" fill="#ECEEF6"><tspan fill="#5FD08A">✓</tspan> Serving on :8080</text>
+</svg>
