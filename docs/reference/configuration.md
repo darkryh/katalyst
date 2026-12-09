@@ -1,9 +1,10 @@
 # Configuration
 
 Katalyst's configuration system loads settings from YAML, validates them in code, and injects
-strongly typed values without hand-written wiring. This page documents the `ConfigProvider`
-interface, the typed configuration binding patterns, the `ConfigProvider` read extensions, and
-every recognized key.
+strongly typed values without hand-written wiring. The Gradle plugin's build-time linker finds
+the typed config classes; boot binds them from the plan without scanning the classpath. This page
+documents the `ConfigProvider` interface, the typed configuration binding patterns, the
+`ConfigProvider` read extensions, and every recognized key.
 
 For task-oriented help, see [Configure with YAML](../how-to/configure-yaml.md) and
 [Add typed service configuration](../how-to/add-service-config.md).
@@ -35,20 +36,19 @@ class JwtSettingsService(config: ConfigProvider) : Service {
 | `getAllKeys()` | `Set<String>` — every known key |
 
 Keys are dotted paths into the YAML tree (`jwt.secret`, `database.pool.maxSize`). For
-anything beyond a few ad-hoc reads, prefer a typed config object bound by `ConfigBinder` and
-the read extensions below.
+anything beyond a few ad-hoc reads, prefer a typed config class (below) or the read extensions.
 
 ## Typed configuration binding
 
-`katalyst-config-provider` supports two binding styles for typed config classes, both
-discovered automatically during component scanning by `ConfigBinder`. They are **not**
+`katalyst-config-provider` supports two binding styles for typed config classes. The build-time
+linker records both in the boot plan; at boot, generated binders read the keys. They are **not**
 alternatives to the application DSL's `database { … }` block — that block still owns
 infrastructure config needed before DI starts.
 
 ### Choosing a pattern
 
 - Need the config **before DI can start** (database, server port)? Use the application DSL's
-  `database { … }` block. `ConfigBinder` types are not bound yet at that point.
+  `database { … }` block. Typed config classes are not bound yet at that point.
 - Need the config **injected into a component** (API keys, feature flags, messaging
   endpoints)? Use `@ConfigPrefix`/`@ConfigKey`, or `ConfigBinding` for imperative logic.
 
@@ -100,7 +100,7 @@ Full walkthrough: [Add typed service configuration](../how-to/add-service-config
 ## ConfigProvider read extensions
 
 `katalyst-config-provider` supplies nullable-first Kotlin extensions on `ConfigProvider` —
-used internally by `ConfigBinder` and available for imperative reads (for example, inside a
+used by the generated binders and available for imperative reads (for example, inside a
 `ConfigBinding`):
 
 ```kotlin
@@ -170,29 +170,55 @@ through the `database { … }` block.
 
 ## Server deployment keys
 
-Read when `enableServerTuning()` is set. All live under `ktor.deployment`.
+Read when `enableServerTuning()` is set. All live under `ktor.deployment`. A missing required
+key fails bootstrap with a `ConfigException` naming it.
 
 | Key | Type | Notes |
 |-----|------|-------|
-| `host` | string | Bind address. |
-| `port` | int | HTTP port. |
-| `sslPort` | int | Set to enable HTTPS. |
-| `shutdownGracePeriod` | long (ms) | |
-| `shutdownTimeout` | long (ms) | |
+| `host` | string | Bind address. **Required.** |
+| `port` | int | HTTP port. **Required.** |
+| `sslPort` | int | Optional. Set to enable HTTPS (needs `ktor.security.ssl`). |
+| `shutdownGracePeriod` | long (ms) | **Required.** |
+| `shutdownTimeout` | long (ms) | **Required.** |
 | `shutdownUrl` | string | Optional graceful-shutdown endpoint. |
-| `rootPath` | string | Context path. |
-| `connectionGroupSize` | int | Accept threads (Netty). |
-| `workerGroupSize` | int | Parsing threads (Netty). |
-| `callGroupSize` | int | Application threads (Netty). |
-| `maxInitialLineLength` | int (bytes) | |
-| `maxHeaderSize` | int (bytes) | |
-| `maxChunkSize` | int (bytes) | |
-| `connectionIdleTimeoutMs` | long (ms) | |
+| `rootPath` | string | Context path. Optional (default: `/`). |
+| `watchPaths` | list | Optional. Paths watched for development reload. |
+| `connectionGroupSize` | int | Accept threads (Netty). **Required.** |
+| `workerGroupSize` | int | Parsing threads (Netty). **Required.** |
+| `callGroupSize` | int | Application threads (Netty). **Required.** |
+| `maxInitialLineLength` | int (bytes) | **Required.** |
+| `maxHeaderSize` | int (bytes) | **Required.** |
+| `maxChunkSize` | int (bytes) | **Required.** |
+| `connectionIdleTimeoutMs` | long (ms) | **Required.** |
 | `requestTimeoutMs` | long (ms) | Optional. |
-| `maxThreads` / `minThreads` | int | Jetty thread pool; ignored by other engines. |
+| `maxThreads` / `minThreads` | int | Optional. Jetty thread pool, must be > 0 when set; ignored by other engines. |
 
 TLS settings live under `ktor.security.ssl` (`keyStore`, `keyAlias`, `keyStorePassword`,
 `privateKeyPassword`, `trustStore`, `trustStorePassword`, and provider/factory options).
+
+## Transaction keys
+
+| Key | Type | Notes |
+|-----|------|-------|
+| `transaction.logging.enabled` | boolean | Logs each transaction's phases (default: `true`). |
+
+## Telemetry and inspector flags
+
+These are read at JVM start, not from YAML: set each as a JVM system property (`-D…`) or the
+environment variable beside it. The system property wins when both are set. They apply only
+when `katalyst-starter-observability` (or `katalyst-telemetry` / `katalyst-tui`) is on the
+classpath.
+
+| System property | Environment variable | Default | Effect |
+|-----|-----|-----|-----|
+| `katalyst.telemetry.enabled` | `KATALYST_TELEMETRY_ENABLED` | `true` | `false` turns telemetry off entirely. |
+| `katalyst.telemetry.host` | `KATALYST_TELEMETRY_HOST` | `127.0.0.1` | Interface the telemetry transport binds. |
+| `katalyst.telemetry.port` | `KATALYST_TELEMETRY_PORT` | `0` | Fixed transport port; `0` lets the OS pick one. |
+| `katalyst.telemetry.memoryBudgetBytes` | `KATALYST_TELEMETRY_MEMORY_BUDGET_BYTES` | `12582912` (12 MB) | Upper bound for the in-memory telemetry store. |
+| `katalyst.telemetry.quiet` | `KATALYST_TELEMETRY_QUIET` | `false` | `true` raises the root logger to WARN once telemetry attaches. |
+| `katalyst.telemetry.shutdownControl` | `KATALYST_TELEMETRY_SHUTDOWN_CONTROL` | `true` | `false` stops the inspector's `/shutdown` from stopping the backend. |
+| `katalyst.telemetry.spill` | `KATALYST_TELEMETRY_SPILL` | `false` | Read but currently has no effect. |
+| `katalyst.tui.enabled` | `KATALYST_TUI_ENABLED` | `true` | `false` keeps the embedded inspector from taking over the terminal. |
 
 ## Exceptions
 

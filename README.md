@@ -10,9 +10,9 @@
 Katalyst gives a Ktor service the things you would otherwise wire by hand: dependency
 injection, YAML configuration, Exposed + HikariCP persistence, transactions, database
 migrations, a scheduler, an in-process event bus, WebSockets, and testing helpers. You
-declare a component by implementing an interface and point Katalyst at your package — it
-discovers, validates, orders, and injects everything at startup. No annotations, no module
-files.
+declare a component by implementing an interface and point Katalyst at your package — its
+Gradle plugin finds, validates, and orders everything at build time, and the app boots from
+that plan. No annotations, no module files, no classpath scanning at startup.
 
 - 🚀 **Start a project:** scaffold a ready-to-run app with the
   **[project generator](https://darkryh.github.io/katalyst/new/)** — name it, pick what it
@@ -26,13 +26,14 @@ If you have written Spring Boot, this will feel familiar — autowiring, a start
 sensible defaults — but it stays idiomatic Kotlin and runs on Ktor:
 
 - **Interface-driven discovery, not annotations.** Implement `Service`, `Component`,
-  `CrudRepository`, `EventHandler`, or return the right type from a function, and Katalyst
+  `CrudRepository`, `EventHandler`, or return the right type from a function, and the build
   finds it. Constructor parameters are injected by type.
 - **Explicit, readable bootstrap.** One `katalystApplication { … }` block declares your
   engine, DI adapter, config source, database, scanned packages, schema policy, and
   feature toggles. Nothing is hidden.
-- **Fail-fast at startup.** Missing dependencies, circular graphs, invalid config, and
-  checksum drift surface during boot with actionable diagnostics — not at the first request.
+- **Fail-fast, mostly at build time.** Missing dependencies and circular graphs fail the
+  build; invalid config and checksum drift surface during boot with actionable diagnostics —
+  not at the first request.
 
 ## Installation
 
@@ -41,19 +42,32 @@ Requires JDK 25+, Kotlin 2.5.x, and Ktor 3.6.x. The fastest start is the
 current version shown on the Maven Central badge above:
 
 ```kotlin
+// settings.gradle.kts
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()        // serves the Katalyst Gradle plugin
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+        google()              // androidx.compose transitives of the observability starter
+    }
+}
+```
+
+```kotlin
+// build.gradle.kts
 plugins {
-    kotlin("jvm") version "2.5.0"
-    id("io.ktor.plugin") version "3.6.2"
-    id("org.jetbrains.kotlin.plugin.serialization") version "2.5.0"
+    // Applies Kotlin JVM, serialization and application, and links the boot plan at build time.
+    id("io.github.darkryh.katalyst") version "1.0.0-beta06" // latest version — see the badge above
 }
 
-repositories {
-    mavenCentral()
-}
+application { mainClass = "com.example.ApplicationKt" }
 
 dependencies {
-    val katalyst = "1.0.0-beta06" // latest version — see the Maven Central badge above
-    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:$katalyst"))
+    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta06"))
 
     implementation("io.github.darkryh.katalyst:katalyst-starter-web")
     implementation("io.github.darkryh.katalyst:katalyst-starter-engine-netty") // pick one engine starter
@@ -68,8 +82,9 @@ dependencies {
 }
 ```
 
-Feature starters are opt-in: migrations, scheduler, and WebSockets are pulled in only when
-you list them. See the [module map](docs/reference/modules.md) for every artifact, including
+The plugin also pins the JDK 25 toolchain and links a separate plan for each test task
+(see the [Gradle plugin reference](docs/reference/gradle-plugin.md)). Feature starters are
+opt-in: migrations, scheduler, and WebSockets are pulled in only when you list them. See the [module map](docs/reference/modules.md) for every artifact, including
 the Jetty and CIO engines.
 
 ## Quick start
@@ -89,7 +104,7 @@ fun main(args: Array<String>) = katalystApplication(args) {
         enableYamlConfiguration()                // install the YAML source (before database)
     }
     database { fromConfiguration() }              // read database.* from it
-    scanPackages("com.example")                   // discover everything here
+    scanPackages("com.example")                   // the build links everything here
     schema { validateOnStartup() }                // schema policy
 }
 ```
