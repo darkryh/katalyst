@@ -20,7 +20,7 @@ Use JDK 25 for the Gradle build and application.
 
 ```bash
 # 1. From the framework root, publish the artifacts under test:
-./gradlew publishToMavenLocal -PkatalystVersion=1.0.0-beta05-aot
+./gradlew publishToMavenLocal
 
 # 2. Validate every engine:
 harness/consumer-smoke/run-all-engines.sh

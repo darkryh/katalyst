@@ -17,9 +17,10 @@ directory in `settings.gradle.kts`; never rename the project.**
 
 ```
 katalyst/
-├── katalyst-core/  katalyst-di/  katalyst-koin-bean/
+├── katalyst-core/  katalyst-di/  katalyst-koin-bean/  katalyst-discovery-model/
 ├── katalyst-conventions/  katalyst-events/  katalyst-events-bus/  katalyst-scheduler/
 │                                     framework core — what an application boots on
+├── aot/           katalyst-aot, katalyst-aot-spi, katalyst-scheduler-aot   build-time AOT plan
 ├── http/          katalyst-ktor, katalyst-ktor-engine-{netty,jetty,cio}, katalyst-websockets
 ├── data/          katalyst-persistence, katalyst-transactions, katalyst-migrations
 ├── config/        katalyst-config-{spi,provider,yaml}
@@ -81,5 +82,5 @@ reviewers can verify quickly.
 Keep secrets and environment-specific values outside the repo; YAML config should read
 overrides from environment variables (`${VAR:default}`) or external files at deploy time. New
 configuration keys belong in `docs/reference/configuration.md` and should bind through
-`katalyst-config-provider` (`@ConfigPrefix`/`ConfigBinding`) so the scanner registers them
+`katalyst-config-provider` (`@ConfigPrefix`/`ConfigBinding`) so the build-time AOT plan registers them
 automatically instead of being read ad hoc.
