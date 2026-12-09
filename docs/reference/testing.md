@@ -36,6 +36,15 @@ val env = katalystTestEnvironment {
 }
 ```
 
+### Test plans
+
+A test environment boots on a *test plan*: a plan the build links for the test task's own class path, covering every
+package in the test and main outputs. Each `scan(...)` selects the part of that coverage it names, so any call shape
+works (varargs, an `Iterable`, spreads, no call at all for an environment that discovers nothing). A package outside
+the coverage fails the boot with the packages the plan does cover; fixtures that live in another module are added to
+the coverage in the build. Inside this repository the `io.github.darkryh.katalyst.conventions.test-plans` convention
+links the plan with `KatalystAotCli` and runs the module's `Test` tasks without any discovery fallback.
+
 `KatalystTestEnvironment`:
 
 | Member | Purpose |
