@@ -327,3 +327,14 @@ Measured with `jcmd GC.heap_info` right after boot (the benchmark's "used heap",
 - Test plans: a `scan(...)` argument that is not a literal array disables the whole test plan; contributors resolve from the main runtime classpath only.
 - The Java tie rule (several minimal constructors stay reflective) is conservative; kotlin-reflect's `constructors` order was declaration order in the probe but is not guaranteed.
 - The 30-interleaved-run gate was not run.
+
+## Step 4 — runtime discovery deleted
+- Deleted: `katalyst-scanner`, `tools/katalyst-analysis`, Reflections/javassist, `DependencyAnalyzer`, `ComponentOrderComputer`, `RuntimeDiscoverySnapshot`, `AotDiscoveryCheck`, the runtime
+  branches of `AutoBindingRegistrar`/`ComponentRegistrationOrchestrator`, `LoadedPlan.preflight`, `ConfigBinder` package discovery (`bindAll`, `discoverConfigTypes`), the scheduler dynamic path
+  and the `katalyst.aot.enabled`/`strict` toggles. Plan-only boot is the only behaviour. 169 files, +735/-13455 lines.
+- Behaviour notes: empty `scanPackages` is a build error; opaque roots need the Gradle `scanPackages` setting; membership is independent of directory entries; applications must be built with the plugin
+  or CLI; IDE runs go through Gradle; Shadow `relocate`/`minimize` are unsupported; unsupported config or scheduler shapes are build errors.
+- `harness/dump-aot-plan.py` (and `PlannedDiscoverySnapshot.main`) render the plan in the golden line format; `katalyst-graph.json` now carries duplicate-binding, missing-dependency and
+  uninstantiable-type diagnostics.
+- Removed public API: `ConfigBinder.bindAll/discoverConfigTypes`, `ComponentOrderComputer`, `DependencyAnalyzer`, `DiscoverySnapshot(+Builder)`, `ComponentRegistrationOrchestrator` scan constructors and `registerAllWithValidation`.
+- kotlin-reflect remains in `katalyst-di`, `katalyst-config-provider`, `katalyst-events-bus` and `katalyst-testing-core` only.
