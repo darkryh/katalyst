@@ -1,8 +1,8 @@
-# Legacy discovery goldens
+# Discovery goldens
 
 The tests compare UTF-8 snapshots under each module's `src/test/resources/golden` directory. The
-DI inspector calls the runtime discovery seam, including the runtime dependency analyzer, validator,
-and order computer. Scheduler and lifecycle snapshots exercise actual boots. The later executor can
+DI inspector renders the boot plan (`PlannedDiscoverySnapshot`), including the dependency probes and
+validation the preflight runs. Scheduler and lifecycle snapshots exercise actual boots. The later executor can
 supply its observations to the same assertions.
 
 The discovery format records ordered category members, table and configuration types, route owners,

@@ -1,16 +1,17 @@
 package io.github.darkryh.katalyst.example
 
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
-import io.github.darkryh.katalyst.di.aot.RuntimeDiscoverySnapshot
+import io.github.darkryh.katalyst.di.aot.PlannedDiscoverySnapshot
 import io.github.darkryh.katalyst.scheduler.telemetry.SchedulerTelemetry
 import io.github.darkryh.katalyst.testing.core.katalystTestEnvironment
 import io.github.darkryh.katalyst.golden.assertDiscoveryGolden
+import io.github.darkryh.katalyst.golden.assertPlannedDiscovery
 import kotlin.test.Test
 
-class RuntimeDiscoverySnapshotTest {
+class PlannedDiscoverySnapshotTest {
     @Test
-    fun `sample classes retain their runtime discovery and registration order`() {
-        assertDiscoveryGolden("sample-discovery", RuntimeDiscoverySnapshot.capture("io.github.darkryh.katalyst.example"))
+    fun `sample classes keep the discovery and registration order the plan decides`() {
+        assertPlannedDiscovery("sample-discovery", PlannedDiscoverySnapshot.capture("io.github.darkryh.katalyst.example"))
     }
 
     @Test

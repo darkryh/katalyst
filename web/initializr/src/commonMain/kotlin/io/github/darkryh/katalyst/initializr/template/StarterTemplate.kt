@@ -308,8 +308,6 @@ object StarterTemplate {
             <root level="{{D}}{ROOT_LOG_LEVEL}">
                 <appender-ref ref="STDOUT"/>
             </root>
-
-            <logger name="org.reflections" level="WARN"/>
         </configuration>
         """.trimIndent() + "\n"
 

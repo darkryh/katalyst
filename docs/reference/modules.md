@@ -36,9 +36,16 @@ itself adds no runtime classes.
 | Module | Purpose | Key API |
 |--------|---------|---------|
 | `katalyst-core` | Discovery interfaces and shared contracts | `Component`, `Service`, `ConfigProvider`, `Table`, `Validator` |
-| `katalyst-di` | Bootstrap, discovery, dependency analysis, lifecycle | `katalystApplication`, `KatalystFeature`, `StartupHook`, `ReadyHook`, `ShutdownHook`, `@InjectNamed` |
+| `katalyst-di` | Bootstrap from the build-time plan, dependency validation, lifecycle | `katalystApplication`, `KatalystFeature`, `StartupHook`, `ReadyHook`, `ShutdownHook`, `@InjectNamed` |
 | `katalyst-koin-bean` | Koin dependency-injection adapter | `KoinBeanEngine` |
-| `katalyst-scanner` | Classpath scanning that backs discovery | (internal; pulled in transitively) |
+
+### kotlin-reflect
+
+Only these runtime artifacts depend on `kotlin-reflect`: `katalyst-di` (the parameter-resolution and
+callable-invocation paths for the shapes that have no generated call site), `katalyst-config-provider`
+(the manual `ConfigBinder.bind` / `bindBinding` API), `katalyst-events-bus` (sealed-type event
+dispatch) and `katalyst-testing-core`. The other modules, including the scheduler, no longer
+declare it. The build-time linker (`katalyst-aot`) never reaches the application runtime classpath.
 
 ## HTTP and engines
 

@@ -18,6 +18,28 @@ the plugins it needs.
 | Library | `java-library` applied before `io.github.darkryh.katalyst` | No application wiring. Test plans only. |
 | Tests | every `Test` task, both modes | `katalystAot<Task>` (`katalystAotTest`, `katalystAotIntegrationTest`, ...) links that task's effective classpath, including test-only dependencies and optional-module companions found on it. The plan is first on the task's classpath. |
 
+## Behaviour and limits
+
+Boot reads the plan and nothing else: there is no classpath scanning and no runtime fallback, so a
+missing or stale plan is a boot error.
+
+- An empty or omitted `scanPackages` is a build error.
+- A root the linker cannot resolve from the entry point (an opaque root) must be declared with
+  `katalyst { scanPackages = ... }`.
+- Membership of a package does not depend on directory entries: a class belongs to a root by its
+  name, so jars without directory entries link the same as exploded directories.
+- The application must be built with the plugin (or the CLI); a plain `java -cp` of an unlinked
+  build has no plan and fails at boot.
+- Run from the IDE through Gradle (`run` / the Gradle run configuration), not a bare IDE launcher,
+  so the plan is on the classpath.
+- Shadow `relocate(...)` and `minimize()` are unsupported: they change the linked classes and fail
+  the task.
+- Unsupported configuration or scheduler shapes (for example a `@ConfigPrefix` class the linker
+  cannot construct, or a scheduler method the bytecode proof rejects) are build errors that name
+  the class, not boot-time surprises.
+- Diagnostics for the whole graph (duplicate bindings, uninstantiable types, missing dependencies)
+  are written to `katalyst-graph.json`.
+
 ## Production roots
 
 The final `scanPackages(...)` call of the launch is inferred when the entry point proves it.
@@ -47,8 +69,8 @@ A scan outside the coverage fails with a message naming the coverage.
 - **Thin** (start scripts, `java -jar` with a `Class-Path` manifest): the application JAR is
   qualified as the last action of `jar`, against the layout of an installed distribution
   (JAR next to its dependencies by file name). Keep the manifest `Class-Path` in
-  `runtimeClasspath` order. The start script launches with `-Dkatalyst.aot.strict=true`, so a
-  stale or missing plan is a boot error.
+  `runtimeClasspath` order. A stale or missing plan is always a boot error;
+  there is no runtime-discovery fallback.
 - **Fat**: Shadow archives are qualified after `shadowJar`. `relocate(...)`, `minimize()` or any
   transform that changes the linked classes fails the task. Other single-archive tasks are
   declared with `katalyst { fatArchive(tasks.named<Jar>("fatJar")) }`. A fat archive needs

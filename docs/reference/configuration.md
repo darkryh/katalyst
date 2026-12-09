@@ -60,8 +60,8 @@ infrastructure config needed before DI starts.
 | Validation | `init { require(...) }` on the data class | Whatever the constructor body does |
 | Use case | Straightforward key-per-property config | Derived defaults, cross-key validation, or custom parsing |
 
-Both styles are discovered by `ConfigBinder.discoverConfigTypes(scanPackages)`, bound by
-`ConfigBinder.bindAll(...)`, and registered as a singleton in the container — inject the
+Both styles are discovered by the build-time linker, bound by generated binders at boot, and
+registered as a singleton in the container — inject the
 config type as a constructor parameter like any other dependency.
 
 ### Annotation-driven: @ConfigPrefix / @ConfigKey

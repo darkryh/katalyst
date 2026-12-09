@@ -1,6 +1,6 @@
 # Dependency injection & auto-wiring
 
-Katalyst discovers components by scanning the packages passed to `scanPackages` and matching
+Katalyst discovers components at build time, from the packages passed to `scanPackages`, and matches
 classes against a small set of interfaces and function shapes. There are no DI annotations
 and no module files: implementing the interface (or returning the right type) is the signal.
 Constructor parameters are resolved by type at instantiation.
