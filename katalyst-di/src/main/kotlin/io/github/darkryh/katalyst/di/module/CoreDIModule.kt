@@ -39,11 +39,14 @@ import org.slf4j.LoggerFactory
  *
  * See the examples module for reference implementations.
  */
-internal fun coreDIModule(config: DatabaseConfig): KatalystBeanModule = katalystBeanModule {
+internal fun coreDIModule(
+    config: DatabaseConfig,
+    databaseFactory: () -> DatabaseFactory = { DatabaseFactory.create(config) },
+): KatalystBeanModule = katalystBeanModule {
     val logger = LoggerFactory.getLogger("CoreDIModule")
     logger.info("Initializing Core DI Module with database and transaction management")
     single<DatabaseConfig> { config }
-    single<DatabaseFactory> { DatabaseFactory.create(config) }
+    single<DatabaseFactory> { databaseFactory() }
     // The one injectable raw-SQL escape hatch. Transaction-aware: reuses the active Exposed
     // transaction connection when present, else a pooled connection.
     single<SqlExecutor> { get<DatabaseFactory>().createSqlExecutor() }

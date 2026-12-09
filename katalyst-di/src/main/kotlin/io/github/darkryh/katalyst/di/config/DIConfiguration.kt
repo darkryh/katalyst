@@ -29,6 +29,7 @@ import io.github.darkryh.katalyst.di.lifecycle.ReadyHookRunner
 import io.github.darkryh.katalyst.di.lifecycle.ShutdownHookRunner
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarningsAggregator
+import io.github.darkryh.katalyst.di.module.PendingDatabaseFactory
 import io.github.darkryh.katalyst.di.module.coreDIModule
 import io.github.darkryh.katalyst.di.registry.RegistryManager
 import io.github.darkryh.katalyst.events.bus.ApplicationEventBus
@@ -69,6 +70,9 @@ private val shutdownLock = Any()
  */
 @Volatile
 private var activeFeatures: List<KatalystFeature> = emptyList()
+
+/** The pool of the bootstrap in progress while it may still be unclaimed; see [PendingDatabaseFactory]. */
+private var pendingDatabaseFactory: PendingDatabaseFactory? = null
 
 /**
  * Configuration options for Katalyst dependency injection.
@@ -178,18 +182,29 @@ internal fun bootstrapKatalystContainerInternal(
     // that threw before completing never reaches shutdown, so entering a fresh boot with
     // leftovers from a previous (possibly failed) one must not be possible.
     resetBootScopedGlobals()
-    val aotPlan = LoadedPlan.select(scanPackages)
-
-    val selectedBeanEngine = KatalystBeanEngines.activate(
-        beanEngine ?: error(
-            "No Katalyst bean engine was selected. Call beanEngine(...) in katalystApplication { } " +
-                "before starting the server. For Koin, add `io.github.darkryh.katalyst:katalyst-koin-bean` " +
-                "and call `beanEngine(KoinBeanEngine)`."
+    // The database settings are final here, so the pool opens on its own thread while the plan is loaded and the
+    // features are set up. It is joined where the container resolves the database factory, and closed if the
+    // bootstrap ends before anything asked for it.
+    val pendingDatabase = databaseConfig?.let(::PendingDatabaseFactory)
+    pendingDatabaseFactory = pendingDatabase
+    val aotPlan: LoadedPlan
+    val selectedBeanEngine: KatalystBeanEngine
+    try {
+        aotPlan = LoadedPlan.select(scanPackages)
+        selectedBeanEngine = KatalystBeanEngines.activate(
+            beanEngine ?: error(
+                "No Katalyst bean engine was selected. Call beanEngine(...) in katalystApplication { } " +
+                    "before starting the server. For Koin, add `io.github.darkryh.katalyst:katalyst-koin-bean` " +
+                    "and call `beanEngine(KoinBeanEngine)`."
+            )
         )
-    )
+    } catch (failure: Throwable) {
+        pendingDatabase?.discard()
+        throw failure
+    }
 
     val modules = mutableListOf<KatalystBeanModule>()
-    if (databaseConfig != null) modules += coreDIModule(databaseConfig)
+    if (databaseConfig != null) modules += coreDIModule(databaseConfig, databaseFactory = checkNotNull(pendingDatabase)::await)
 
 
     // Register ServerConfiguration and engine as singletons for DI injection
@@ -216,6 +231,7 @@ internal fun bootstrapKatalystContainerInternal(
             selectedBeanEngine.start(modules, allowOverrides = allowOverrides)
         }
     } catch (e: Exception) {
+        pendingDatabase?.discard()
         BootstrapProgress.failLifecycle(BootstrapLifecycle.BEAN_CONTAINER_BOOTSTRAP, e)
         throw e
     }
@@ -596,6 +612,8 @@ private fun resetBootScopedGlobals() {
     // shutdown seam for a container that is already gone.
     ApplicationShutdown.uninstall()
     activeFeatures = emptyList()
+    pendingDatabaseFactory?.discard()
+    pendingDatabaseFactory = null
     RegistryManager.resetAll()
     GlobalEventHandlerRegistry.consumeAll()
     BootstrapProgress.clear()
