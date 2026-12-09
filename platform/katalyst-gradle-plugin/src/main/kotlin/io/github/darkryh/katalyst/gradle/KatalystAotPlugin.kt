@@ -1,244 +1,299 @@
 package io.github.darkryh.katalyst.gradle
 
-import io.github.darkryh.katalyst.aot.KatalystAotCompiler
-import io.github.darkryh.katalyst.aot.RootsMode
-import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
-import org.gradle.api.Action
-import org.gradle.api.DefaultTask
+import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.api.Task
-import org.gradle.api.file.ConfigurableFileCollection
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.artifacts.Configuration
 import org.gradle.api.attributes.Usage
+import org.gradle.api.file.Directory
+import org.gradle.api.file.FileCollection
 import org.gradle.api.plugins.JavaApplication
 import org.gradle.api.plugins.JavaPluginExtension
-import org.gradle.api.provider.ListProperty
-import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
-import org.gradle.api.tasks.CacheableTask
-import org.gradle.api.tasks.Classpath
-import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputFile
-import org.gradle.api.tasks.InputFiles
-import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.JavaExec
-import org.gradle.api.tasks.Optional
-import org.gradle.api.tasks.OutputDirectory
-import org.gradle.api.tasks.OutputFile
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
-import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.application.CreateStartScripts
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
+import org.gradle.api.tasks.testing.Test
 import org.gradle.jvm.tasks.Jar
 import org.gradle.jvm.toolchain.JavaLauncher
 import org.gradle.jvm.toolchain.JavaToolchainService
 import java.io.File
-import java.util.Properties
-import java.util.zip.ZipFile
+import java.util.concurrent.Callable
 
-/** Adds post-compile AOT linking to an existing JVM application build. */
+/**
+ * Links the Katalyst boot plan at build time.
+ *
+ * - With the `application` plugin (application mode) the plan of the default launch is a task-built directory on
+ *   `main.output`, so `jar`, `run`, `installDist`/`distZip` and every other consumer of the output see it, and the
+ *   thin JAR and any fat archive are qualified as the last action of their archive task.
+ * - With only a JVM plugin (library mode) there is no application wiring.
+ * - In both modes every `Test` task gets its own plan, linked from that task's effective classpath.
+ */
 class KatalystAotPlugin : Plugin<Project> {
     override fun apply(target: Project) {
-        target.pluginManager.withPlugin("application") {
-            val main = target.extensions.getByType(SourceSetContainer::class.java).getByName(SourceSet.MAIN_SOURCE_SET_NAME)
-            val runtime = target.configurations.named(main.runtimeClasspathConfigurationName)
-            val java = target.extensions.getByType(JavaPluginExtension::class.java)
-            val launcher = target.extensions.getByType(JavaToolchainService::class.java).launcherFor(java.toolchain)
-            // Optional modules ship a descriptor in their runtime jar naming their build-side companion. The companions
-            // are resolved into this isolated configuration (never the application's classpath) and run in a worker
-            // class loader by the linker. A missing companion only means that module uses its dynamic path.
-            val companions: Provider<List<String>> = target.provider { ContributorDescriptors.companions(runtime.get().files) }
-            val contributors = target.configurations.create("katalystAotContributors") { configuration ->
-                configuration.isCanBeConsumed = false
-                configuration.isCanBeResolved = true
-                configuration.isVisible = false
-                configuration.description = "Build-side AOT companions of the optional modules on the runtime classpath."
-                configuration.attributes.attribute(Usage.USAGE_ATTRIBUTE, target.objects.named(Usage::class.java, Usage.JAVA_RUNTIME))
-                configuration.dependencies.addAllLater(companions.map { coordinates ->
-                    coordinates.map { target.dependencies.create(it) }
-                })
-            }
-            val launch = target.extensions.getByType(JavaApplication::class.java)
-            val extension = target.extensions.create("katalyst", KatalystAotExtension::class.java)
-            target.extensions.add("katalystAot", extension)
-            extension.scanPackages.unsetConvention()
-            extension.testPlans.convention(
-                target.providers.gradleProperty("katalyst.aot.testPlans").map { it.toBoolean() }.orElse(false),
-            )
-            val task = target.tasks.register("katalystAot", KatalystAotTask::class.java) { generator ->
-                generator.group = "build"
-                generator.description = "Links the Katalyst boot plan and emits JVM call sites."
-                generator.applicationClasses.from(main.output.classesDirs)
-                generator.runtimeArtifacts.from(runtime)
-                generator.runtimeOrder.set(runtime.map { configuration -> configuration.files.map(File::getName) })
-                generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
-                generator.contributorCoordinates.set(companions)
-                generator.useToolchain(launcher)
-                generator.planDirectory.set(target.layout.buildDirectory.dir("generated/katalyst/aot/main"))
-                generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-graph.json"))
-                generator.rootsMode.set("SINGLE_VIEW")
-                generator.mainClass.set(launch.mainClass)
-                generator.scanPackages.set(extension.scanPackages)
-                generator.scanPackages.unsetConvention()
-            }
-            val planOutput = task.flatMap { it.planDirectory }
-            registerTestPlan(target, extension, main, contributors, companions, launcher)
-            // Only the production entry points receive the plan. Test classpaths continue to use
-            // the unmodified main source set output plus their own classes and dependencies.
-            target.tasks.named(main.jarTaskName, Jar::class.java) { it.from(planOutput) }
-            target.tasks.named("run", JavaExec::class.java) {
-                it.classpath = target.files(main.output, planOutput, runtime)
-            }
-            // A Shadow (fat jar) archive is recognised without any user configuration: the plan goes into it
-            // and, once the archive is final, it is sealed (or the reason it cannot be is recorded in it).
-            val planDirectory = target.layout.buildDirectory.dir("generated/katalyst/aot/main").get().asFile
-            target.tasks.withType(Jar::class.java).configureEach { archive ->
-                if (archive.javaClass.name.contains("ShadowJar")) {
-                    archive.from(planOutput)
-                    archive.doLast(SealFatArchive(planDirectory))
-                }
-            }
-        }
+        val extension = target.extensions.create("katalyst", KatalystAotExtension::class.java)
+        target.extensions.add("katalystAot", extension)
+        extension.scanPackages.unsetConvention()
+        extension.testScanPackages.unsetConvention()
+        val state = SharedState(target.files())
+
+        target.pluginManager.withPlugin("application") { wireApplication(target, extension, state) }
+        target.afterEvaluate { wireTestPlans(target, extension, state) }
     }
 }
 
-/** Settings for Katalyst application linking. */
-abstract class KatalystAotExtension {
-    /**
-     * Exact production scan roots. Set this when the linker cannot infer the final application DSL call.
-     * The final DSL roots must match this declaration.
-     */
-    abstract val scanPackages: ListProperty<String>
-
-    /**
-     * Opt in to a boot plan for the `test` source set (default false; `-Pkatalyst.aot.testPlans=true` also enables it).
-     * Test bootstraps then use the plan when it is valid for the test classpath and fall back to runtime discovery
-     * otherwise.
-     */
-    abstract val testPlans: Property<Boolean>
+/** Wiring shared between application mode and test plans. */
+internal class SharedState(
+    /** Every plan directory of the project, so a layout can be checked for more than one. */
+    val knownPlans: org.gradle.api.file.ConfigurableFileCollection,
+) {
+    var defaultPlan: Provider<Directory>? = null
 }
 
-/**
- * The opt-in plan of the `test` source set: linked from the effective test runtime classpath (test classes, main
- * classes, every dependency), written to its own directory, and put at the front of the test classpath only. The
- * production plan and its entry points are untouched.
- */
-private fun registerTestPlan(
-    target: Project, extension: KatalystAotExtension, main: SourceSet, contributors: org.gradle.api.artifacts.Configuration,
-    companions: Provider<List<String>>, launcher: Provider<JavaLauncher>,
-) {
+/** A configuration resolving the companions of the optional modules found in [classpath]. */
+private fun companionsOf(target: Project, name: String, classpath: FileCollection): Pair<Configuration, Provider<List<String>>> {
+    // The descriptors are read from the artifacts present when the dependency graph is calculated (published jars).
+    // [classpath] has no producers on purpose: declaring companion dependencies must not wait for the build.
+    val companions: Provider<List<String>> = target.provider { ContributorDescriptors.companions(classpath.files) }
+    val configuration = target.configurations.maybeCreate(name).apply {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isVisible = false
+        description = "Build-side AOT companions of the optional modules on the linked classpath."
+        attributes.attribute(Usage.USAGE_ATTRIBUTE, target.objects.named(Usage::class.java, Usage.JAVA_RUNTIME))
+        dependencies.addAllLater(companions.map { coordinates -> coordinates.map { target.dependencies.create(it) } })
+    }
+    return configuration to companions
+}
+
+private fun launcherOf(target: Project): Provider<JavaLauncher> {
+    val java = target.extensions.getByType(JavaPluginExtension::class.java)
+    return target.extensions.getByType(JavaToolchainService::class.java).launcherFor(java.toolchain)
+}
+
+private fun String.capitalized(): String = replaceFirstChar { it.uppercase() }
+
+private fun wireApplication(target: Project, extension: KatalystAotExtension, state: SharedState) {
     val sourceSets = target.extensions.getByType(SourceSetContainer::class.java)
-    val test = sourceSets.findByName(SourceSet.TEST_SOURCE_SET_NAME) ?: return
-    val outputs = test.output + main.output
-    val dependencies = test.runtimeClasspath - outputs
-    val planDirectory = target.layout.buildDirectory.dir("generated/katalyst/aot/test")
-    val task = target.tasks.register("katalystAotTest", KatalystAotTask::class.java) { generator ->
-        generator.group = "verification"
-        generator.description = "Links an opt-in Katalyst boot plan for the test classpath."
-        generator.applicationClasses.from(test.output.classesDirs, main.output.classesDirs)
-        generator.runtimeArtifacts.from(dependencies)
-        generator.runtimeOrder.set(target.provider { dependencies.files.map(File::getName) })
+    val main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME)
+    val runtime = target.configurations.named(main.runtimeClasspathConfigurationName)
+    val launcher = launcherOf(target)
+    val application = target.extensions.getByType(JavaApplication::class.java)
+    val runtimeFiles: FileCollection = target.files(runtime)
+    val (contributors, companions) = companionsOf(
+        target, "katalystAotMainContributors", target.files(Callable { runtimeFiles.files }),
+    )
+
+    val link = target.tasks.register("katalystAot", KatalystAotTask::class.java) { generator ->
+        generator.group = "build"
+        generator.description = "Links the Katalyst boot plan of the application launch and emits JVM call sites."
+        generator.applicationClasses.from(main.output.classesDirs)
+        generator.runtimeArtifacts.from(runtimeFiles)
+        generator.runtimeOrder.set(runtimeFiles.elements.map { it.map { location -> location.asFile.name } })
         generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
         generator.contributorCoordinates.set(companions)
         generator.useToolchain(launcher)
-        generator.planDirectory.set(planDirectory)
-        generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-test-graph.json"))
-        generator.rootsMode.set("UNION")
+        generator.planDirectory.set(target.layout.buildDirectory.dir("generated/katalyst/aot/main"))
+        generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-graph.json"))
+        generator.rootsMode.set("SINGLE_VIEW")
+        generator.mainClass.set(application.mainClass)
+        generator.scanPackages.set(extension.scanPackages)
         generator.scanPackages.unsetConvention()
     }
+    val plan = link.flatMap { it.planDirectory }
+    state.defaultPlan = plan
+    state.knownPlans.from(plan)
+    // The plan is part of the main output: every consumer of the output (jar, run, installDist, packagers that take
+    // the output directories) sees it without archive-specific additions.
+    main.output.dir(mapOf("builtBy" to link), plan)
+
+    val planFile = target.layout.buildDirectory.dir("generated/katalyst/aot/main").get().asFile
+
+    // Thin layout: the application JAR is qualified against the launch layout of an installed distribution.
+    target.tasks.named(main.jarTaskName, Jar::class.java).configure { jar ->
+        jar.doLast(QualifyThinArchive(runtimeFiles, planFile, target.layout.buildDirectory.dir("katalyst/qualify/main").get().asFile))
+    }
+
+    // `run` keeps whatever classpath it has; it must be exactly the layout the plan was linked against.
+    target.tasks.named("run", JavaExec::class.java).configure { run ->
+        run.systemProperty(STRICT_PROPERTY, "true")
+        run.doFirst(RequireLinkedJvm(link.flatMap { it.javaVersion }, "run"))
+        run.doFirst(RequireLinkedLayout(main.output + runtimeFiles, "run"))
+        run.doFirst(RejectAmbiguousPlans(state.knownPlans, "run"))
+    }
+    // A stale or missing plan at launch is a clear boot error, not a silent fallback.
+    target.tasks.withType(CreateStartScripts::class.java).configureEach { scripts ->
+        scripts.doFirst { task ->
+            val tasks = task as CreateStartScripts
+            if (tasks.defaultJvmOpts?.contains("-D$STRICT_PROPERTY=true") != true) {
+                tasks.defaultJvmOpts = (tasks.defaultJvmOpts ?: emptyList()) + "-D$STRICT_PROPERTY=true"
+            }
+        }
+    }
+
+    qualifyFatArchives(target, extension, planFile)
+    target.afterEvaluate { wireLaunches(target, extension, state, main, runtimeFiles, launcher, plan) }
+}
+
+/** Shadow archives are recognised by type; any other single-archive task is declared with `fatArchive(...)`. */
+private fun qualifyFatArchives(target: Project, extension: KatalystAotExtension, planFile: File) {
+    target.tasks.withType(AbstractArchiveTask::class.java).configureEach { archive ->
+        if (isShadowArchive(archive)) archive.doLast(QualifyFatArchive(planFile))
+    }
     target.afterEvaluate {
-        if (!extension.testPlans.get()) return@afterEvaluate
-        target.tasks.withType(org.gradle.api.tasks.testing.Test::class.java).matching { it.name == "test" }.configureEach { testTask ->
-            testTask.classpath = target.files(task.flatMap { it.planDirectory }) + testTask.classpath
-            testTask.systemProperty("katalyst.aot.test.plans", "true")
+        extension.fatArchives.forEach { provider ->
+            provider.configure { archive -> archive.doLast(QualifyFatArchive(planFile)) }
         }
     }
 }
 
-/** Runs as the last action of the shadow archive task so the archive's recorded outputs include the seal. */
-private class SealFatArchive(private val planDirectory: File) : Action<Task> {
-    override fun execute(task: Task) {
-        val archive = (task as AbstractArchiveTask).archiveFile.get().asFile
-        val started = System.nanoTime()
-        val result = ArchiveSeal.seal(archive, planDirectory)
-        if (result == "sealed") {
-            task.logger.lifecycle("Katalyst AOT: {} sealed for the AOT boot path ({} ms)", archive.name,
-                (System.nanoTime() - started) / 1_000_000)
-        } else {
-            task.logger.warn("Katalyst AOT: {} {}; the application will use runtime discovery", archive.name, result)
-        }
-    }
-}
-
-/**
- * Cacheable: every input that influences the plan is declared. Application classes are fingerprinted as a classpath
- * (content, not timestamps or locations). Runtime artifacts are fingerprinted by file name and exact bytes, because
- * the seal records each dependency jar's name, length and central-directory checksum; their order is a separate
- * input because the plan's classpath order is part of discovery.
- */
-@CacheableTask
-abstract class KatalystAotTask : DefaultTask() {
-    @get:Classpath abstract val applicationClasses: ConfigurableFileCollection
-    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val runtimeArtifacts: ConfigurableFileCollection
-    @get:Input abstract val runtimeOrder: ListProperty<String>
-    /** The companions of the optional modules on the runtime classpath; their bytes are part of the cache key. */
-    @get:Classpath abstract val contributorClasspath: ConfigurableFileCollection
-    @get:Input abstract val contributorCoordinates: ListProperty<String>
-    @get:Input abstract val javaVersion: Property<Int>
-    /** Exact platform class facts are part of the cache key, independent of the installation path. */
-    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val platformImage: RegularFileProperty
-    @get:Input abstract val jdkIdentity: Property<String>
-    @get:Internal abstract val platformHome: DirectoryProperty
-
-    internal fun useToolchain(launcher: Provider<JavaLauncher>) {
-        javaVersion.set(launcher.map { it.metadata.languageVersion.asInt() })
-        jdkIdentity.set(launcher.map { "${it.metadata.vendor} ${it.metadata.jvmVersion}" })
-        platformHome.set(launcher.map { it.metadata.installationPath })
-        platformImage.set(platformHome.file("lib/modules"))
-    }
-    /** `SINGLE_VIEW` for the application (one literal `scanPackages` view) or `UNION` for a test source set. */
-    @get:Input abstract val rootsMode: Property<String>
-    @get:Input @get:Optional abstract val mainClass: Property<String>
-    @get:Input @get:Optional abstract val scanPackages: ListProperty<String>
-    @get:OutputDirectory abstract val planDirectory: DirectoryProperty
-    @get:OutputFile abstract val graphFile: RegularFileProperty
-
-    @TaskAction
-    fun link() {
-        val started = System.nanoTime()
-        val result = KatalystAotCompiler.generate(
-            applicationClasses.files.toList(), runtimeArtifacts.files.toList(), javaVersion.get(),
-            planDirectory.get().asFile, graphFile.get().asFile, contributorClasspath.files.toList(),
-            RootsMode.valueOf(rootsMode.getOrElse("SINGLE_VIEW")), scanPackages.orNull, mainClass.orNull, platformHome.get().asFile,
+private fun wireLaunches(
+    target: Project, extension: KatalystAotExtension, state: SharedState, main: SourceSet,
+    runtimeFiles: FileCollection, launcher: Provider<JavaLauncher>, defaultPlan: Provider<Directory>,
+) {
+    extension.launches.all { launch ->
+        val label = launch.name.capitalized()
+        val (contributors, companions) = companionsOf(
+            target, "katalystAot${label}Contributors", target.files(Callable { runtimeFiles.files }),
         )
-        logger.lifecycle("Katalyst AOT: {} ({} ms)", result, (System.nanoTime() - started) / 1_000_000)
+        val planDir = target.layout.buildDirectory.dir("generated/katalyst/aot/launch/${launch.name}")
+        val link = target.tasks.register("katalystAot$label", KatalystAotTask::class.java) { generator ->
+            generator.group = "build"
+            generator.description = "Links the Katalyst boot plan of the '${launch.name}' launch."
+            generator.applicationClasses.from(main.output.classesDirs)
+            generator.runtimeArtifacts.from(runtimeFiles)
+            generator.runtimeOrder.set(runtimeFiles.elements.map { it.map { location -> location.asFile.name } })
+            generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
+            generator.contributorCoordinates.set(companions)
+            generator.useToolchain(launcher)
+            generator.planDirectory.set(planDir)
+            generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-${launch.name}-graph.json"))
+            generator.rootsMode.set("SINGLE_VIEW")
+            generator.mainClass.set(launch.mainClass)
+            generator.scanPackages.set(launch.scanPackages)
+            generator.scanPackages.unsetConvention()
+        }
+        val launchPlan = link.flatMap { it.planDirectory }
+        state.knownPlans.from(launchPlan)
+        // The classpath of this launch: its own plan first, the shared classes and resources, never the default plan.
+        val classpath = target.files(launchPlan) + main.runtimeClasspath.minus(target.files(defaultPlan))
+        target.tasks.register("run${label}", JavaExec::class.java) { run ->
+            run.group = "application"
+            run.description = "Runs the '${launch.name}' launch."
+            run.classpath = classpath
+            run.mainClass.set(launch.mainClass)
+            run.systemProperty(STRICT_PROPERTY, "true")
+            run.doFirst(RequireLinkedJvm(link.flatMap { it.javaVersion }, "run$label"))
+            run.doFirst(RejectAmbiguousPlans(state.knownPlans, "run$label"))
+        }
+        val qualify = target.layout.buildDirectory.dir("katalyst/qualify/${launch.name}").get().asFile
+        target.tasks.register("${launch.name}Jar", Jar::class.java) { jar ->
+            jar.group = "build"
+            jar.description = "Assembles the thin application JAR of the '${launch.name}' launch."
+            jar.archiveClassifier.set(launch.name)
+            jar.from(main.output.classesDirs)
+            jar.from(target.files(Callable { main.output.resourcesDir }).builtBy(main.processResourcesTaskName))
+            jar.from(launchPlan)
+            jar.manifest.attributes(mapOf("Main-Class" to launch.mainClass))
+            jar.doLast(QualifyThinArchive(runtimeFiles, planDir.get().asFile, qualify))
+        }
     }
 }
 
-/** Reads the `META-INF/katalyst/aot-contributor.properties` descriptors of the resolved runtime artifacts. */
-internal object ContributorDescriptors {
-    private const val DESCRIPTOR = "META-INF/katalyst/aot-contributor.properties"
-    private const val SUPPORTED_SPI = "1"
-
-    /** Companion coordinates (`group:artifact:version`) of every optional module whose descriptor this plugin understands. */
-    fun companions(runtime: Collection<File>): List<String> = runtime.asSequence()
-        .filter { it.isFile && it.name.endsWith(".jar") }
-        .mapNotNull { jar ->
-            runCatching {
-                ZipFile(jar).use { zip ->
-                    zip.getEntry(DESCRIPTOR)?.let { entry ->
-                        Properties().apply { zip.getInputStream(entry).use(::load) }
-                    }
-                }
-            }.getOrNull()
-        }
-        .filter { it.getProperty("spi") == SUPPORTED_SPI }
-        .mapNotNull { it.getProperty("companion")?.trim()?.takeIf(String::isNotEmpty) }
-        .distinct()
-        .sorted()
-        .toList()
+/** What the plan task of one `Test` task needs from the task, captured when the task is configured. */
+private class TestWiring {
+    lateinit var original: FileCollection
 }
+
+private fun wireTestPlans(target: Project, extension: KatalystAotExtension, state: SharedState) {
+    val sourceSets = target.extensions.findByType(SourceSetContainer::class.java) ?: return
+    val wirings = linkedMapOf<String, TestWiring>()
+    // The plan task of every test task known once the build script is evaluated is registered here (a task cannot
+    // be registered while another is being configured); the classpath is attached when the test task is configured.
+    for (name in target.tasks.withType(Test::class.java).names.toList()) {
+        registerTestPlan(target, extension, state, sourceSets, name, wirings.getOrPut(name, ::TestWiring))
+    }
+    target.tasks.withType(Test::class.java).configureEach { testTask ->
+        val wiring = wirings[testTask.name]
+        if (wiring == null) {
+            testTask.logger.warn("Katalyst AOT: '{}' was registered after the project was evaluated and has no boot plan; " +
+                "register test tasks while the build script is evaluated.", testTask.name)
+            return@configureEach
+        }
+        attachTestPlan(target, state, sourceSets, testTask, wiring)
+    }
+}
+
+private fun registerTestPlan(
+    target: Project, extension: KatalystAotExtension, state: SharedState, sourceSets: SourceSetContainer,
+    name: String, wiring: TestWiring,
+) {
+    val planDir = target.layout.buildDirectory.dir("generated/katalyst/aot/$name")
+    state.knownPlans.from(planDir)
+
+    // The project's own outputs split from the rest of the effective classpath: classes dirs are linked as the
+    // application, resource dirs and plan directories are neither application nor dependencies.
+    val testClasses = target.files(Callable { target.tasks.named(name, Test::class.java).get().testClassesDirs })
+    val ownClasses = Callable<Set<File>> {
+        sourceSets.flatMapTo(linkedSetOf()) { it.output.classesDirs.files } + testClasses.files
+    }
+    val ownOutputs = Callable<Set<File>> {
+        sourceSets.flatMapTo(linkedSetOf()) { it.output.files } + testClasses.files
+    }
+    val planDirectories = Callable<Set<File>> { state.knownPlans.files }
+    val classpath = target.files(Callable { wiring.original })
+    val application = target.files(Callable {
+        val own = ownClasses.call()
+        wiring.original.files.filter { it in own }
+    }).builtBy(classpath)
+    val externalFiles = Callable<List<File>> {
+        val own = ownOutputs.call() + planDirectories.call()
+        wiring.original.files.filter { it !in own }
+    }
+    val dependencies = target.files(externalFiles).builtBy(classpath)
+
+    val (contributors, companions) = companionsOf(
+        target, "katalystAot${name.capitalized()}Contributors", target.files(externalFiles),
+    )
+    target.tasks.register("katalystAot${name.capitalized()}", KatalystAotTask::class.java) { generator ->
+        // Configuring the test task captures its classpath and launcher.
+        val testTask = target.tasks.named(name, Test::class.java).get()
+        generator.group = "verification"
+        generator.description = "Links the Katalyst boot plan of the '$name' task's classpath."
+        generator.applicationClasses.from(application)
+        generator.runtimeArtifacts.from(dependencies)
+        generator.runtimeOrder.set(dependencies.elements.map { it.map { location -> location.asFile.name } })
+        generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
+        generator.contributorCoordinates.set(companions)
+        generator.useToolchain(testTask.javaLauncher)
+        generator.planDirectory.set(planDir)
+        generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-$name-graph.json"))
+        generator.rootsMode.set("UNION")
+        generator.scanPackages.set(extension.testScanPackages)
+        generator.scanPackages.unsetConvention()
+    }
+}
+
+private fun attachTestPlan(target: Project, state: SharedState, sourceSets: SourceSetContainer, testTask: Test, wiring: TestWiring) {
+    wiring.original = testTask.classpath
+    val plan = target.tasks.named("katalystAot${testTask.name.capitalized()}", KatalystAotTask::class.java)
+    val original = wiring.original
+    val own = Callable<Set<File>> {
+        sourceSets.flatMapTo(linkedSetOf<File>()) { it.output.files } + testTask.testClassesDirs.files
+    }
+    // The project's own outputs lead the classpath in their original order, then everything else in its original
+    // order. Only this task's plan is on it: no production plan and no plan of another task that was copied in.
+    val ownEntries = target.files(Callable { val outputs = own.call(); original.files.filter { it in outputs } }).builtBy(original)
+    val others = target.files(Callable {
+        val outputs = own.call() + state.knownPlans.files
+        original.files.filter { it !in outputs }
+    }).builtBy(original)
+    val classpath = target.files(plan.flatMap { it.planDirectory }) + ownEntries + others
+    testTask.classpath = classpath
+    testTask.systemProperty("katalyst.aot.test.plans", "true")
+    testTask.doFirst(RequireTestLayout(classpath))
+}
+
+internal const val STRICT_PROPERTY = "katalyst.aot.strict"
