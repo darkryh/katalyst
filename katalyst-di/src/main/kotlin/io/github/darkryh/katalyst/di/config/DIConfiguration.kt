@@ -1,6 +1,5 @@
 package io.github.darkryh.katalyst.di.config
 
-import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
@@ -163,22 +162,6 @@ fun bootstrapKatalystContainer(
     )
 }
 
-/** Bootstraps a test classpath independently of any production discovery plan. */
-@KatalystInternalApi
-fun bootstrapKatalystTestContainer(
-    databaseConfig: DatabaseConfig?,
-    scanPackages: Array<String>,
-    features: List<KatalystFeature>,
-    serverConfig: ServerConfiguration,
-    additionalModules: List<KatalystBeanModule>,
-    allowOverrides: Boolean,
-    schemaManagement: SchemaManagementOptions,
-    beanEngine: KatalystBeanEngine?,
-): KatalystContainer = bootstrapKatalystContainerInternal(
-    databaseConfig, scanPackages, features, serverConfig, additionalModules, allowOverrides,
-    schemaManagement, beanEngine, testing = true,
-)
-
 internal fun bootstrapKatalystContainerInternal(
     databaseConfig: DatabaseConfig?,
     scanPackages: Array<String>,
@@ -188,7 +171,6 @@ internal fun bootstrapKatalystContainerInternal(
     allowOverrides: Boolean = false,
     schemaManagement: SchemaManagementOptions,
     beanEngine: KatalystBeanEngine?,
-    testing: Boolean = false,
 ): KatalystContainer {
     val logger = LoggerFactory.getLogger("bootstrapKatalystContainer")
 
@@ -196,7 +178,7 @@ internal fun bootstrapKatalystContainerInternal(
     // that threw before completing never reaches shutdown, so entering a fresh boot with
     // leftovers from a previous (possibly failed) one must not be possible.
     resetBootScopedGlobals()
-    val aotPlan = LoadedPlan.select(scanPackages, testing)
+    val aotPlan = LoadedPlan.select(scanPackages)
 
     val selectedBeanEngine = KatalystBeanEngines.activate(
         beanEngine ?: error(

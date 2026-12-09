@@ -42,6 +42,10 @@ gradlePlugin {
             id = "io.github.darkryh.katalyst.conventions.scheduler"
             implementationClass = "io.github.darkryh.katalyst.buildlogic.SchedulerConventionPlugin"
         }
+        register("katalystTestPlans") {
+            id = "io.github.darkryh.katalyst.conventions.test-plans"
+            implementationClass = "io.github.darkryh.katalyst.buildlogic.TestPlansConventionPlugin"
+        }
         register("katalystTesting") {
             id = "io.github.darkryh.katalyst.conventions.testing"
             implementationClass = "io.github.darkryh.katalyst.buildlogic.TestingConventionPlugin"

@@ -6,10 +6,12 @@ import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.database.DatabaseFactory
 import io.github.darkryh.katalyst.di.config.KatalystDIOptions
+import io.github.darkryh.katalyst.di.config.bootstrapKatalystContainer
 import io.github.darkryh.katalyst.di.config.SchemaManagementOptions
 import io.github.darkryh.katalyst.di.config.SchemaPolicy
 import io.github.darkryh.katalyst.di.config.ServerConfiguration
 import io.github.darkryh.katalyst.di.config.ServerDeploymentConfiguration
+import io.github.darkryh.katalyst.di.feature.KatalystBeanEngine
 import io.github.darkryh.katalyst.di.feature.KatalystBeanModule
 import io.github.darkryh.katalyst.di.feature.KatalystFeature
 import io.github.darkryh.katalyst.di.feature.katalystBeanModule
@@ -357,26 +359,17 @@ private object KatalystTestBootstrap {
         serverConfig: ServerConfiguration,
         allowOverrides: Boolean,
         schemaManagement: SchemaManagementOptions,
-        beanEngine: Any?,
-    ): Any {
-        val methods = configurationClass.methods
-        val method = methods.singleOrNull {
-            it.name == "bootstrapKatalystTestContainer" && it.parameterTypes.size == 8
-        } ?: methods.single {
-            it.name == "bootstrapKatalystContainer" && it.parameterTypes.size == 8
-        }
-        return method.invokeUnwrapped(
-            null,
-            databaseConfig,
-            scanPackages,
-            features,
-            serverConfig,
-            emptyList<Any>(),
-            allowOverrides,
-            schemaManagement,
-            beanEngine,
-        )
-    }
+        beanEngine: KatalystBeanEngine?,
+    ): Any = bootstrapKatalystContainer(
+        databaseConfig = databaseConfig,
+        scanPackages = scanPackages,
+        features = features,
+        serverConfig = serverConfig,
+        additionalModules = emptyList(),
+        allowOverrides = allowOverrides,
+        schemaManagement = schemaManagement,
+        beanEngine = beanEngine,
+    )
 
     fun runPreStartInitializers(nativeContainer: Any) {
         invokeNativeContainerFunction("runPreStartInitializers", nativeContainer)

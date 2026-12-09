@@ -57,8 +57,11 @@ class ExactMemberInvocationTest {
 
     private fun classes() = File(javaClass.protectionDomain.codeSource.location.toURI())
 
+    /** The suite's own plan directory leads the test class path; it is linker output, never linker input. */
     private fun runtime(): List<File> = System.getProperty("java.class.path").split(File.pathSeparator)
-        .map(::File).filter { it.exists() && it.canonicalFile != classes().canonicalFile }
+        .map(::File).filter {
+            it.exists() && it.canonicalFile != classes().canonicalFile && !it.resolve(PlanFormat.RESOURCE).exists()
+        }
 
     private fun generate(name: String, root: String): File = work.resolve(name).also { output ->
         KatalystAotCompiler.generate(
@@ -69,7 +72,21 @@ class ExactMemberInvocationTest {
 
     private fun load(output: File): LoadedPlan {
         val data = output.resolve(PlanFormat.RESOURCE).inputStream().buffered().use { PlanFormat.read(DataInputStream(it)) }
-        return LoadedPlan(data, URLClassLoader(arrayOf(output.toURI().toURL()), javaClass.classLoader))
+        return LoadedPlan(data, GeneratedFirstLoader(output, javaClass.classLoader))
+    }
+
+    /**
+     * The suite's own plan directory is on the test class path and defines the same generated class names, so the
+     * plan under test must win for its generated classes instead of resolving to the parent's.
+     */
+    private class GeneratedFirstLoader(output: File, parent: ClassLoader) : URLClassLoader(arrayOf(output.toURI().toURL()), parent) {
+        override fun loadClass(name: String, resolve: Boolean): Class<*> {
+            val generated = name.startsWith(PlanFormat.GENERATED_PACKAGE + ".") || PlanFormat.ACCESS_HELPER_PREFIX in name
+            if (!generated) return super.loadClass(name, resolve)
+            return synchronized(getClassLoadingLock(name)) {
+                (findLoadedClass(name) ?: findClass(name)).also { if (resolve) resolveClass(it) }
+            }
+        }
     }
 
     private fun construct(plan: LoadedPlan, type: KClass<*>, container: KatalystContainer): Any {
