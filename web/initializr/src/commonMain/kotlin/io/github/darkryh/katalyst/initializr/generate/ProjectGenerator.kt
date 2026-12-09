@@ -18,8 +18,7 @@ import io.github.darkryh.katalyst.initializr.template.TemplateFile
 object ProjectGenerator {
     fun generate(config: ProjectConfig): List<TemplateFile> {
         val replacements =
-            listOf(
-                // `{{D}}` first so a literal '$' it introduces can never be re-matched by another token.
+            mapOf(
                 "{{D}}" to "$",
                 "{{PROJECT_NAME}}" to config.projectName,
                 "{{GROUP_ID}}" to config.groupId,
@@ -29,17 +28,12 @@ object ProjectGenerator {
                 "{{APP_VERSION}}" to config.appVersion,
                 "{{KATALYST_VERSION}}" to StarterTemplate.KATALYST_VERSION,
                 "{{KOTLIN_VERSION}}" to StarterTemplate.KOTLIN_VERSION,
+                "{{KTOR_VERSION}}" to StarterTemplate.KTOR_VERSION,
                 "{{GRADLE_VERSION}}" to StarterTemplate.GRADLE_VERSION,
                 "{{JVM}}" to StarterTemplate.JVM_TARGET,
             )
 
-        fun substitute(text: String): String {
-            var result = text
-            for ((token, value) in replacements) {
-                result = result.replace(token, value)
-            }
-            return result
-        }
+        fun substitute(text: String): String = token.replace(text) { replacements.getValue(it.value) }
 
         return StarterTemplate.files(config).map { file ->
             TemplateFile(
@@ -52,4 +46,6 @@ object ProjectGenerator {
 
     /** Conventional download name for the generated archive, derived from the artifact id. */
     fun zipName(config: ProjectConfig): String = "${config.artifactId}.zip"
+
+    private val token = Regex("""\{\{[A-Z_]+\}\}""")
 }

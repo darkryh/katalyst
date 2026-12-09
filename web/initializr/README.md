@@ -2,8 +2,8 @@
 
 A browser-based project generator for **Katalyst**, written entirely in Kotlin (Kotlin/Wasm + Compose
 Multiplatform) and served as static files from the same GitHub Pages site as the docs
-(`/new/`). Pick a name, package and version, choose an engine and toggle the feature starters →
-download a ready-to-run Katalyst service, zipped **entirely in the browser**. There is no backend.
+(`/new/`). Pick a name, package and version, choose an engine and toggle the feature starters.
+The browser assembles and downloads the project ZIP.
 
 ## What it generates
 
@@ -13,16 +13,20 @@ demonstrator:
 
 | Selection | Adds to the download |
 |---|---|
-| **engine** (netty / jetty / cio) | the engine starter + `engine(…Server)` |
+| **always** | `starter-web`, a `/health` route, YAML config with dev/staging/prod overlays, a route smoke test |
+| **web engine** (netty / jetty / cio — pick one) | the engine starter and `engine(…Server)` |
 | **persistence** | `starter-persistence`, `database { fromConfiguration() }`, a `Note` table/entity/repository/route |
-| **migrations** *(needs persistence)* | `starter-migrations`, `enableMigrations()`, `V1CreateNotes` |
+| **migrations** *(needs persistence)* | `starter-migrations` and `V1CreateNotes`, a checksummed SQL migration that owns the schema |
 | **scheduler** | `starter-scheduler`, `enableScheduler()`, a `HeartbeatTask` |
 | **websockets** | `starter-websockets`, `enableWebSockets()`, a `NotificationSocketRoutes` |
 | **observability** | `starter-observability` **+ an executable `run.sh`** + a TUI-aware `logback.xml` |
 
-`run.sh` is gated on observability on purpose: it installs a native launcher with `installDist` and
-execs it into a real TTY, which is what makes the embedded Katalyst TUI inspector render — the whole
-point of the observability starter.
+Each project includes a route smoke
+test, the Gradle wrapper distribution pin and YAML overlays for `dev`, `staging` and `prod`.
+The Katalyst plugin links an AOT boot plan for both the application and its tests. The launcher uses
+JDK 25, compact object headers and native access. HotSpot cache training is available as a separate
+Gradle task. With observability selected, `run.sh` starts the installed launcher in the current
+terminal and supports `--attach` and `--doctor`.
 
 ## Architecture
 
@@ -33,13 +37,12 @@ web/initializr/                     standalone Gradle build (NOT in the root set
     template/     StarterTemplate (feature-aware, placeholdered)                         the app, as data
     generate/     ProjectGenerator ({{TOKEN}} + {{D}}->$ substitution)
     zip/          Crc32, ZipArchive (STORED, 0755 for run.sh), Base64                    pure-Kotlin zipping
-  src/commonTest/kotlin/            GenerationTest, ModelTest                            run on the JVM
+  src/commonTest/kotlin/            GenerationTest, CapabilityTest, ModelTest            JVM and Wasm browser tests
   src/wasmJsMain/kotlin/.../
     Main.kt                         ComposeViewport entry
     ui/Theme.kt                     the indigo palette (light + dark), twin of the docs' Material scheme
-    ui/WiringGraph.kt               the live Compose-Canvas dependency graph
-    ui/ConfigurePanels.kt           identity + validation strip + advanced, engine, presets, feature cards
-    ui/Assembly.kt                  the graph + tabs + live code/tree preview
+    ui/ConfigurePanels.kt           identity, validation, engine and capability controls
+    ui/Assembly.kt                  live code and file tree previews
     ui/InitializrApp.kt             top bar, two-pane console, action bar, generate→zip→download
     platform/Download.kt            the ONLY browser interop (data-URL anchor download)
 ```
@@ -52,9 +55,8 @@ web/initializr/                     standalone Gradle build (NOT in the root set
   executable).
 - **Pure core, thin shell.** Generation, substitution, zipping and Base64 are all `commonMain` and
   tested on the JVM. The browser layer is a single anchor-click in `Download.kt`.
-- **Katalyst's own identity.** An indigo *assembly console* (not a terminal): a live **wiring graph**
-  showing exactly what Katalyst discovers and injects at boot, with **fail-fast validation** surfaced
-  as you type — the same discipline the framework applies at startup.
+- **Live preview.** The form validates project coordinates as you type and shows the files that will
+  be included in the ZIP.
 - **Standalone build.** Not in the root `settings.gradle.kts`, so a plain `./gradlew build` of the
   library never resolves the Compose/Wasm toolchain.
 

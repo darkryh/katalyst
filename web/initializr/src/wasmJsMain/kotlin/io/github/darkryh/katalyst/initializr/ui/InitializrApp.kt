@@ -103,8 +103,7 @@ fun InitializrApp() {
                     Text("What are you building?", color = p.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold, lineHeight = 37.sp)
                     VGap(8)
                     Text(
-                        "Name your service and pick what it should do. Katalyst wires the rest — no annotations, " +
-                            "one bootstrap block, fail-fast at startup.",
+                        "Name your service and pick its capabilities. Gradle links your service's boot plan at build time.",
                         color = p.ink2,
                         fontSize = 15.5.sp,
                         lineHeight = 23.sp,

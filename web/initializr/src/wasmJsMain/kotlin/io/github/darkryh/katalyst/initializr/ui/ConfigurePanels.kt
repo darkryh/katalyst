@@ -105,7 +105,11 @@ private fun capIcon(capability: Capability): IconSpec = when (capability) {
 @Composable
 fun EnginePanel(selected: Engine, onSelect: (Engine) -> Unit) {
     val p = palette()
-    Panel(icon = KIcons.ServerPanel, title = "Server engine", sub = "pick exactly one") {
+    Panel(
+        icon = KIcons.ServerPanel,
+        title = "Server engine",
+        sub = "pick exactly one",
+    ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Engine.entries.forEach { engine ->
                 val on = engine == selected
@@ -139,7 +143,7 @@ private fun engineName(engine: Engine): String = if (engine == Engine.CIO) "CIO"
 @Composable
 fun StartersPanel(selection: FeatureSelection, onSelection: (FeatureSelection) -> Unit) {
     Panel(icon = KIcons.Sliders, title = "Starters", sub = "stay in sync with the cards above") {
-        val persistenceOn = Feature.PERSISTENCE in selection.features
+        val persistenceOn = selection.isEnabled(Feature.PERSISTENCE)
         StarterRow(
             title = "Persistence",
             desc = featureDesc(Feature.PERSISTENCE),
@@ -290,12 +294,12 @@ fun ToolchainPanel(katalystVersion: String) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Chip("Katalyst", katalystVersion)
             Chip("JDK", StarterTemplate.JVM_TARGET)
-            Chip("Kotlin", "2.5.0")
+            Chip("Kotlin", StarterTemplate.KOTLIN_VERSION)
         }
         VGap(9)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Chip("Ktor", "3.6.2")
-            Chip("Gradle", "9.5.1")
+            Chip("Ktor", StarterTemplate.KTOR_VERSION)
+            Chip("Gradle", StarterTemplate.GRADLE_VERSION)
         }
     }
 }

@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import java.util.Properties
 
 plugins {
     kotlin("multiplatform") version "2.5.0"
@@ -12,17 +13,22 @@ version = "1.0.0-SNAPSHOT"
 // Single source of truth for the Katalyst artifact version the generator pins into new projects (and
 // shows in the header). Overridden at release time by the Pages workflow (`-PkatalystVersion=<tag>`)
 // so the published site tracks whatever release was just cut — alpha, beta, rc or stable. Falls back
-// to the current line for local and non-release builds.
-val katalystVersion: String =
-    (findProperty("katalystVersion") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0-beta06"
+// to the library's release property in this checkout, or the baseline when built on its own.
+val libraryVersion = providers.fileContents(layout.projectDirectory.file("../../gradle.properties")).asText.map { contents ->
+    Properties().apply { load(contents.reader()) }.getProperty("katalystVersion")
+}
+val katalystVersion = providers.gradleProperty("katalystVersion")
+    .filter { it.isNotBlank() }
+    .orElse(libraryVersion)
+    .orElse("1.0.0-beta06")
 
 // Emits BuildInfo.KATALYST_VERSION into commonMain so StarterTemplate reads the injected value.
 val generateInitializrBuildInfo = tasks.register("generateInitializrBuildInfo") {
     val outputDir = layout.buildDirectory.dir("generated/initializr/kotlin")
-    val version = katalystVersion
-    inputs.property("katalystVersion", version)
+    inputs.property("katalystVersion", katalystVersion)
     outputs.dir(outputDir)
     doLast {
+        val version = katalystVersion.get()
         val file =
             outputDir.get().file("io/github/darkryh/katalyst/initializr/template/BuildInfo.kt").asFile
         file.parentFile.mkdirs()

@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.initializr.template
 
+import io.github.darkryh.katalyst.initializr.model.Engine
 import io.github.darkryh.katalyst.initializr.model.Feature
 import io.github.darkryh.katalyst.initializr.model.FeatureSelection
 import io.github.darkryh.katalyst.initializr.model.ProjectConfig
@@ -17,7 +18,7 @@ import io.github.darkryh.katalyst.initializr.model.ProjectConfig
  *
  * ### Tokens left for the generator
  * `{{PROJECT_NAME}}` `{{GROUP_ID}}` `{{ARTIFACT_ID}}` `{{PACKAGE}}` `{{PACKAGE_PATH}}`
- * `{{APP_VERSION}}` `{{KATALYST_VERSION}}` `{{KOTLIN_VERSION}}` `{{GRADLE_VERSION}}` `{{JVM}}`
+ * `{{APP_VERSION}}` `{{KATALYST_VERSION}}` `{{KOTLIN_VERSION}}` `{{KTOR_VERSION}}` `{{GRADLE_VERSION}}` `{{JVM}}`
  * and `{{D}}` — a literal `$` (so bash/YAML `${...}` and Kotlin templates stay readable here).
  */
 object StarterTemplate {
@@ -26,6 +27,9 @@ object StarterTemplate {
 
     /** Kotlin version for the generated project — kept in lockstep with the library's own. */
     const val KOTLIN_VERSION: String = "2.5.0"
+
+    /** Ktor version shown in the toolchain preview — kept in lockstep with the library's own. */
+    const val KTOR_VERSION: String = "3.6.2"
 
     /** Gradle version the generated wrapper targets (used in the run.sh bootstrap hint). */
     const val GRADLE_VERSION: String = "9.9.3"
@@ -41,13 +45,19 @@ object StarterTemplate {
         return buildList {
             add(TemplateFile("settings.gradle.kts", SETTINGS_GRADLE))
             add(TemplateFile("gradle.properties", GRADLE_PROPERTIES))
+            add(TemplateFile("gradle/wrapper/gradle-wrapper.properties", WRAPPER_PROPERTIES))
             add(TemplateFile("build.gradle.kts", buildGradle(sel)))
             add(TemplateFile(".gitignore", GITIGNORE))
             add(TemplateFile("README.md", readme(sel)))
-            add(TemplateFile("src/main/resources/application.yaml", applicationYaml(sel)))
+            add(TemplateFile("src/main/resources/application.yaml", StarterConfiguration.base(sel)))
+            add(TemplateFile("src/main/resources/application-dev.yaml", StarterConfiguration.dev))
+            add(TemplateFile("src/main/resources/application-staging.yaml", StarterConfiguration.staging(sel)))
+            add(TemplateFile("src/main/resources/application-prod.yaml", StarterConfiguration.prod(sel)))
             add(TemplateFile("src/main/resources/logback.xml", LOGBACK_XML))
             add(TemplateFile("$PKG/Application.kt", applicationKt(sel)))
+            add(TemplateFile("$PKG/config/HttpConfig.kt", HTTP_CONFIG))
             add(TemplateFile("$PKG/routes/HealthCheckRoutes.kt", HEALTH_ROUTES))
+            add(TemplateFile("src/test/kotlin/{{PACKAGE_PATH}}/StarterRoutesTest.kt", starterRoutesTest(sel)))
 
             if (sel.isEnabled(Feature.PERSISTENCE)) {
                 add(TemplateFile("$PKG/domain/Note.kt", NOTE))
@@ -85,8 +95,7 @@ object StarterTemplate {
     private fun buildGradle(sel: FeatureSelection): String =
         buildList {
             add("plugins {")
-            add("    // The single Katalyst plugin applies Kotlin JVM, kotlinx.serialization and the")
-            add("    // application plugin. Every version resolves from the BOM below.")
+            add("    // Applies Kotlin JVM, serialization and application, and links the boot and test plans.")
             add("    id(\"io.github.darkryh.katalyst\") version \"{{KATALYST_VERSION}}\"")
             add("}")
             add("")
@@ -95,17 +104,20 @@ object StarterTemplate {
             add("")
             add("application { mainClass = \"{{PACKAGE}}.ApplicationKt\" }")
             add("")
-            add("// Only katalyst-* artifacts — Ktor, Exposed, Koin and serialization arrive transitively")
-            add("// through the starters. The engine is chosen by exactly one katalyst-starter-engine-*.")
+            add("// The linker infers scanPackages from Application.kt. The plugin sets the Java {{JVM}} toolchain.")
+            add("// Installed launchers enable compact object headers and native access by default.")
+            add("katalyst {")
+            add("    aotCache {")
+            add("        // Adds the optional HotSpot cache launcher support. Training is a separate task.")
+            add("        enabled.set(true)")
+            add("    }")
+            add("}")
+            add("")
             add("dependencies {")
             add("    implementation(platform(\"io.github.darkryh.katalyst:katalyst-bom:{{KATALYST_VERSION}}\"))")
             add(dep("katalyst-starter-web"))
             add(dep(sel.engine.starter))
-            if (sel.isEnabled(Feature.PERSISTENCE)) add(dep("katalyst-starter-persistence"))
-            if (sel.isEnabled(Feature.MIGRATIONS)) add(dep("katalyst-starter-migrations"))
-            if (sel.isEnabled(Feature.SCHEDULER)) add(dep("katalyst-starter-scheduler"))
-            if (sel.isEnabled(Feature.WEBSOCKETS)) add(dep("katalyst-starter-websockets"))
-            if (sel.isEnabled(Feature.OBSERVABILITY)) add(dep("katalyst-starter-observability"))
+            sel.enabled.forEach { add(dep(it.starter)) }
             add("    testImplementation(\"io.github.darkryh.katalyst:katalyst-starter-test\")")
             add("}")
             add("")
@@ -115,17 +127,28 @@ object StarterTemplate {
         }.joinToString("\n") + "\n"
 
     private fun applicationKt(sel: FeatureSelection): String {
+        val migrations = sel.isEnabled(Feature.MIGRATIONS)
+        val sockets = sel.isEnabled(Feature.WEBSOCKETS)
         val imports =
             buildList {
                 add("io.github.darkryh.katalyst.config.yaml.enableYamlConfiguration")
+                if (migrations || sockets) add("io.github.darkryh.katalyst.config.yaml.YamlConfigurationSource")
                 add("io.github.darkryh.katalyst.di.feature.enableServerTuning")
                 add("io.github.darkryh.katalyst.di.feature.enableEvents")
                 add("io.github.darkryh.katalyst.di.katalystApplication")
                 add("io.github.darkryh.katalyst.koin.KoinBeanEngine")
                 add(sel.engine.importFqn)
-                if (sel.isEnabled(Feature.MIGRATIONS)) add("io.github.darkryh.katalyst.migrations.extensions.enableMigrations")
+                if (migrations) {
+                    add("io.github.darkryh.katalyst.config.provider.requiredString")
+                    add("io.github.darkryh.katalyst.migrations.feature.MigrationFeature")
+                    add("io.github.darkryh.katalyst.migrations.options.MigrationOptions")
+                }
                 if (sel.isEnabled(Feature.SCHEDULER)) add("io.github.darkryh.katalyst.scheduler.enableScheduler")
-                if (sel.isEnabled(Feature.WEBSOCKETS)) add("io.github.darkryh.katalyst.websockets.enableWebSockets")
+                if (sockets) {
+                    add("io.github.darkryh.katalyst.config.provider.requiredLong")
+                    add("io.github.darkryh.katalyst.websockets.enableWebSockets")
+                    add("kotlin.time.Duration.Companion.seconds")
+                }
             }.sorted()
 
         return buildList {
@@ -134,26 +157,35 @@ object StarterTemplate {
             imports.forEach { add("import $it") }
             add("")
             add("/**")
-            add(" * Application entry point. One `katalystApplication { }` block declares the engine, the DI")
-            add(" * adapter, the config source, the database, the scanned packages and the feature toggles.")
-            add(" * Services, repositories, routes, event handlers and scheduled jobs under `{{PACKAGE}}` are")
-            add(" * discovered, validated, ordered and injected at startup — no annotations, no module files.")
-            add(" *")
-            add(" * Select a config profile with the KATALYST_PROFILE env var (dev | staging | prod).")
+            add(" * Boots with the plan linked by Gradle from the components under `{{PACKAGE}}`.")
+            add(" * Set KATALYST_PROFILE to dev, staging or prod to overlay application.yaml.")
             add(" */")
             add("fun main(args: Array<String>) = katalystApplication(args) {")
             add("    engine(${sel.engine.serverObject})")
             add("    beanEngine(KoinBeanEngine)")
             add("")
+            if (migrations || sockets) {
+                add("    val source = YamlConfigurationSource()")
+                add("")
+            }
             add("    features {")
             // enableYamlConfiguration() installs the config source synchronously here, so it must
             // precede database { fromConfiguration() } (which reads database.* from it).
-            add("        enableYamlConfiguration()")
+            add(if (migrations || sockets) "        enableYamlConfiguration(source)" else "        enableYamlConfiguration()")
             add("        enableServerTuning()")
             add("        enableEvents()")
-            if (sel.isEnabled(Feature.MIGRATIONS)) add("        enableMigrations()")
+            if (migrations) {
+                add("        feature(MigrationFeature(MigrationOptions(")
+                add("            schemaTable = source.requiredString(\"starter.migrations.schema-table\"),")
+                add("        )))")
+            }
             if (sel.isEnabled(Feature.SCHEDULER)) add("        enableScheduler()")
-            if (sel.isEnabled(Feature.WEBSOCKETS)) add("        enableWebSockets()")
+            if (sockets) {
+                add("        enableWebSockets {")
+                add("            timeout = source.requiredLong(\"starter.websockets.timeout-seconds\").seconds")
+                add("            maxFrameSize = source.requiredLong(\"starter.websockets.max-frame-bytes\")")
+                add("        }")
+            }
             add("    }")
             if (sel.isEnabled(Feature.PERSISTENCE)) {
                 add("")
@@ -161,102 +193,152 @@ object StarterTemplate {
             }
             add("")
             add("    scanPackages(\"{{PACKAGE}}\")")
-            if (sel.isEnabled(Feature.PERSISTENCE)) add("    schema { createMissing() }")
+            if (sel.isEnabled(Feature.PERSISTENCE)) {
+                add(if (migrations) "    schema { none() } // Migrations manage the schema." else "    schema { createMissing() }")
+            }
             add("}")
         }.joinToString("\n") + "\n"
     }
 
-    private fun applicationYaml(sel: FeatureSelection): String =
-        buildList {
-            add("# {{PROJECT_NAME}} — base configuration.")
-            add("# Committed to git: public defaults + structure. Secrets come from environment variables.")
-            add("ktor:")
-            add("  deployment:")
-            add("    host: {{D}}{SERVER_HOST:0.0.0.0}")
-            add("    port: {{D}}{SERVER_PORT:8080}")
-            add("    shutdownGracePeriod: {{D}}{SHUTDOWN_GRACE_PERIOD:1000}")
-            add("    shutdownTimeout: {{D}}{SHUTDOWN_TIMEOUT:5000}")
-            if (sel.isEnabled(Feature.PERSISTENCE)) {
-                add("")
-                add("# Database — env vars fill secrets. schema { createMissing() } creates the mapped")
-                add("# tables on first run; switch to validateOnStartup() / none() for stricter control.")
-                add("database:")
-                add("  url: {{D}}{DB_URL:jdbc:postgresql://localhost:5432/postgres}")
-                add("  username: {{D}}{DB_USERNAME:postgres}")
-                add("  password: {{D}}{DB_PASSWORD:}")
-                add("  driver: {{D}}{DB_DRIVER:org.postgresql.Driver}")
-                add("  pool:")
-                add("    maxSize: {{D}}{DB_MAX_POOL:10}")
-                add("    minIdle: {{D}}{DB_MIN_IDLE:1}")
-            }
+    private fun starterRoutesTest(sel: FeatureSelection): String = buildList {
+        add("package {{PACKAGE}}")
+        add("")
+        if (sel.isEnabled(Feature.MIGRATIONS)) {
+            add("import io.github.darkryh.katalyst.di.config.SchemaPolicy")
+            add("import io.github.darkryh.katalyst.migrations.feature.MigrationFeature")
+            add("import io.github.darkryh.katalyst.migrations.options.MigrationOptions")
+        }
+        add("import io.github.darkryh.katalyst.testing.ktor.katalystTestApplication")
+        add("import io.ktor.client.request.get")
+        if (sel.isEnabled(Feature.PERSISTENCE)) {
+            add("import io.ktor.client.request.post")
+            add("import io.ktor.client.request.setBody")
+        }
+        add("import io.ktor.client.statement.bodyAsText")
+        if (sel.isEnabled(Feature.PERSISTENCE)) add("import io.ktor.http.ContentType")
+        add("import io.ktor.http.HttpStatusCode")
+        if (sel.isEnabled(Feature.PERSISTENCE)) add("import io.ktor.http.contentType")
+        add("import io.ktor.server.testing.ApplicationTestBuilder")
+        add("import kotlin.test.Test")
+        add("import kotlin.test.assertEquals")
+        if (sel.isEnabled(Feature.PERSISTENCE)) add("import kotlin.test.assertContains")
+        add("")
+        add("class StarterRoutesTest {")
+        add("    @Test")
+        add("    fun healthRouteIsLinked() = withStarter {")
+        add("        val response = client.get(\"/health\")")
+        add("        assertEquals(HttpStatusCode.OK, response.status)")
+        add("        assertEquals(\"{\\\"status\\\":\\\"UP\\\"}\", response.bodyAsText())")
+        add("    }")
+        if (sel.isEnabled(Feature.PERSISTENCE)) {
             add("")
-            add("app:")
-            add("  environment: {{D}}{APP_ENVIRONMENT:development}")
-        }.joinToString("\n") + "\n"
+            add("    @Test")
+            add("    fun savesAndListsNotes() = withStarter {")
+            add("        val response = client.post(\"/api/notes\") {")
+            add("            contentType(ContentType.Application.Json)")
+            add("            setBody(\"{\\\"title\\\":\\\"Hello, Katalyst\\\"}\")")
+            add("        }")
+            add("        assertEquals(HttpStatusCode.Created, response.status)")
+            add("        assertContains(client.get(\"/api/notes\").bodyAsText(), \"Hello, Katalyst\")")
+            add("    }")
+        }
+        add("")
+        add("    private fun withStarter(test: suspend ApplicationTestBuilder.() -> Unit) =")
+        add("        katalystTestApplication(configureEnvironment = {")
+        add("            scan(\"{{PACKAGE}}\")")
+        if (sel.isEnabled(Feature.SCHEDULER)) {
+            add("            config(\"starter.heartbeat.interval-seconds\", 30L)")
+        } else {
+            add("            disableScheduler()")
+        }
+        if (sel.isEnabled(Feature.MIGRATIONS)) {
+            add("            schema(SchemaPolicy.NONE)")
+            add("            feature(MigrationFeature(MigrationOptions()))")
+        }
+        add("        }) { test() }")
+        add("}")
+    }.joinToString("\n") + "\n"
 
-    private fun readme(sel: FeatureSelection): String =
-        buildList {
-            add("# {{PROJECT_NAME}}")
+    private fun readme(sel: FeatureSelection): String = buildList {
+        add("# {{PROJECT_NAME}}")
+        add("")
+        add("## Build and run")
+        add("")
+        add("Use JDK {{JVM}}. The Katalyst plugin supplies Kotlin {{KOTLIN_VERSION}}, the Java toolchain")
+        add("and the build-time AOT linker. Katalyst boots from the packaged application plan.")
+        add("Gradle links a separate plan for the test classpath.")
+        add("")
+        add("Bootstrap the wrapper once with a local Gradle installation. The ZIP includes its")
+        add("distribution pin. Gradle generates the executable scripts and wrapper JAR.")
+        add("")
+        add("```bash")
+        add("gradle wrapper --gradle-version {{GRADLE_VERSION}}")
+        add("./gradlew build")
+        if (sel.isEnabled(Feature.OBSERVABILITY)) {
+            add("./run.sh")
+        } else {
+            add("./gradlew installDist")
+            add("./build/install/{{ARTIFACT_ID}}/bin/{{ARTIFACT_ID}}")
+        }
+        add("```")
+        add("")
+        add("Use `./gradlew run` for an IDE Gradle run configuration. The installed launcher enables")
+        add("compact object headers and native access on JDK {{JVM}}.")
+        add("")
+        add("To train the optional HotSpot cache, run `./gradlew trainKatalystAotCache` with an isolated")
+        add("configuration and a free server port. For persistence, use a disposable training database.")
+        add("The installed launcher loads `aot-cache/app.aot` when present.")
+        add("")
+        add("## Configuration")
+        add("")
+        add("Set `KATALYST_PROFILE` to `dev`, `staging` or `prod` to overlay `application.yaml` with")
+        add("`application-<profile>.yaml`. Values such as `{{D}}{SERVER_PORT:8080}` can be overridden")
+        add("through the environment. The base profile listens on `127.0.0.1:8080`.")
+        if (sel.isEnabled(Feature.PERSISTENCE)) {
             add("")
-            add("A backend service built with [Katalyst](https://github.com/darkryh/katalyst) — convention-driven")
-            add("Kotlin + Ktor, Spring Boot's developer experience the Kotlin way.")
+            add("The base and dev profiles use an in-memory H2 database. The data resets on restart.")
+            add("Set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` for staging and production. They")
+            add("default to the PostgreSQL driver. To change drivers, set `DB_DRIVER`.")
+        }
+        if (sel.isEnabled(Feature.OBSERVABILITY)) {
             add("")
-            add("## Run it")
+            add("## Inspector")
             add("")
-            add("Use JDK {{JVM}} to build and run the application.")
+            add("Run `./run.sh` in a terminal to open the embedded inspector. `/exit` closes the inspector")
+            add("and leaves the service running. `/shutdown` or two Ctrl+C presses stop the service.")
+            add("Headless launches use plain logs. Use `./run.sh --attach` to connect from another")
+            add("terminal or `./run.sh --doctor` to check discovery and attach without a terminal.")
             add("")
-            if (sel.isEnabled(Feature.OBSERVABILITY)) {
-                add("A terminal UI needs a real TTY, so launch with the bundled `run.sh`: it installs a native")
-                add("launcher with `installDist` and execs it directly. Run it from a **real terminal**")
-                add("(Terminal.app, iTerm, the IntelliJ Terminal tab, or ssh) and the embedded **Katalyst TUI")
-                add("inspector** takes over as the default developer view — live telemetry for routing, persistence,")
-                add("transactions, scheduler, events and websockets. Double `Ctrl+C` quits it and stops the service.")
-                add("Without a TTY (piped output, an IDE Run window, `journalctl`) it falls back to plain logs.")
-                add("(Don't use `./gradlew run` — Gradle captures stdin/stdout and garbles the dashboard.)")
-                add("")
-                add("This starter does not bundle the Gradle wrapper jar. Generate it once (needs a local Gradle —")
-                add("`brew install gradle` or `sdk install gradle`), then run:")
-                add("")
-                add("```bash")
-                add("gradle wrapper --gradle-version {{GRADLE_VERSION}}")
-                add("./run.sh")
-                add("```")
-                add("")
-                add("Opt out of the inspector: `KATALYST_TUI_ENABLED=false ./run.sh`.")
-            } else {
-                add("Build a native launcher and run it:")
-                add("")
-                add("```bash")
-                add("gradle wrapper --gradle-version {{GRADLE_VERSION}}   # once — the wrapper jar isn't bundled")
-                add("./gradlew installDist")
-                add("./build/install/{{ARTIFACT_ID}}/bin/{{ARTIFACT_ID}}")
-                add("```")
-                add("")
-                add("Select a config profile with `KATALYST_PROFILE=dev` (dev | staging | prod).")
-            }
+            add("| Environment variable | JVM property | Default |")
+            add("| --- | --- | --- |")
+            add("| `KATALYST_TUI_ENABLED` | `katalyst.tui.enabled` | `true` |")
+            add("| `KATALYST_TELEMETRY_ENABLED` | `katalyst.telemetry.enabled` | `true` |")
+            add("| `KATALYST_TELEMETRY_HOST` | `katalyst.telemetry.host` | `127.0.0.1` (loopback only) |")
+            add("| `KATALYST_TELEMETRY_PORT` | `katalyst.telemetry.port` | `0` (OS-assigned) |")
+            add("| `KATALYST_TELEMETRY_MEMORY_BUDGET_BYTES` | `katalyst.telemetry.memoryBudgetBytes` | `12582912` |")
+            add("| `KATALYST_TELEMETRY_SPILL` | `katalyst.telemetry.spill` | `false` |")
+            add("| `KATALYST_TELEMETRY_QUIET` | `katalyst.telemetry.quiet` | `false` |")
+            add("| `KATALYST_TELEMETRY_SHUTDOWN_CONTROL` | `katalyst.telemetry.shutdownControl` | `true` |")
             add("")
-            add("## Endpoints")
+            add("JVM properties take precedence over environment variables. The launcher's `JAVA_OPTS`")
+            add("accepts `-D` flags. Descriptors are stored in `~/.katalyst/run` by default or")
+            add("`{{D}}XDG_STATE_HOME/katalyst/run` when `XDG_STATE_HOME` is set.")
+        }
+        add("")
+        add("## Endpoints")
+        add("")
+        add("- `GET /health` returns the service status.")
+        if (sel.isEnabled(Feature.PERSISTENCE)) {
+            add("- `GET /api/notes` lists notes. `POST /api/notes` accepts a JSON body with a `title`.")
+        }
+        if (sel.isEnabled(Feature.WEBSOCKETS)) {
+            add("- `WS /ws/notifications` sends a welcome message and answers `ping` with `pong`.")
+        }
+        if (sel.isEnabled(Feature.SCHEDULER)) {
             add("")
-            add("- `GET /health` — liveness check")
-            if (sel.isEnabled(Feature.PERSISTENCE)) add("- `GET /api/notes` · `POST /api/notes` — a sample persisted resource")
-            if (sel.isEnabled(Feature.WEBSOCKETS)) add("- `WS /ws/notifications` — a sample socket (send `ping`, receive `pong`)")
-            add("")
-            add("## Project layout")
-            add("")
-            add("```")
-            add("build.gradle.kts                       the Katalyst plugin + starters (Maven Central)")
-            add("src/main/resources/application.yaml    configuration (env-var overridable)")
-            add("src/main/kotlin/{{PACKAGE_PATH}}/")
-            add("  Application.kt                       the one katalystApplication { } bootstrap block")
-            add("  routes/HealthCheckRoutes.kt          an auto-discovered route")
-            add("```")
-            add("")
-            add("Add a component by implementing an interface (`Service`, `CrudRepository`, `EventHandler`, …)")
-            add("under `{{PACKAGE}}` — Katalyst discovers, validates and injects it at startup. No annotations,")
-            add("no module files.")
-            add("")
-            add("Generated with the Katalyst initializr.")
-        }.joinToString("\n") + "\n"
+            add("The sample heartbeat logs at the interval set by `HEARTBEAT_INTERVAL_SECONDS`.")
+        }
+    }.joinToString("\n") + "\n"
 
     // ---------------------------------------------------------------------------------------------
     // Static files
@@ -271,7 +353,26 @@ object StarterTemplate {
             }
         }
 
+        dependencyResolutionManagement {
+            repositories {
+                mavenCentral()
+                // The observability starter uses AndroidX artifacts through Compose.
+                google()
+            }
+        }
+
         rootProject.name = "{{ARTIFACT_ID}}"
+        """.trimIndent() + "\n"
+
+    private val WRAPPER_PROPERTIES =
+        """
+        distributionBase=GRADLE_USER_HOME
+        distributionPath=wrapper/dists
+        distributionUrl=https\://services.gradle.org/distributions/gradle-{{GRADLE_VERSION}}-bin.zip
+        networkTimeout=10000
+        validateDistributionUrl=true
+        zipStoreBase=GRADLE_USER_HOME
+        zipStorePath=wrapper/dists
         """.trimIndent() + "\n"
 
     private val GRADLE_PROPERTIES =
@@ -291,10 +392,6 @@ object StarterTemplate {
         .DS_Store
         """.trimIndent() + "\n"
 
-    // Root logger inheritance matters: the embedded TUI inspector silences the console by raising the
-    // ROOT logger to WARN when it takes over the terminal. A logger pinned to an explicit level keeps
-    // printing over the dashboard — so pin a level only to quiet a noisy library (below), or briefly
-    // while debugging.
     private val LOGBACK_XML =
         """
         <configuration>
@@ -307,10 +404,27 @@ object StarterTemplate {
                 </encoder>
             </appender>
 
+            <!-- Loggers inherit the root level so the embedded inspector can quiet the console. -->
             <root level="{{D}}{ROOT_LOG_LEVEL}">
                 <appender-ref ref="STDOUT"/>
             </root>
         </configuration>
+        """.trimIndent() + "\n"
+
+    private val HTTP_CONFIG =
+        """
+        package {{PACKAGE}}.config
+
+        import io.github.darkryh.katalyst.ktor.middleware.katalystMiddleware
+        import io.ktor.serialization.kotlinx.json.json
+        import io.ktor.server.application.Application
+        import io.ktor.server.application.install
+        import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+
+        /** Configures JSON for the HTTP routes. The linker includes this middleware in the boot plan. */
+        fun Application.httpConfig() = katalystMiddleware {
+            install(ContentNegotiation) { json() }
+        }
         """.trimIndent() + "\n"
 
     private val HEALTH_ROUTES =
@@ -328,8 +442,7 @@ object StarterTemplate {
         data class HealthStatus(val status: String)
 
         /**
-         * Auto-discovered by Katalyst — a route is any `Route` extension function using the
-         * `katalystRouting { }` DSL. No manual registration.
+         * The linker adds this route to the boot plan from the `katalystRouting { }` call.
          */
         @Suppress("unused")
         fun Route.healthCheckRoutes() = katalystRouting {
@@ -338,6 +451,8 @@ object StarterTemplate {
             }
         }
         """.trimIndent() + "\n"
+
+
 
     // ---- persistence demonstrator (Note) ----
 
@@ -380,8 +495,7 @@ object StarterTemplate {
         import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
 
         /**
-         * Exposed table + the row<->entity mapping Katalyst repositories use. `schema { createMissing() }`
-         * creates this table on first run from the mapping below.
+         * Exposed table and the row-to-entity mapping Katalyst repositories use.
          */
         object NotesTable : LongIdTable("notes"), Table<Long, NoteEntity> {
             val title = varchar("title", 200)
@@ -484,32 +598,19 @@ object StarterTemplate {
         """
         package {{PACKAGE}}.migrations
 
-        import io.github.darkryh.katalyst.database.DatabaseFactory
-        import io.github.darkryh.katalyst.migrations.KatalystMigration
-        import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+        import io.github.darkryh.katalyst.migrations.sql.SqlMigration
 
-        /**
-         * A migration is any class implementing `KatalystMigration`; ordering is by the numeric prefix
-         * of `id`. `CREATE TABLE IF NOT EXISTS` keeps it idempotent alongside `schema { createMissing() }`;
-         * under a stricter `schema { none() }` policy this migration becomes the source of truth.
-         */
-        class V1CreateNotes(
-            private val databaseFactory: DatabaseFactory,
-        ) : KatalystMigration {
-
+        /** Owns the notes schema. SqlMigration checksums these statements and the runner records the result. */
+        class V1CreateNotes : SqlMigration() {
             override val id: String = "1_create_notes"
             override val description: String = "Create the notes table"
 
-            override fun up() {
-                transaction(databaseFactory.database) {
-                    exec(
-                        "CREATE TABLE IF NOT EXISTS notes (" +
-                            "id BIGSERIAL PRIMARY KEY, " +
-                            "title VARCHAR(200) NOT NULL, " +
-                            "created_at_millis BIGINT NOT NULL)",
-                    )
-                }
-            }
+            override fun statements() = listOf(
+                "CREATE TABLE notes (" +
+                    "id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, " +
+                    "title VARCHAR(200) NOT NULL, " +
+                    "created_at_millis BIGINT NOT NULL)",
+            )
         }
         """.trimIndent() + "\n"
 
@@ -519,23 +620,28 @@ object StarterTemplate {
         """
         package {{PACKAGE}}.scheduler
 
+        import io.github.darkryh.katalyst.config.provider.ConfigPrefix
         import io.github.darkryh.katalyst.core.component.Service
         import io.github.darkryh.katalyst.scheduler.extension.requireScheduler
         import io.github.darkryh.katalyst.scheduler.job.SchedulerJobHandle
         import org.slf4j.LoggerFactory
         import kotlin.time.Duration.Companion.seconds
 
-        /**
-         * A scheduled job is a parameterless function returning `SchedulerJobHandle` on a discovered
-         * `Service` — that return type is the discovery signal Katalyst invokes at startup.
-         */
-        class HeartbeatTask : Service {
+        @ConfigPrefix("starter.heartbeat")
+        data class HeartbeatSettings(val intervalSeconds: Long) {
+            init {
+                require(intervalSeconds > 0) { "starter.heartbeat.interval-seconds must be positive" }
+            }
+        }
+
+        /** The scheduler linker includes the job registration from this service's jobs method. */
+        class HeartbeatTask(private val settings: HeartbeatSettings) : Service {
             private val log = LoggerFactory.getLogger(HeartbeatTask::class.java)
             private val scheduler = requireScheduler()
 
             @Suppress("unused")
             fun jobs(): SchedulerJobHandle = scheduler.jobs {
-                fixedRate("heartbeat", 30.seconds) {
+                fixedRate("heartbeat", settings.intervalSeconds.seconds) {
                     log.info("heartbeat {}", System.currentTimeMillis())
                 }
             }
@@ -583,15 +689,13 @@ object StarterTemplate {
         #
         # Run from a REAL terminal (Terminal.app, iTerm, the IntelliJ Terminal tab, or ssh): once the app
         # is ready, the embedded Katalyst TUI inspector takes over as the default developer view — live
-        # telemetry for routing, persistence, transactions, scheduler, events and websockets. Double
-        # Ctrl+C quits it and stops the service. Without a TTY (piped output, an IDE Run window,
-        # journalctl) the app falls back to plain logs and prints a one-time notice instead.
+        # telemetry. /exit closes the inspector, while /shutdown or two Ctrl+C presses stop the
+        # service. Headless launches use plain logs.
         #
-        # A terminal UI needs a real TTY, so this installs a native launcher with installDist and execs
-        # it directly — do NOT use ./gradlew run (it captures stdin/stdout and garbles the dashboard).
-        #
-        # Opt out of the inspector:  KATALYST_TUI_ENABLED=false ./run.sh
-        # Select a config profile:   KATALYST_PROFILE=dev ./run.sh   (dev | staging | prod)
+        #   ./run.sh            build and launch the service with the embedded inspector
+        #   ./run.sh --attach   attach to a running service from a terminal
+        #   ./run.sh --doctor   check the discovery and attach chain without a terminal
+        #   KATALYST_TUI_ENABLED=false ./run.sh
 
         SCRIPT_DIR="{{D}}( cd "{{D}}( dirname "{{D}}{BASH_SOURCE[0]}" )" && pwd )"
         cd "{{D}}SCRIPT_DIR"
@@ -612,18 +716,33 @@ object StarterTemplate {
             exit 1
         fi
 
-        echo "Building {{D}}APP_NAME..."
-        "{{D}}GRADLE" installDist --warning-mode all
+        build_app() {
+            echo "Building {{D}}APP_NAME..."
+            "{{D}}GRADLE" installDist
+        }
 
-        if [ ! -x "{{D}}BIN_FILE" ]; then
-            echo "Error: launcher not found at {{D}}BIN_FILE"
-            exit 1
-        fi
+        case "{{D}}{1:-}" in
+            --attach|--doctor)
+                MODE="{{D}}1"
+                shift
+                LIB_DIR="{{D}}SCRIPT_DIR/build/install/{{D}}APP_NAME/lib"
+                [ -d "{{D}}LIB_DIR" ] || build_app
+                JAVA="java"
+                if [ -n "{{D}}{JAVA_HOME:-}" ]; then JAVA="{{D}}JAVA_HOME/bin/java"; fi
+                if [ "{{D}}MODE" = "--doctor" ]; then
+                    exec "{{D}}JAVA" -cp "{{D}}LIB_DIR/*" io.github.darkryh.katalyst.tui.AttachDoctorKt "{{D}}@"
+                fi
+                if ! [ -t 0 ] || ! [ -t 1 ]; then
+                    echo "Attach needs an interactive terminal. Use --doctor to check discovery here." >&2
+                    exit 64
+                fi
+                exec "{{D}}JAVA" --enable-native-access=ALL-UNNAMED -cp "{{D}}LIB_DIR/*" io.github.darkryh.katalyst.tui.MainKt "{{D}}@"
+                ;;
+        esac
 
+        build_app
         if [ -t 0 ] && [ -t 1 ]; then
-            echo "Launching {{D}}APP_NAME — bootstrap renders in the TUI, then the inspector takes over."
-        else
-            echo "No interactive terminal detected: running with plain logs (no TUI)."
+            printf '\033[H\033[2J\033[3J'
         fi
         exec "{{D}}BIN_FILE" "{{D}}@"
         """.trimIndent() + "\n"
