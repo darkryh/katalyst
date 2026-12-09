@@ -72,8 +72,9 @@ object EmbeddedTuiFeature : KatalystFeature {
                     "    binary), locally or over ssh, or\n" +
                     "  - IntelliJ: Run configuration -> Modify options -> 'Emulate terminal in\n" +
                     "    output console', or\n" +
-                    "  - keep the app running and attach the external inspector from a terminal\n" +
-                    "    during development: ./tui.sh\n" +
+                    "  - keep the app running and attach the external inspector from a terminal:\n" +
+                    "    java -cp '<app>/lib/*' io.github.darkryh.katalyst.tui.MainKt\n" +
+                    "    (the katalyst-example sample wraps this as ./run-tui.sh --attach)\n" +
                     "Silence this notice with -Dkatalyst.tui.enabled=false.\n" +
                     "================================================================================",
         )
@@ -102,7 +103,7 @@ object EmbeddedTuiFeature : KatalystFeature {
                         restoreLogLevel?.invoke()
                         logger.info(
                             "Inspector detached — backend keeps running; console logging restored. " +
-                                "Reattach anytime from a terminal with ./tui.sh",
+                                "Reattach from a terminal with: java -cp '<app>/lib/*' io.github.darkryh.katalyst.tui.MainKt",
                         )
                     } else {
                         // `/shutdown` or Ctrl+C: in embedded mode the TUI is the console, so

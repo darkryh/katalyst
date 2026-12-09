@@ -26,7 +26,7 @@ object EmbeddedTuiSession {
      *
      *  - **Embedded** (the TUI is the application's console) — the inspector and the backend are one
      *    process, so quitting the inspector stops the backend. Nothing else to do.
-     *  - **Standalone** (`./tui.sh`) — they are two processes connected over a loopback socket.
+     *  - **Standalone** (external inspector, e.g. the sample's `./run-tui.sh --attach`) — they are two processes connected over a loopback socket.
      *    Quitting the inspector stops *the inspector*. Actually stopping the backend means asking
      *    it to, and confirming that it did.
      *

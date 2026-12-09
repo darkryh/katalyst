@@ -44,16 +44,16 @@ fun main(args: Array<String>) {
             so the Dispatch renderer cannot take over the screen here.
 
             Run it from a real terminal (Terminal.app, iTerm, IntelliJ's Terminal tab, or ssh):
-              ./tui.sh
-            or manually:
+              java -cp '<app>/lib/*' io.github.darkryh.katalyst.tui.MainKt
+            (the katalyst-example sample wraps this as ./run-tui.sh --attach), or from the repo:
               ./gradlew :katalyst-tui:installDist
-              ./katalyst-tui/build/install/katalyst-tui/bin/katalyst-tui
+              ./observability/katalyst-tui/build/install/katalyst-tui/bin/katalyst-tui
 
             From the IDE Run button: edit the run configuration -> Modify options ->
             "Emulate terminal in output console", then Run works.
 
             To validate the discovery/attach chain WITHOUT a TTY (CI, ssh, IDE), run the doctor:
-              java -cp "katalyst-tui/build/install/katalyst-tui/lib/*" io.github.darkryh.katalyst.tui.AttachDoctorKt
+              java -cp '<app>/lib/*' io.github.darkryh.katalyst.tui.AttachDoctorKt   (sample: ./run-tui.sh --doctor)
             """.trimIndent(),
         )
         exitProcess(64)

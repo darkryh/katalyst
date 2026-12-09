@@ -33,7 +33,7 @@ sealed interface ShutdownResult {
 /**
  * Turns the inspector's `/shutdown` command into a real, verified backend shutdown.
  *
- * This exists because the command used to lie. Standalone (`./tui.sh`), `/shutdown` only closed the
+ * This exists because the command used to lie. Standalone (external inspector, e.g. the sample's `./run-tui.sh --attach`), `/shutdown` only closed the
  * inspector — the backend kept running — while the menu said "Stop the server and quit". Embedded,
  * the TUI *is* the application's console, so quitting it does stop the process and the command was
  * always honest there. One command, two modes, one of them wrong.
