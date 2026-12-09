@@ -13,7 +13,6 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
-import org.gradle.api.tasks.application.CreateStartScripts
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import org.gradle.api.tasks.testing.Test
 import org.gradle.jvm.tasks.Jar
@@ -118,21 +117,10 @@ private fun wireApplication(target: Project, extension: KatalystAotExtension, st
 
     // `run` keeps whatever classpath it has; it must be exactly the layout the plan was linked against.
     target.tasks.named("run", JavaExec::class.java).configure { run ->
-        run.systemProperty(STRICT_PROPERTY, "true")
         run.doFirst(RequireLinkedJvm(link.flatMap { it.javaVersion }, "run"))
         run.doFirst(RequireLinkedLayout(main.output + runtimeFiles, "run"))
         run.doFirst(RejectAmbiguousPlans(state.knownPlans, "run"))
     }
-    // A stale or missing plan at launch is a clear boot error, not a silent fallback.
-    target.tasks.withType(CreateStartScripts::class.java).configureEach { scripts ->
-        scripts.doFirst { task ->
-            val tasks = task as CreateStartScripts
-            if (tasks.defaultJvmOpts?.contains("-D$STRICT_PROPERTY=true") != true) {
-                tasks.defaultJvmOpts = (tasks.defaultJvmOpts ?: emptyList()) + "-D$STRICT_PROPERTY=true"
-            }
-        }
-    }
-
     qualifyFatArchives(target, extension, planFile)
     target.afterEvaluate { wireLaunches(target, extension, state, main, runtimeFiles, launcher, plan) }
 }
@@ -184,7 +172,6 @@ private fun wireLaunches(
             run.description = "Runs the '${launch.name}' launch."
             run.classpath = classpath
             run.mainClass.set(launch.mainClass)
-            run.systemProperty(STRICT_PROPERTY, "true")
             run.doFirst(RequireLinkedJvm(link.flatMap { it.javaVersion }, "run$label"))
             run.doFirst(RejectAmbiguousPlans(state.knownPlans, "run$label"))
         }
@@ -294,5 +281,3 @@ private fun attachTestPlan(target: Project, state: SharedState, sourceSets: Sour
     testTask.classpath = classpath
     testTask.doFirst(RequireTestLayout(classpath))
 }
-
-internal const val STRICT_PROPERTY = "katalyst.aot.strict"

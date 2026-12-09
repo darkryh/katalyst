@@ -8,7 +8,6 @@ import io.github.darkryh.katalyst.aot.spi.KotlinFacts
 import io.github.darkryh.katalyst.aot.spi.binaryName
 import io.github.darkryh.katalyst.aot.spi.boxedName
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
-import io.github.darkryh.katalyst.discovery.model.SchedulerBytecode
 import io.github.darkryh.katalyst.discovery.model.SchedulerBytecode.MethodRef
 import io.github.darkryh.katalyst.discovery.model.SchedulerSection
 import io.github.darkryh.katalyst.discovery.model.SchedulerSection.SchedulerMethod
@@ -53,7 +52,7 @@ class SchedulerAotContributor : AotContributor {
     }
 
     private class Analysis(private val context: AotContext) {
-        private val facts = HashMap<String, SchedulerBytecode.ClassFacts>()
+        private val facts = HashMap<String, SchedulerBytecodeProof.ClassFacts>()
         private val bodies = HashMap<String, ClassNode>()
         private val metadata = HashMap<String, KmClass?>()
 
@@ -70,9 +69,9 @@ class SchedulerAotContributor : AotContributor {
             }
         }
 
-        private fun classFacts(owner: String): SchedulerBytecode.ClassFacts? {
+        private fun classFacts(owner: String): SchedulerBytecodeProof.ClassFacts? {
             facts[owner]?.let { return it }
-            return context.classBytes(owner.binaryName())?.let(SchedulerBytecode::parse)?.also { facts[owner] = it }
+            return context.classBytes(owner.binaryName())?.let(SchedulerBytecodeProof::parse)?.also { facts[owner] = it }
         }
 
         fun service(name: String, sites: SchedulerSites): SchedulerService {
@@ -120,7 +119,7 @@ class SchedulerAotContributor : AotContributor {
                             target == member && inheritedBy(stub, node) && stub.method.desc == member.method.desc
                         }?.key
                         val proof = if (member.method.access and ACC_ABSTRACT != 0 && entry != null) entry.ref else member.ref
-                        val outcome = SchedulerBytecode.validate(proof, hierarchy) { owner ->
+                        val outcome = SchedulerBytecodeProof.validate(proof, hierarchy) { owner ->
                             classFacts(owner) ?: unsupported(name, member, "cannot read bytecode for ${owner.binaryName()}")
                         }
                         val parameters = if (outcome.valid) {

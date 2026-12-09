@@ -3,7 +3,6 @@ plugins {
 }
 
 dependencies {
-    implementation(kotlin("reflect"))
 
     // Internal modules
     implementation(projects.katalystCore)

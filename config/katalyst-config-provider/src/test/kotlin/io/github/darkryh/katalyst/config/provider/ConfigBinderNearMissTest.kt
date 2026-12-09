@@ -188,7 +188,7 @@ class ConfigBinderNearMissTest {
         appender.list.clear()
 
         val stable = StableProvider(values)
-        ConfigBinder.bindAll(setOf(SearchConfig::class), stable)
+        ConfigAot.withBindingPhase(stable) { ConfigBinder.bind(SearchConfig::class, stable) }
         assertEquals(expected, warnings(), "same warnings in the same order")
         assertEquals(1, stable.keyReads, "one normalized index serves every miss of the phase")
         assertEquals(3, expected.size)

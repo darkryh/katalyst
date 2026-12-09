@@ -2,23 +2,15 @@ package io.github.darkryh.katalyst.di.aot
 
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
-import io.github.darkryh.katalyst.di.analysis.ComponentNode
-import io.github.darkryh.katalyst.di.analysis.Dependency
-import io.github.darkryh.katalyst.di.analysis.DependencyGraph
-import io.github.darkryh.katalyst.di.analysis.DependencySource
-import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
-import io.github.darkryh.katalyst.di.exception.FatalDependencyValidationException
-import io.github.darkryh.katalyst.di.validation.DependencyValidator
 import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.discovery.model.GenerationManifest
 import io.github.darkryh.katalyst.discovery.model.PlanComponent
 import io.github.darkryh.katalyst.discovery.model.PlanData
+import io.github.darkryh.katalyst.discovery.model.PlanRoute
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.discovery.model.PlanRelink
 import io.github.darkryh.katalyst.discovery.model.ViewIndex
-import io.github.darkryh.katalyst.discovery.model.PlanRoute
-import org.objectweb.asm.Type
 import org.slf4j.LoggerFactory
 import java.io.File
 import kotlin.reflect.KClass
@@ -74,70 +66,6 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
     fun routeInstaller(route: PlanRoute): ((Any) -> Unit)? =
         route.installer.takeIf { it != PlanFormat.NO_CALL_SITE }?.let { index -> { receiver -> callSites.install(index, receiver) } }
 
-    fun routeMethod(route: PlanRoute): java.lang.reflect.Method {
-        val methods = type(route.owner).java.declaredMethods
-        return methods.single { it.name == route.name && Type.getMethodDescriptor(it) == route.descriptor }
-    }
-
-    /**
-     * Analyzer availability is by type, even for qualified parameters. Preserve its probes of
-     * live bindings before the first bean is instantiated (a probe can materialize a lazy bean).
-     */
-    fun preflight(container: KatalystContainer, additionalTypes: Set<KClass<*>>) {
-        val known = KnownPlatformTypes.alwaysAvailableContracts +
-            KnownPlatformTypes.loadOptionalFeatureContracts(logger) + additionalTypes
-        val prebound = known.mapTo(hashSetOf()) { it.java.name } + data.configs
-        val failures = linkedMapOf<String, MutableList<Dependency>>()
-        val transactionManager = KnownPlatformTypes.persistenceContracts.single {
-            it.java.name.endsWith(".DatabaseTransactionManager")
-        }
-        // Each distinct dependency type is loaded and probed once, in first-use order. A probe is idempotent
-        // (it either finds the binding or does not) and a throwing probe is the expensive case.
-        val types = HashMap<String, KClass<*>>()
-        val skipped = HashSet<String>()
-        val availability = HashMap<String, Boolean>()
-        for (component in data.components) {
-            for (dependency in component.dependencies) {
-                if (dependency.type in prebound || dependency.type in skipped) continue
-                val type = types.getOrPut(dependency.type) { type(dependency.type) }
-                if (type in known) {
-                    skipped += dependency.type
-                    continue
-                }
-                val available = availability.getOrPut(dependency.type) {
-                    try {
-                        container.contains(type)
-                    } catch (e: Exception) {
-                        logger.debug("Type {} not directly available in container: {}", type.simpleName, e.message)
-                        false
-                    }
-                }
-                if ((!available && dependency.open && !dependency.optional && component.graph) ||
-                    (type == transactionManager && dependency.open)
-                ) {
-                    val source = if (dependency.property) DependencySource.WELL_KNOWN_PROPERTY else DependencySource.CONSTRUCTOR
-                    failures.getOrPut(component.name, ::mutableListOf) += Dependency(
-                        type, dependency.name ?: "param", dependency.optional, available, source,
-                        qualifierName = dependency.qualifier,
-                    )
-                }
-            }
-        }
-        if (failures.isEmpty() && data.components.all { it.instantiable }) return
-
-        val nodes = data.components.associate { component ->
-            val type = type(component.name)
-            type to ComponentNode(type, failures[component.name].orEmpty(), emptyList(), true, component.instantiable)
-        }
-        val graph = DependencyGraph(nodes, emptyMap(), emptyMap(), known + data.configs.map(::type))
-        val validator = DependencyValidator(graph)
-        val errors = validator.findMissingDependencies() + validator.findUninstantiableTypes() +
-            validator.validateWellKnownProperties() + validator.validateSecondaryTypeBindings()
-        throw FatalDependencyValidationException(errors, data.categories.mapValues { (_, names) ->
-            names.mapTo(linkedSetOf(), ::type)
-        })
-    }
-
     companion object {
         private val logger = LoggerFactory.getLogger("KatalystAot")
 
@@ -159,31 +87,22 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
         }
 
         /**
-         * The plan of this launch. Which kind of plan it is comes from the plan itself: a production plan is the one
+         * The plan of this launch; a launch without a usable plan does not boot. Which kind of plan it is comes from the plan itself: a production plan is the one
          * exact view of its entry point, a test plan covers a suite and serves each boot's own (narrower) roots.
          */
-        fun select(packages: Array<String>): LoadedPlan? {
+        fun select(packages: Array<String>): LoadedPlan {
             AotPlanAccess.use(null)
             return selectPlan(packages).also(AotPlanAccess::use)
         }
 
-        private fun selectPlan(packages: Array<String>): LoadedPlan? {
-            val strict = System.getProperty("katalyst.aot.strict").equals("true", true) ||
-                System.getenv("KATALYST_AOT_STRICT").equals("true", true)
+        private fun selectPlan(packages: Array<String>): LoadedPlan {
             val result = StartupPhaseTimer.measure("aot-plan-load") {
-                runCatching {
-                    check(!System.getProperty("katalyst.aot.enabled").equals("false", true)) { "disabled" }
-                    load(packages.asList(), verifyMain = true)
-                }
+                runCatching { load(packages.asList(), verifyMain = true) }
             }
             val plan = result.getOrElse { failure ->
                 if (failure is ProductionPlanMismatch || (failure is Error && failure !is LinkageError)) throw failure
-                if (strict) {
-                    logger.info("Katalyst discovery path: unavailable ({})", failure.message)
-                    throw IllegalStateException("Katalyst AOT plan is required: ${failure.message}", failure)
-                }
-                logger.info("Katalyst discovery path: runtime ({})", failure.message)
-                return null
+                logger.info("Katalyst discovery path: unavailable ({})", failure.message)
+                throw IllegalStateException("Katalyst AOT plan is required: ${failure.message}", failure)
             }
             // `-Dkatalyst.aot.prefetch=false` turns the class pre-loading thread off (diagnostics, one-CPU hosts).
             if (!System.getProperty("katalyst.aot.prefetch").equals("false", true)) plan.prefetchClasses()

@@ -148,22 +148,15 @@ roots io.github.darkryh.katalyst.di
 probe container empty
 category repositories
 category components
-  io.github.darkryh.katalyst.di.internal.InjectionBase
   io.github.darkryh.katalyst.di.config.CompositeConfigProvider
   io.github.darkryh.katalyst.di.config.ApplicationConfigProvider
-  io.github.darkryh.katalyst.di.internal.LateinitTransactionComponent
-  io.github.darkryh.katalyst.di.internal.InjectionTargets
-  io.github.darkryh.katalyst.di.analysis.ServiceWithContract
-  io.github.darkryh.katalyst.di.aot.AotDiscoveryCheck$RecordingConfigProvider
   io.github.darkryh.katalyst.di.internal.ConfigBindingFailureMessageTest$RejectingConfigProvider
 category services
-  io.github.darkryh.katalyst.di.analysis.ServiceWithContract
 category event handlers
 category ktor modules
   io.github.darkryh.katalyst.di.internal.DirectRouteFunctionModule
   io.github.darkryh.katalyst.di.ProbeKtorModule
   io.github.darkryh.katalyst.di.StoppingObserverModule
-  io.github.darkryh.katalyst.di.internal.RouteFunctionModule
 category migrations
   io.github.darkryh.katalyst.di.extension.ExtensionPointCatalogTest$MigrationViaDirectInterface
   io.github.darkryh.katalyst.di.extension.ExtensionPointCatalogTest$MigrationViaAbstractBase
@@ -204,261 +197,178 @@ routes
   0 io.github.darkryh.katalyst.di.internal.RouteFunctionModuleOrderTestKt.exposeRoutes(Lio/ktor/server/routing/Route;)V
   0 io.github.darkryh.katalyst.di.internal.RouteFunctionModuleOrderTestKt.injectedRoutes(Lio/ktor/server/routing/Route;Lio/github/darkryh/katalyst/di/internal/RouteInjectedService;)V
 binding nodes
-  io.github.darkryh.katalyst.di.internal.InjectionBase constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=true
-    aliases=
-    analyzer aliases=
-    multibindings=
-    dependency inheritedVar type=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager requested=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null optional=true nullable=null deferred=false mode=DIRECT source=WELL_KNOWN_PROPERTY resolvable=false
-    edges=
-  io.github.darkryh.katalyst.di.config.CompositeConfigProvider constructor=(Ljava/util/List;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.config.CompositeConfigProvider constructor=(Ljava/util/List;)V instantiable=true
     aliases=io.github.darkryh.katalyst.core.config.ConfigProvider
     analyzer aliases=io.github.darkryh.katalyst.core.config.ConfigProvider
     multibindings=
-    dependency providers type=java.util.List requested=java.util.List qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=java.util.List
-  io.github.darkryh.katalyst.di.config.ApplicationConfigProvider constructor=(Lio/ktor/server/config/ApplicationConfig;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency providers type=java.util.List qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.config.ApplicationConfigProvider constructor=(Lio/ktor/server/config/ApplicationConfig;)V instantiable=true
     aliases=io.github.darkryh.katalyst.core.config.ConfigProvider
     analyzer aliases=io.github.darkryh.katalyst.core.config.ConfigProvider
     multibindings=
-    dependency config type=io.ktor.server.config.ApplicationConfig requested=io.ktor.server.config.ApplicationConfig qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=io.ktor.server.config.ApplicationConfig
-  io.github.darkryh.katalyst.di.internal.LateinitTransactionComponent constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=true
-    aliases=
-    analyzer aliases=
-    multibindings=
-    dependency transactionManager type=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager requested=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null optional=true nullable=null deferred=false mode=DIRECT source=WELL_KNOWN_PROPERTY resolvable=false
-    edges=
-  io.github.darkryh.katalyst.di.internal.InjectionTargets constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=true
-    aliases=
-    analyzer aliases=
-    multibindings=
-    dependency nullableVar type=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager requested=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null optional=true nullable=null deferred=false mode=DIRECT source=WELL_KNOWN_PROPERTY resolvable=false
-    dependency privateVar type=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager requested=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null optional=true nullable=null deferred=false mode=DIRECT source=WELL_KNOWN_PROPERTY resolvable=false
-    dependency lateinitVar type=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager requested=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null optional=true nullable=null deferred=false mode=DIRECT source=WELL_KNOWN_PROPERTY resolvable=false
-    dependency preset type=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager requested=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null optional=true nullable=null deferred=false mode=DIRECT source=WELL_KNOWN_PROPERTY resolvable=false
-    dependency inheritedVar type=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager requested=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null optional=true nullable=null deferred=false mode=DIRECT source=WELL_KNOWN_PROPERTY resolvable=false
-    edges=
-  io.github.darkryh.katalyst.di.analysis.ServiceWithContract constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
-    aliases=io.github.darkryh.katalyst.di.analysis.ContractA
-    analyzer aliases=io.github.darkryh.katalyst.di.analysis.ContractA
-    multibindings=
-    edges=
-  io.github.darkryh.katalyst.di.aot.AotDiscoveryCheck$RecordingConfigProvider constructor=(I)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency config type=io.ktor.server.config.ApplicationConfig qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.internal.ConfigBindingFailureMessageTest$RejectingConfigProvider constructor=(I)V instantiable=true
     aliases=io.github.darkryh.katalyst.core.config.ConfigProvider
     analyzer aliases=io.github.darkryh.katalyst.core.config.ConfigProvider
     multibindings=
-    dependency mode type=java.lang.Integer requested=java.lang.Integer qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=java.lang.Integer
-  io.github.darkryh.katalyst.di.internal.ConfigBindingFailureMessageTest$RejectingConfigProvider constructor=(I)V visibility=PUBLIC instantiable=true propertyCandidate=false
-    aliases=io.github.darkryh.katalyst.core.config.ConfigProvider
-    analyzer aliases=io.github.darkryh.katalyst.core.config.ConfigProvider
-    multibindings=
-    dependency port type=java.lang.Integer requested=java.lang.Integer qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=java.lang.Integer
-  io.github.darkryh.katalyst.di.internal.DirectRouteFunctionModule constructor=(IZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency port type=java.lang.Integer qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.internal.DirectRouteFunctionModule constructor=(IZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V instantiable=true
     aliases=io.github.darkryh.katalyst.di.internal.RouteModuleMarker
     analyzer aliases=io.github.darkryh.katalyst.ktor.KtorModule, io.github.darkryh.katalyst.di.internal.RouteModuleMarker
     multibindings=
-    dependency order type=java.lang.Integer requested=java.lang.Integer qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency applicationReceiver type=java.lang.Boolean requested=java.lang.Boolean qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency installer type=kotlin.jvm.functions.Function1 requested=kotlin.jvm.functions.Function1 qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency method type=kotlin.jvm.functions.Function0 requested=kotlin.jvm.functions.Function0 qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=java.lang.Integer, java.lang.Boolean, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0
-  io.github.darkryh.katalyst.di.ProbeKtorModule constructor=(Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency order type=java.lang.Integer qualifier=null optional=false nullable=false source=CONSTRUCTOR
+    dependency applicationReceiver type=java.lang.Boolean qualifier=null optional=false nullable=false source=CONSTRUCTOR
+    dependency installer type=kotlin.jvm.functions.Function1 qualifier=null optional=false nullable=false source=CONSTRUCTOR
+    dependency method type=kotlin.jvm.functions.Function0 qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.ProbeKtorModule constructor=(Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.ktor.KtorModule
     multibindings=
-    dependency inspect type=kotlin.jvm.functions.Function1 requested=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency onInstall type=kotlin.jvm.functions.Function1 requested=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=
-  io.github.darkryh.katalyst.di.StoppingObserverModule constructor=(Lio/github/darkryh/katalyst/di/ShutdownPhaseOrderingTest;Lio/github/darkryh/katalyst/database/DatabaseFactory;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency inspect type=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false source=CONSTRUCTOR
+    dependency onInstall type=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.StoppingObserverModule constructor=(Lio/github/darkryh/katalyst/di/ShutdownPhaseOrderingTest;Lio/github/darkryh/katalyst/database/DatabaseFactory;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.ktor.KtorModule
     multibindings=
-    dependency test type=io.github.darkryh.katalyst.di.ShutdownPhaseOrderingTest requested=io.github.darkryh.katalyst.di.ShutdownPhaseOrderingTest qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency databaseFactory type=io.github.darkryh.katalyst.database.DatabaseFactory requested=io.github.darkryh.katalyst.database.DatabaseFactory qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=io.github.darkryh.katalyst.di.ShutdownPhaseOrderingTest, io.github.darkryh.katalyst.database.DatabaseFactory
-  io.github.darkryh.katalyst.di.internal.RouteFunctionModule constructor=(Ljava/lang/reflect/Method;Lio/github/darkryh/katalyst/core/di/KatalystContainer;I)V visibility=PUBLIC instantiable=true propertyCandidate=false
-    aliases=io.github.darkryh.katalyst.di.internal.RouteModuleMarker
-    analyzer aliases=io.github.darkryh.katalyst.ktor.KtorModule, io.github.darkryh.katalyst.di.internal.RouteModuleMarker
-    multibindings=
-    dependency method type=java.lang.reflect.Method requested=java.lang.reflect.Method qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency container type=io.github.darkryh.katalyst.core.di.KatalystContainer requested=io.github.darkryh.katalyst.core.di.KatalystContainer qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
-    dependency order type=java.lang.Integer requested=java.lang.Integer qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=java.lang.reflect.Method, io.github.darkryh.katalyst.core.di.KatalystContainer
-  io.github.darkryh.katalyst.di.extension.ExtensionPointCatalogTest$MigrationViaDirectInterface constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency test type=io.github.darkryh.katalyst.di.ShutdownPhaseOrderingTest qualifier=null optional=false nullable=false source=CONSTRUCTOR
+    dependency databaseFactory type=io.github.darkryh.katalyst.database.DatabaseFactory qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.extension.ExtensionPointCatalogTest$MigrationViaDirectInterface constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.migrations.KatalystMigration
     multibindings=io.github.darkryh.katalyst.migrations.KatalystMigration
-    edges=
-  io.github.darkryh.katalyst.di.extension.ExtensionPointCatalogTest$MigrationViaAbstractBase constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.extension.ExtensionPointCatalogTest$MigrationViaAbstractBase constructor=()V instantiable=true
     aliases=
     analyzer aliases=
     multibindings=io.github.darkryh.katalyst.migrations.KatalystMigration
-    edges=
-  io.github.darkryh.katalyst.di.extension.ExtensionPointCatalogTest$MigrationViaDeepChain constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.extension.ExtensionPointCatalogTest$MigrationViaDeepChain constructor=()V instantiable=true
     aliases=
     analyzer aliases=
     multibindings=io.github.darkryh.katalyst.migrations.KatalystMigration
-    edges=
-  io.github.darkryh.katalyst.di.lifecycle.test.TestStartupHook constructor=(Ljava/lang/String;ILkotlin/jvm/functions/Function1;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.lifecycle.test.TestStartupHook constructor=(Ljava/lang/String;ILkotlin/jvm/functions/Function1;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    dependency id type=java.lang.String requested=java.lang.String qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency order type=java.lang.Integer requested=java.lang.Integer qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency onReady type=kotlin.jvm.functions.Function1 requested=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=java.lang.String
-  io.github.darkryh.katalyst.di.lifecycle.TieBInitializer constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency id type=java.lang.String qualifier=null optional=false nullable=false source=CONSTRUCTOR
+    dependency order type=java.lang.Integer qualifier=null optional=true nullable=false source=CONSTRUCTOR
+    dependency onReady type=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.lifecycle.TieBInitializer constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    edges=
-  io.github.darkryh.katalyst.di.lifecycle.TieAInitializer constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.lifecycle.TieAInitializer constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    edges=
-  io.github.darkryh.katalyst.di.RegistryProbeHook constructor=(Lio/github/darkryh/katalyst/ktor/KtorModule;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.RegistryProbeHook constructor=(Lio/github/darkryh/katalyst/ktor/KtorModule;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    dependency probe type=io.github.darkryh.katalyst.ktor.KtorModule requested=io.github.darkryh.katalyst.ktor.KtorModule qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=true
-    edges=io.github.darkryh.katalyst.ktor.KtorModule
-  io.github.darkryh.katalyst.di.lifecycle.RegistryStartupHook constructor=(Lio/github/darkryh/katalyst/di/lifecycle/HookProbe;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency probe type=io.github.darkryh.katalyst.ktor.KtorModule qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.lifecycle.RegistryStartupHook constructor=(Lio/github/darkryh/katalyst/di/lifecycle/HookProbe;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    dependency probe type=io.github.darkryh.katalyst.di.lifecycle.HookProbe requested=io.github.darkryh.katalyst.di.lifecycle.HookProbe qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=io.github.darkryh.katalyst.di.lifecycle.HookProbe
-  io.github.darkryh.katalyst.di.lifecycle.OrderMinus10Initializer constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency probe type=io.github.darkryh.katalyst.di.lifecycle.HookProbe qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.lifecycle.OrderMinus10Initializer constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    edges=
-  io.github.darkryh.katalyst.di.lifecycle.Order10Initializer constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.lifecycle.Order10Initializer constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    edges=
-  io.github.darkryh.katalyst.di.lifecycle.ProbeInitializer constructor=(Lio/github/darkryh/katalyst/di/lifecycle/InitializerProbe;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.lifecycle.ProbeInitializer constructor=(Lio/github/darkryh/katalyst/di/lifecycle/InitializerProbe;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    dependency probe type=io.github.darkryh.katalyst.di.lifecycle.InitializerProbe requested=io.github.darkryh.katalyst.di.lifecycle.InitializerProbe qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=io.github.darkryh.katalyst.di.lifecycle.InitializerProbe
-  io.github.darkryh.katalyst.di.lifecycle.StartupValidator constructor=(Lio/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager;)V visibility=PUBLIC instantiable=true propertyCandidate=true
+    dependency probe type=io.github.darkryh.katalyst.di.lifecycle.InitializerProbe qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.lifecycle.StartupValidator constructor=(Lio/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    dependency txManager type=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager requested=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
-  io.github.darkryh.katalyst.di.lifecycle.Order0Initializer constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency txManager type=io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.lifecycle.Order0Initializer constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    edges=
-  io.github.darkryh.katalyst.di.internal.FirstInitializer constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.internal.FirstInitializer constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    edges=
-  io.github.darkryh.katalyst.di.internal.SecondInitializer constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.internal.SecondInitializer constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.StartupHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.StartupHook
-    edges=
-  io.github.darkryh.katalyst.di.internal.FirstRuntimeReadyInitializer constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.internal.FirstRuntimeReadyInitializer constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
-    edges=
-  io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyInitializerA constructor=(Lio/github/darkryh/katalyst/di/lifecycle/RuntimeReadyProbe;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyInitializerA constructor=(Lio/github/darkryh/katalyst/di/lifecycle/RuntimeReadyProbe;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
-    dependency probe type=io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyProbe requested=io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyProbe qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyProbe
-  io.github.darkryh.katalyst.di.lifecycle.RuntimeTieA constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency probe type=io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyProbe qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.lifecycle.RuntimeTieA constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
-    edges=
-  io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyInitializerB constructor=(Lio/github/darkryh/katalyst/di/lifecycle/RuntimeReadyProbe;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyInitializerB constructor=(Lio/github/darkryh/katalyst/di/lifecycle/RuntimeReadyProbe;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
-    dependency probe type=io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyProbe requested=io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyProbe qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyProbe
-  io.github.darkryh.katalyst.di.PollingWorker constructor=(Lio/github/darkryh/katalyst/di/ShutdownPhaseOrderingTest;Lio/github/darkryh/katalyst/database/DatabaseFactory;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency probe type=io.github.darkryh.katalyst.di.lifecycle.RuntimeReadyProbe qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.PollingWorker constructor=(Lio/github/darkryh/katalyst/di/ShutdownPhaseOrderingTest;Lio/github/darkryh/katalyst/database/DatabaseFactory;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook, io.github.darkryh.katalyst.di.lifecycle.ShutdownHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook, io.github.darkryh.katalyst.di.lifecycle.ShutdownHook
-    dependency test type=io.github.darkryh.katalyst.di.ShutdownPhaseOrderingTest requested=io.github.darkryh.katalyst.di.ShutdownPhaseOrderingTest qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency databaseFactory type=io.github.darkryh.katalyst.database.DatabaseFactory requested=io.github.darkryh.katalyst.database.DatabaseFactory qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=io.github.darkryh.katalyst.di.ShutdownPhaseOrderingTest, io.github.darkryh.katalyst.database.DatabaseFactory
-  io.github.darkryh.katalyst.di.lifecycle.RuntimeTieB constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency test type=io.github.darkryh.katalyst.di.ShutdownPhaseOrderingTest qualifier=null optional=false nullable=false source=CONSTRUCTOR
+    dependency databaseFactory type=io.github.darkryh.katalyst.database.DatabaseFactory qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.lifecycle.RuntimeTieB constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
-    edges=
-  io.github.darkryh.katalyst.di.internal.SecondRuntimeReadyInitializer constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.internal.SecondRuntimeReadyInitializer constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
-    edges=
-  io.github.darkryh.katalyst.di.lifecycle.RegistryReadyHook constructor=(Lio/github/darkryh/katalyst/di/lifecycle/HookProbe;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.lifecycle.RegistryReadyHook constructor=(Lio/github/darkryh/katalyst/di/lifecycle/HookProbe;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
-    dependency probe type=io.github.darkryh.katalyst.di.lifecycle.HookProbe requested=io.github.darkryh.katalyst.di.lifecycle.HookProbe qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=io.github.darkryh.katalyst.di.lifecycle.HookProbe
-  io.github.darkryh.katalyst.di.config.RuntimeReadyProbeInitializer constructor=(Lio/github/darkryh/katalyst/di/config/RuntimeReadyProbe;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency probe type=io.github.darkryh.katalyst.di.lifecycle.HookProbe qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.config.RuntimeReadyProbeInitializer constructor=(Lio/github/darkryh/katalyst/di/config/RuntimeReadyProbe;)V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
-    dependency probe type=io.github.darkryh.katalyst.di.config.RuntimeReadyProbe requested=io.github.darkryh.katalyst.di.config.RuntimeReadyProbe qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=io.github.darkryh.katalyst.di.config.RuntimeReadyProbe
-  io.github.darkryh.katalyst.di.lifecycle.RuntimeOrderMinus5 constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency probe type=io.github.darkryh.katalyst.di.config.RuntimeReadyProbe qualifier=null optional=false nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.lifecycle.RuntimeOrderMinus5 constructor=()V instantiable=true
     aliases=
     analyzer aliases=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ReadyHook
-    edges=
-  io.github.darkryh.katalyst.di.lifecycle.AlphaHook constructor=(Ljava/util/List;ILkotlin/jvm/functions/Function1;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+  io.github.darkryh.katalyst.di.lifecycle.AlphaHook constructor=(Ljava/util/List;ILkotlin/jvm/functions/Function1;)V instantiable=true
     aliases=
     analyzer aliases=
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ShutdownHook
-    dependency trace type=java.util.List requested=java.util.List qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency order type=java.lang.Integer requested=java.lang.Integer qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency body type=kotlin.jvm.functions.Function1 requested=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=java.util.List
-  io.github.darkryh.katalyst.di.lifecycle.GammaHook constructor=(Ljava/util/List;ILkotlin/jvm/functions/Function1;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency trace type=java.util.List qualifier=null optional=false nullable=false source=CONSTRUCTOR
+    dependency order type=java.lang.Integer qualifier=null optional=true nullable=false source=CONSTRUCTOR
+    dependency body type=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.lifecycle.GammaHook constructor=(Ljava/util/List;ILkotlin/jvm/functions/Function1;)V instantiable=true
     aliases=
     analyzer aliases=
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ShutdownHook
-    dependency trace type=java.util.List requested=java.util.List qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency order type=java.lang.Integer requested=java.lang.Integer qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency body type=kotlin.jvm.functions.Function1 requested=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=java.util.List
-  io.github.darkryh.katalyst.di.lifecycle.BetaHook constructor=(Ljava/util/List;ILkotlin/jvm/functions/Function1;)V visibility=PUBLIC instantiable=true propertyCandidate=false
+    dependency trace type=java.util.List qualifier=null optional=false nullable=false source=CONSTRUCTOR
+    dependency order type=java.lang.Integer qualifier=null optional=true nullable=false source=CONSTRUCTOR
+    dependency body type=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false source=CONSTRUCTOR
+  io.github.darkryh.katalyst.di.lifecycle.BetaHook constructor=(Ljava/util/List;ILkotlin/jvm/functions/Function1;)V instantiable=true
     aliases=
     analyzer aliases=
     multibindings=io.github.darkryh.katalyst.di.lifecycle.ShutdownHook
-    dependency trace type=java.util.List requested=java.util.List qualifier=null optional=false nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency order type=java.lang.Integer requested=java.lang.Integer qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    dependency body type=kotlin.jvm.functions.Function1 requested=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false deferred=false mode=DIRECT source=CONSTRUCTOR resolvable=false
-    edges=java.util.List
+    dependency trace type=java.util.List qualifier=null optional=false nullable=false source=CONSTRUCTOR
+    dependency order type=java.lang.Integer qualifier=null optional=true nullable=false source=CONSTRUCTOR
+    dependency body type=kotlin.jvm.functions.Function1 qualifier=null optional=true nullable=false source=CONSTRUCTOR
 analyzer probes
-  contains io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null -> false
   contains java.util.List qualifier=null -> false
   contains io.ktor.server.config.ApplicationConfig qualifier=null -> false
-  contains io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null -> false
-  contains io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null -> false
-  contains io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null -> false
-  contains io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null -> false
-  contains io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null -> false
-  contains io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager qualifier=null -> false
-  contains java.lang.Integer qualifier=null -> false
   contains java.lang.Integer qualifier=null -> false
   contains java.lang.Integer qualifier=null -> false
   contains java.lang.Boolean qualifier=null -> false
@@ -468,8 +378,6 @@ analyzer probes
   contains kotlin.jvm.functions.Function1 qualifier=null -> false
   contains io.github.darkryh.katalyst.di.ShutdownPhaseOrderingTest qualifier=null -> false
   contains io.github.darkryh.katalyst.database.DatabaseFactory qualifier=null -> false
-  contains java.lang.reflect.Method qualifier=null -> false
-  contains java.lang.Integer qualifier=null -> false
   contains java.lang.String qualifier=null -> false
   contains java.lang.Integer qualifier=null -> false
   contains kotlin.jvm.functions.Function1 qualifier=null -> false
@@ -495,7 +403,6 @@ analyzer probes
 validation failed
   MissingDependencyError Component CompositeConfigProvider requires List for parameter 'providers' which is not available
   MissingDependencyError Component ApplicationConfigProvider requires ApplicationConfig for parameter 'config' which is not available
-  MissingDependencyError Component RecordingConfigProvider requires Int for parameter 'mode' which is not available
   MissingDependencyError Component RejectingConfigProvider requires Int for parameter 'port' which is not available
   MissingDependencyError Component DirectRouteFunctionModule requires Int for parameter 'order' which is not available
   MissingDependencyError Component DirectRouteFunctionModule requires Boolean for parameter 'applicationReceiver' which is not available
@@ -503,7 +410,6 @@ validation failed
   MissingDependencyError Component DirectRouteFunctionModule requires Function0 for parameter 'method' which is not available
   MissingDependencyError Component StoppingObserverModule requires ShutdownPhaseOrderingTest for parameter 'test' which is not available
   MissingDependencyError Component StoppingObserverModule requires DatabaseFactory for parameter 'databaseFactory' which is not available
-  MissingDependencyError Component RouteFunctionModule requires Method for parameter 'method' which is not available
   MissingDependencyError Component TestStartupHook requires String for parameter 'id' which is not available
   MissingDependencyError Component RegistryStartupHook requires HookProbe for parameter 'probe' which is not available
   MissingDependencyError Component ProbeInitializer requires InitializerProbe for parameter 'probe' which is not available
@@ -517,17 +423,9 @@ validation failed
   MissingDependencyError Component AlphaHook requires List for parameter 'trace' which is not available
   MissingDependencyError Component GammaHook requires List for parameter 'trace' which is not available
   MissingDependencyError Component BetaHook requires List for parameter 'trace' which is not available
-  WellKnownPropertyError Component InjectionBase uses well-known property 'inheritedVar' of type DatabaseTransactionManager which is not available in Koin
-  WellKnownPropertyError Component LateinitTransactionComponent uses well-known property 'transactionManager' of type DatabaseTransactionManager which is not available in Koin
-  WellKnownPropertyError Component InjectionTargets uses well-known property 'nullableVar' of type DatabaseTransactionManager which is not available in Koin
-  WellKnownPropertyError Component InjectionTargets uses well-known property 'privateVar' of type DatabaseTransactionManager which is not available in Koin
-  WellKnownPropertyError Component InjectionTargets uses well-known property 'lateinitVar' of type DatabaseTransactionManager which is not available in Koin
-  WellKnownPropertyError Component InjectionTargets uses well-known property 'preset' of type DatabaseTransactionManager which is not available in Koin
-  WellKnownPropertyError Component InjectionTargets uses well-known property 'inheritedVar' of type DatabaseTransactionManager which is not available in Koin
   WellKnownPropertyError Component StartupValidator uses well-known property 'txManager' of type DatabaseTransactionManager which is not available in Koin
   SecondaryTypeBindingError Component CompositeConfigProvider requires List for parameter 'providers' which is not provided by any discovered component
   SecondaryTypeBindingError Component ApplicationConfigProvider requires ApplicationConfig for parameter 'config' which is not provided by any discovered component
-  SecondaryTypeBindingError Component RecordingConfigProvider requires Int for parameter 'mode' which is not provided by any discovered component
   SecondaryTypeBindingError Component RejectingConfigProvider requires Int for parameter 'port' which is not provided by any discovered component
   SecondaryTypeBindingError Component DirectRouteFunctionModule requires Int for parameter 'order' which is not provided by any discovered component
   SecondaryTypeBindingError Component DirectRouteFunctionModule requires Boolean for parameter 'applicationReceiver' which is not provided by any discovered component
@@ -535,7 +433,6 @@ validation failed
   SecondaryTypeBindingError Component DirectRouteFunctionModule requires Function0 for parameter 'method' which is not provided by any discovered component
   SecondaryTypeBindingError Component StoppingObserverModule requires ShutdownPhaseOrderingTest for parameter 'test' which is not provided by any discovered component
   SecondaryTypeBindingError Component StoppingObserverModule requires DatabaseFactory for parameter 'databaseFactory' which is not provided by any discovered component
-  SecondaryTypeBindingError Component RouteFunctionModule requires Method for parameter 'method' which is not provided by any discovered component
   SecondaryTypeBindingError Component TestStartupHook requires String for parameter 'id' which is not provided by any discovered component
   SecondaryTypeBindingError Component RegistryStartupHook requires HookProbe for parameter 'probe' which is not provided by any discovered component
   SecondaryTypeBindingError Component ProbeInitializer requires InitializerProbe for parameter 'probe' which is not provided by any discovered component
@@ -550,18 +447,12 @@ validation failed
   SecondaryTypeBindingError Component GammaHook requires List for parameter 'trace' which is not provided by any discovered component
   SecondaryTypeBindingError Component BetaHook requires List for parameter 'trace' which is not provided by any discovered component
 computed order
-  io.github.darkryh.katalyst.di.internal.InjectionBase
   io.github.darkryh.katalyst.di.config.CompositeConfigProvider
   io.github.darkryh.katalyst.di.config.ApplicationConfigProvider
-  io.github.darkryh.katalyst.di.internal.LateinitTransactionComponent
-  io.github.darkryh.katalyst.di.internal.InjectionTargets
-  io.github.darkryh.katalyst.di.analysis.ServiceWithContract
-  io.github.darkryh.katalyst.di.aot.AotDiscoveryCheck$RecordingConfigProvider
   io.github.darkryh.katalyst.di.internal.ConfigBindingFailureMessageTest$RejectingConfigProvider
   io.github.darkryh.katalyst.di.internal.DirectRouteFunctionModule
   io.github.darkryh.katalyst.di.ProbeKtorModule
   io.github.darkryh.katalyst.di.StoppingObserverModule
-  io.github.darkryh.katalyst.di.internal.RouteFunctionModule
   io.github.darkryh.katalyst.di.lifecycle.test.TestStartupHook
   io.github.darkryh.katalyst.di.lifecycle.TieBInitializer
   io.github.darkryh.katalyst.di.lifecycle.TieAInitializer

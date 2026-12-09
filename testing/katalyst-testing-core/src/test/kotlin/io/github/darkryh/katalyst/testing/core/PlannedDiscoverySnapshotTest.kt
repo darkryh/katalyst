@@ -2,26 +2,13 @@ package io.github.darkryh.katalyst.testing.core
 
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.di.aot.PlannedDiscoverySnapshot
-import io.github.darkryh.katalyst.di.aot.RuntimeDiscoverySnapshot
 import io.github.darkryh.katalyst.golden.assertDiscoveryGolden
 import io.github.darkryh.katalyst.golden.assertPlannedDiscovery
 import io.github.darkryh.katalyst.testing.core.lifecyclehooks.HookExecutionLog
 import kotlin.test.Test
 import kotlin.test.assertFails
 
-class RuntimeDiscoverySnapshotTest {
-    @Test
-    fun `feature fixtures retain their scoped discovery behavior`() {
-        val base = "io.github.darkryh.katalyst.testing.core"
-        val fixtures = listOf(
-            "lifecyclehooks", "brokenhook", "migrations", "secondarytypes.appa", "secondarytypes.appb",
-            "schemapolicy", "wellknownproperties", "schedulerboot", "configfixtures", "eventhandlers",
-        )
-        assertDiscoveryGolden("feature-discovery", fixtures.joinToString(separator = "") {
-            RuntimeDiscoverySnapshot.capture("$base.$it")
-        })
-    }
-
+class PlannedDiscoverySnapshotTest {
     @Test
     fun `the linked test plan decides what the feature fixtures recorded`() {
         val base = "io.github.darkryh.katalyst.testing.core"

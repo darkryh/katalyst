@@ -163,7 +163,7 @@ class ExactMemberInvocationTest {
     fun `a route whose exact member was not linked fails registration with its cause`() {
         val plan = load(generate("unlinked", "exactmember.fixtures"))
         val broken = LoadedPlan(plan.data.copy(sections = plan.data.sections - "di-members"), plan.loader)
-        val orchestrator = ComponentRegistrationOrchestrator(engine.container, engine, arrayOf("exactmember.fixtures"))
+        val orchestrator = ComponentRegistrationOrchestrator(engine.container, engine)
         val failure = assertFailsWith<Throwable> { orchestrator.registerPlan(broken, setOf(DatabaseTransactionManager::class)) }
         assertTrue(generateSequence(failure) { it.cause }.any { it.message.orEmpty().contains("Missing exact route member") }, failure.toString())
     }

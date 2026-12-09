@@ -128,7 +128,6 @@ class TestPlansTest {
                 }
                 tasks.withType<Test>().configureEach {
                     useJUnitPlatform()
-                    systemProperty("katalyst.aot.strict", "true")
                 }
             """)
             write("src/main/kotlin/fixture/app/Greeter.kt", """

@@ -61,7 +61,6 @@ fun includeIn(dir: String, vararg modules: String) {
 // zero-dependency convention contract shared with tooling, events, and scheduling.
 include(":katalyst-core")
 include(":katalyst-di")
-include(":katalyst-scanner")
 include(":katalyst-koin-bean")
 include(":katalyst-conventions")
 include(":katalyst-discovery-model")
@@ -136,12 +135,8 @@ includeIn(
     "katalyst-gradle-plugin",
 )
 
-// ── Tooling: the semantic analysis layer consumed by Gradle tasks, CLIs, tests and the IDE
-// plugin. (The IntelliJ plugin itself is the separate composite build included above.)
-includeIn(
-    "tools",
-    "katalyst-analysis",
-)
+// ── Tooling: the IntelliJ plugin is the separate composite build included above; it reads the
+// `katalyst-graph.json` the Katalyst Gradle plugin writes next to each plan.
 includeIn("aot", "katalyst-aot", "katalyst-aot-spi", "katalyst-scheduler-aot")
 
 // ── Harnesses: not part of the `check` gate. They stand up a REAL running application and

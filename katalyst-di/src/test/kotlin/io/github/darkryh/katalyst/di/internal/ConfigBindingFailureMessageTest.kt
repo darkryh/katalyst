@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
+import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.di.registry.RegistryManager
 import io.github.darkryh.katalyst.di.test.TestBeanEngine
 import org.slf4j.LoggerFactory
@@ -16,14 +17,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * `ConfigBinder` lives in another module, so the orchestrator calls it through
- * `Method.invoke`. Anything the binder throws therefore arrives wrapped in an
- * [java.lang.reflect.InvocationTargetException], whose own message is `null`.
- *
- * The wrapper missed the `catch (e: KatalystDIException)` branch and fell through to the generic
- * handler, which logs `e.message`: a config class rejecting a value made boot die printing
- * "Error during configuration binding: null" while the real reason never appeared anywhere. This is
- * the same reflective-catch shape as the already-fixed `propertyAlreadyInitialised`.
+ * A configuration class that rejects a value fails the boot with the reason it gave: the exception carries the
+ * class's own validation message, and the log names that reason rather than a wrapper's `null` message.
  */
 class ConfigBindingFailureMessageTest {
 
@@ -55,14 +50,11 @@ class ConfigBindingFailureMessageTest {
 
     @Test
     fun `a configuration class rejecting a value fails with its own exception type`() {
-        val orchestrator = ComponentRegistrationOrchestrator(
-            container = engine.container,
-            beanEngine = engine,
-            scanPackages = arrayOf("katalyst.ditest.config"),
-        )
+        val orchestrator = ComponentRegistrationOrchestrator(container = engine.container, beanEngine = engine)
+        val plan = LoadedPlan.load(listOf("katalyst.ditest.config"))
 
         val thrown = assertFailsWith<ConfigException> {
-            orchestrator.registerAllWithValidation()
+            orchestrator.registerPlan(plan, emptySet())
         }
 
         assertTrue(
@@ -73,13 +65,10 @@ class ConfigBindingFailureMessageTest {
 
     @Test
     fun `the real reason is logged instead of a null message`() {
-        val orchestrator = ComponentRegistrationOrchestrator(
-            container = engine.container,
-            beanEngine = engine,
-            scanPackages = arrayOf("katalyst.ditest.config"),
-        )
+        val orchestrator = ComponentRegistrationOrchestrator(container = engine.container, beanEngine = engine)
+        val plan = LoadedPlan.load(listOf("katalyst.ditest.config"))
 
-        runCatching { orchestrator.registerAllWithValidation() }
+        runCatching { orchestrator.registerPlan(plan, emptySet()) }
 
         val errors = appender.list.filter { it.level == Level.ERROR }
         assertTrue(

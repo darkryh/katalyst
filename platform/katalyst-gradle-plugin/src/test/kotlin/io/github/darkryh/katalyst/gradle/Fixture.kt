@@ -83,7 +83,7 @@ internal class Fixture(val directory: File, private val buildCache: File? = null
     fun fail(vararg arguments: String): BuildResult = runner(arguments).buildAndFail()
 
     /** Runs an installed or packaged application to completion; the fixture application exits after its boot. */
-    fun launch(vararg command: String, environment: Map<String, String> = emptyMap(), strict: Boolean = true): Launch {
+    fun launch(vararg command: String, environment: Map<String, String> = emptyMap()): Launch {
         val process = ProcessBuilder(*command)
             .directory(directory)
             .redirectErrorStream(true)
@@ -91,7 +91,6 @@ internal class Fixture(val directory: File, private val buildCache: File? = null
                 environment()["FIXTURE_EXIT"] = "true"
                 environment()["SERVER_HOST"] = "127.0.0.1"
                 environment()["SERVER_PORT"] = java.net.ServerSocket(0).use { it.localPort }.toString()
-                if (strict) environment()["KATALYST_AOT_STRICT"] = "true"
                 environment().putAll(environment)
             }
             .start()
@@ -179,7 +178,7 @@ internal object Sources {
           password: ""
     """
 
-    /** A suite booting the test environment through the plan, in strict mode. */
+    /** A suite booting the test environment through the plan. */
     fun suiteTest(`package`: String, name: String, scan: String, bean: String = "fixture.app.Greeter") = """
         package $`package`
 
@@ -217,7 +216,6 @@ internal fun applicationBuild(extra: String = "", pluginExtra: String = "", test
     }
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
-        systemProperty("katalyst.aot.strict", "true")
         testLogging {
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             events("failed")

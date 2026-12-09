@@ -6,7 +6,6 @@ import io.github.darkryh.katalyst.scheduler.TestSchedulerContainer
 import io.github.darkryh.katalyst.scheduler.extension.requireScheduler
 import io.github.darkryh.katalyst.scheduler.job.SchedulerJobHandle
 import io.github.darkryh.katalyst.scheduler.service.SchedulerService
-import kotlin.reflect.KFunction
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -19,6 +18,8 @@ import kotlin.test.assertEquals
  */
 class SchedulerInitializerCandidateRulesTest {
 
+    private val plan = SchedulerPlanSupport.generate(listOf(RuleService::class.java.name))
+
     @BeforeTest
     fun setUp() {
         KatalystContainerProvider.set(TestSchedulerContainer(mapOf(SchedulerService::class to SchedulerService())))
@@ -29,15 +30,10 @@ class SchedulerInitializerCandidateRulesTest {
         KatalystContainerProvider.reset()
     }
 
-    private fun candidateNames(service: Service): Set<String> {
-        val method = SchedulerInitializer::class.java.getDeclaredMethod("discoverCandidateMethods", List::class.java)
-        method.isAccessible = true
-        val candidates = method.invoke(SchedulerInitializer(), listOf(service)) as List<*>
-        return candidates.map { candidate ->
-            val field = candidate!!::class.java.getDeclaredField("method").apply { isAccessible = true }
-            (field.get(candidate) as KFunction<*>).name
-        }.toSet()
-    }
+    /** The non-private scheduler methods the plan recorded for [service]'s class (its candidates before the proof). */
+    private fun candidateNames(service: Service): Set<String> =
+        plan.decoded.services.single { it.type == service.javaClass.name }.methods
+            .filter { !it.isPrivate }.map { it.name }.toSet()
 
     @Test
     fun `only non-private members returning SchedulerJobHandle are candidates`() {

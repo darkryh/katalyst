@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.di.test.TestBeanEngine
 import org.slf4j.LoggerFactory
 import kotlin.test.AfterTest
@@ -12,7 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Checks fatal config and table discovery failures and their diagnostics. */
+/** Checks the fatal failures of table registration from a boot plan and their diagnostics. */
 class AutoBindingRegistrarTableDiscoveryLoggingTest {
 
     private lateinit var engine: TestBeanEngine
@@ -43,38 +44,6 @@ class AutoBindingRegistrarTableDiscoveryLoggingTest {
     }
 
     @Test
-    fun `config discovery errors abort startup and are logged with their cause`() {
-        val logger = LoggerFactory.getLogger("ComponentRegistrationOrchestrator") as Logger
-        val configEvents = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(configEvents)
-        val thread = Thread.currentThread()
-        val original = thread.contextClassLoader
-        val failure = IllegalStateException("config scan failure")
-        try {
-            thread.contextClassLoader = object : ClassLoader(original) {
-                override fun getResources(name: String): java.util.Enumeration<java.net.URL> {
-                    if (Thread.currentThread().stackTrace.any { it.className.endsWith(".ConfigBinder") }) {
-                        throw failure
-                    }
-                    return super.getResources(name)
-                }
-            }
-            val error = kotlin.test.assertFailsWith<io.github.darkryh.katalyst.di.exception.KatalystDIException> {
-                ComponentRegistrationOrchestrator(
-                    engine.container, engine, arrayOf("katalyst.ditest.confignotfound"),
-                ).registerAllWithValidation()
-            }
-            assertTrue(error.message.orEmpty().contains("Configuration type discovery failed"))
-            kotlin.test.assertSame(failure, error.cause?.cause)
-            assertTrue(configEvents.list.any { it.level == Level.WARN && it.throwableProxy != null })
-        } finally {
-            thread.contextClassLoader = original
-            logger.detachAppender(configEvents)
-            configEvents.stop()
-        }
-    }
-
-    @Test
     fun `table registration errors abort component startup`() {
         val failingEngine = object : io.github.darkryh.katalyst.di.feature.KatalystBeanEngine by engine {
             override fun registerInstance(
@@ -86,10 +55,9 @@ class AutoBindingRegistrarTableDiscoveryLoggingTest {
                 error("table registration rejected")
             }
         }
+        val plan = LoadedPlan.load(listOf("katalyst.ditest.validtable"))
         val error = kotlin.test.assertFailsWith<io.github.darkryh.katalyst.di.exception.KatalystDIException> {
-            ComponentRegistrationOrchestrator(
-                engine.container, failingEngine, arrayOf("katalyst.ditest.validtable"),
-            ).registerAllWithValidation()
+            ComponentRegistrationOrchestrator(engine.container, failingEngine).registerPlan(plan, emptySet())
         }
         assertTrue(error.message.orEmpty().contains("table discovery and registration"))
         kotlin.test.assertEquals("table registration rejected", error.cause?.message)
@@ -97,13 +65,11 @@ class AutoBindingRegistrarTableDiscoveryLoggingTest {
 
     @Test
     fun `a table whose constructor throws aborts discovery and is reported at WARN`() {
-        val registrar = AutoBindingRegistrar(
-            container = engine.container,
-            beanEngine = engine,
-            scanPackages = arrayOf("katalyst.ditest.tables"),
-        )
+        val registrar = AutoBindingRegistrar(container = engine.container, beanEngine = engine)
 
-        val error = kotlin.test.assertFailsWith<IllegalStateException> { registrar.registerTables() }
+        val error = kotlin.test.assertFailsWith<IllegalStateException> {
+            registrar.registerPlannedTables(LoadedPlan.load(listOf("katalyst.ditest.tables")))
+        }
         assertTrue(error.cause?.message.orEmpty().contains("column 'name' is declared twice"))
 
         val warning = assertNotNull(
@@ -127,30 +93,19 @@ class AutoBindingRegistrarTableDiscoveryLoggingTest {
     }
 
     @Test
-    fun `an abstract table base stays routine at DEBUG`() {
-        val registrar = AutoBindingRegistrar(
-            container = engine.container,
-            beanEngine = engine,
-            scanPackages = arrayOf("katalyst.ditest.validtable"),
+    fun `an abstract table base is not part of the plan and registering the concrete tables stays quiet`() {
+        val plan = LoadedPlan.load(listOf("katalyst.ditest.validtable"))
+        assertTrue(
+            plan.data.tables.none { it.endsWith("AbstractBaseTable") },
+            "a shared abstract table base is a normal declaration shape and is never linked: ${plan.data.tables}",
         )
+        assertTrue(plan.data.tables.any { it.endsWith("RegistrationProbeTable") }, "the concrete table is linked: ${plan.data.tables}")
 
-        registrar.registerTables()
+        AutoBindingRegistrar(container = engine.container, beanEngine = engine).registerPlannedTables(plan)
 
         assertTrue(
-            appender.list.any {
-                it.level == Level.DEBUG &&
-                    it.formattedMessage.contains("katalyst.ditest.validtable.AbstractBaseTable")
-            },
-            "a shared abstract table base is a normal declaration shape and must not warn: " +
-                "${appender.list.map { "${it.level}: ${it.formattedMessage}" }}",
-        )
-        assertTrue(
-            appender.list.none {
-                it.level == Level.WARN && it.formattedMessage.contains("AbstractBaseTable")
-            },
-            "an abstract base must not be reported as a broken table: " +
-                "${appender.list.map { "${it.level}: ${it.formattedMessage}" }}",
+            appender.list.none { it.level == Level.WARN || it.level == Level.ERROR },
+            "registering concrete tables must not warn: ${appender.list.map { "${it.level}: ${it.formattedMessage}" }}",
         )
     }
-
 }

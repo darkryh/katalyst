@@ -1,32 +1,15 @@
 package io.github.darkryh.katalyst.di.internal
 
 import io.github.darkryh.katalyst.di.aot.PlannedDiscoverySnapshot
-import io.github.darkryh.katalyst.di.aot.RuntimeDiscoverySnapshot
 import io.github.darkryh.katalyst.di.test.TestContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import katalyst.ditest.probes.ExternalDependency
 import kotlin.reflect.KClass
-import io.github.darkryh.katalyst.golden.assertDiscoveryGolden
 import io.github.darkryh.katalyst.golden.assertPlannedDiscovery
 import kotlin.test.Test
 
-class RuntimeDiscoverySnapshotTest {
-    @Test
-    fun `scoped DI packages retain their discovery and validation behavior`() {
-        val packages = listOf(
-            "katalyst.ditest.config",
-            "katalyst.ditest.tables",
-            "katalyst.ditest.validtable",
-            "katalyst.ditest.chartables",
-            "katalyst.ditest.persistenceconsumer",
-            "katalyst.ditest.routechar",
-            "io.github.darkryh.katalyst.di",
-        )
-        assertDiscoveryGolden("discovery-scopes", packages.joinToString(separator = "") {
-            RuntimeDiscoverySnapshot.capture(it)
-        } + RuntimeDiscoverySnapshot.capture())
-    }
-
+/** The goldens recorded before runtime discovery was removed remain the expectation of what a plan decides. */
+class LinkedDiscoveryGoldenTest {
     @Test
     fun `the linked test plan decides what the scoped DI goldens recorded`() {
         val packages = listOf(
@@ -41,14 +24,6 @@ class RuntimeDiscoverySnapshotTest {
         assertPlannedDiscovery("discovery-scopes", packages.joinToString(separator = "") {
             PlannedDiscoverySnapshot.capture(it)
         } + PlannedDiscoverySnapshot.capture())
-    }
-
-    @Test
-    fun `a recovered provider is probed again at the next dependency occurrence`() {
-        assertDiscoveryGolden(
-            "discovery-live-probes",
-            RuntimeDiscoverySnapshot.capture("katalyst.ditest.probes", container = failsOnceThenAnswers()),
-        )
     }
 
     @Test

@@ -1,28 +1,25 @@
 package io.github.darkryh.katalyst.config.provider
 
-import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
-import io.github.darkryh.katalyst.scanner.index.BootClasspathIndex
-import org.reflections.Reflections
-import org.reflections.scanners.Scanners
-import org.reflections.util.ClasspathHelper
-import org.reflections.util.ConfigurationBuilder
-import org.reflections.util.FilterBuilder
 import org.slf4j.LoggerFactory
 import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Modifier
 import kotlin.reflect.KClass
 import kotlin.reflect.KParameter
 import kotlin.reflect.full.findAnnotation
-import kotlin.reflect.full.isSubclassOf
 import kotlin.reflect.full.primaryConstructor
 import kotlin.time.Duration
 
 /**
  * Reflective binder for configuration classes.
  *
- * Supports two binding styles, discovered automatically during component scanning:
+ * Applications do not call it: the build discovers the configuration classes in the scan packages and generates a
+ * binder for each one (see the Katalyst Gradle plugin), reading the same keys, in the same order, with the same
+ * conversions and failures as [bind]. It stays public as the manual API for binding a configuration class by hand
+ * (for tests and for code that owns its own configuration objects), and it is the only runtime path that uses
+ * Kotlin reflection (`kotlin-reflect` is a dependency of this artifact for that reason).
+ *
+ * Supports two binding styles:
  *
  *  - **Annotation-driven** — classes annotated with [ConfigPrefix] (with optional per-property
  *    [ConfigKey] overrides) are constructed by reading each primary-constructor property from
@@ -120,136 +117,9 @@ object ConfigBinder {
         }
     }
 
-    /**
-     * Discover all bindable configuration types in the given packages.
-     *
-     * Scans for both [ConfigPrefix]-annotated classes ([Scanners.TypesAnnotated]) and
-     * [ConfigBinding] implementors ([Scanners.SubTypes]). Returns their union, excluding the
-     * [ConfigBinding] interface itself and abstract classes.
-     */
-    fun discoverConfigTypes(scanPackages: Array<String>): Set<KClass<*>> {
-        if (scanPackages.isEmpty()) {
-            return emptySet()
-        }
-
-        val urls = scanPackages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }
-        if (urls.isEmpty()) {
-            return emptySet()
-        }
-
-        val filter = scanPackages.fold(FilterBuilder()) { builder, pkg ->
-            builder.includePackage(pkg)
-        }
-
-        val config = ConfigurationBuilder()
-            .setUrls(urls)
-            .filterInputsBy(filter)
-            .setScanners(Scanners.TypesAnnotated, Scanners.SubTypes)
-
-        val reflections = Reflections(config)
-
-        return collectConfigTypes(
-            annotated = reflections.getTypesAnnotatedWith(ConfigPrefix::class.java),
-            bindings = reflections.getSubTypesOf(ConfigBinding::class.java),
-        )
-    }
-
-    /**
-     * Framework-internal variant of [discoverConfigTypes] that answers from the boot-scoped
-     * [index] instead of running its own classpath scan. Same results as the scanning overload
-     * for the same packages.
-     */
-    @KatalystInternalApi
-    fun discoverConfigTypes(scanPackages: Array<String>, index: BootClasspathIndex): Set<KClass<*>> {
-        if (scanPackages.isEmpty()) {
-            return emptySet()
-        }
-        // Same root resolution as the scanning overload (a cheap resource lookup, not a scan): a
-        // classpath that cannot even be enumerated fails here exactly as it always did.
-        if (scanPackages.flatMap { pkg -> ClasspathHelper.forPackage(pkg) }.isEmpty()) {
-            return emptySet()
-        }
-        return collectConfigTypes(
-            annotated = index.typesAnnotatedWithInPackages(ConfigPrefix::class.java),
-            bindings = index.subTypesOfInPackages(ConfigBinding::class.java),
-        )
-    }
-
-    private fun collectConfigTypes(annotated: Set<Class<*>>, bindings: Set<Class<out ConfigBinding>>): Set<KClass<*>> {
-        val result = mutableSetOf<KClass<*>>()
-
-        annotated.forEach { clazz ->
-            if (isConcrete(clazz)) result += clazz.kotlin
-        }
-
-        bindings.forEach { clazz ->
-            if (clazz != ConfigBinding::class.java && isConcrete(clazz)) result += clazz.kotlin
-        }
-
-        return result
-    }
-
-    /**
-     * Discover, bind, and return every configuration instance keyed by its type.
-     *
-     * Convenience overload that runs [discoverConfigTypes] itself. Callers that already scanned
-     * (e.g. DI bootstrap, which discovers config types once for dependency-graph pre-validation)
-     * should call [bindAll] with that pre-discovered [Set] instead, to avoid a second classpath
-     * scan.
-     *
-     * Fails fast: any single type that cannot be bound aborts the whole operation with a
-     * [ConfigException] naming the offending type.
-     */
-    fun bindAll(scanPackages: Array<String>, provider: ConfigProvider): Map<KClass<*>, Any> =
-        bindAll(discoverConfigTypes(scanPackages), provider)
-
-    /**
-     * Bind every configuration instance for an already-discovered set of types, keyed by type.
-     *
-     * Use this overload whenever the caller already has the result of [discoverConfigTypes] (or
-     * an equivalent scan) on hand, instead of triggering a second, redundant classpath/Reflections
-     * scan.
-     *
-     * Fails fast: any single type that cannot be bound aborts the whole operation with a
-     * [ConfigException] naming the offending type.
-     */
-    fun bindAll(types: Set<KClass<*>>, provider: ConfigProvider): Map<KClass<*>, Any> {
-        if (types.isEmpty()) {
-            return emptyMap()
-        }
-
-        log.info("Discovered {} configuration type(s)", types.size)
-
-        return ConfigAot.withBindingPhase(provider) { bindTypes(types, provider) }
-    }
-
-    private fun bindTypes(types: Set<KClass<*>>, provider: ConfigProvider): Map<KClass<*>, Any> {
-        val result = LinkedHashMap<KClass<*>, Any>()
-        for (type in types) {
-            try {
-                val instance = if (type.isSubclassOf(ConfigBinding::class)) {
-                    @Suppress("UNCHECKED_CAST")
-                    bindBinding(type as KClass<out ConfigBinding>, provider)
-                } else {
-                    bind(type, provider)
-                }
-                result[type] = instance
-                log.debug("Bound configuration {}", type.simpleName)
-            } catch (e: ConfigException) {
-                throw ConfigException("Failed to bind configuration ${type.simpleName}: ${e.message}", e)
-            } catch (e: Exception) {
-                throw ConfigException("Failed to bind configuration ${type.simpleName}: ${e.message}", e)
-            }
-        }
-        return result
-    }
-
     internal fun requireRaw(provider: ConfigProvider, key: String): Any =
         provider.get<Any>(key)
             ?: throw ConfigException("Required configuration key '$key' is missing")
-
-    private fun isConcrete(clazz: Class<*>): Boolean =
-        !clazz.isInterface && !Modifier.isAbstract(clazz.modifiers)
 
     /**
      * Warn when a key is absent but the configuration carries one that *almost* matches.

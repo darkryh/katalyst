@@ -7,8 +7,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * `katalystTestApplication` boots the real environment on the test plan the build linked for this suite (the task
- * runs strict, so a missing plan would fail the boot) and installs the module that plan discovered.
+ * `katalystTestApplication` boots the real environment on the test plan the build linked for this suite (a missing plan
+ * fails the boot) and installs the module that plan discovered.
  */
 class KatalystTestApplicationPlanBootTest {
     private val fixtures = "io.github.darkryh.katalyst.testing.ktor.planboot"

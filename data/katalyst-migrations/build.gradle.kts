@@ -7,8 +7,6 @@ dependencies {
     implementation(projects.katalystDi)
     implementation(projects.katalystPersistence)
 
-    implementation(kotlin("reflect"))
-
     implementation(libs.exposed.migration.jdbc)
     implementation(libs.slf4j.api)
 

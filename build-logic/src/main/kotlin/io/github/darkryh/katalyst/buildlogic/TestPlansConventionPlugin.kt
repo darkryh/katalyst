@@ -42,7 +42,7 @@ import javax.inject.Inject
  *
  * For the module's `test` source set it links every package present in the test and main class outputs over the
  * test runtime class path (`katalystTestPlan`), puts the resulting plan directory first on the class path of every
- * `Test` task, and runs those tasks in strict mode: a boot that finds no usable plan fails instead of falling back.
+ * `Test` task: a boot that finds no usable plan fails.
  * Packages that live outside the module's own outputs (fixtures owned by another module) are named with
  * `katalystTestPlans { extraRoots("com.example.fixtures") }`.
  */
@@ -78,8 +78,6 @@ class TestPlansConventionPlugin : Plugin<Project> {
         val own = test.output + main.output
         // `benchmarkTest` and `loadTest` reuse the `test` task's class path lazily, so they already see its plan.
         val sharing = setOf("benchmarkTest", "loadTest")
-        // No fallback: a boot that does not find its plan is a build problem, not a reason to scan.
-        target.tasks.withType(Test::class.java).configureEach { systemProperty("katalyst.aot.strict", "true") }
         // Every suite a build script declares gets the plan of its own launch layout, so tasks are added once all exist.
         target.afterEvaluate {
             target.tasks.withType(Test::class.java).names.filter { it !in sharing }.forEach { suiteName ->

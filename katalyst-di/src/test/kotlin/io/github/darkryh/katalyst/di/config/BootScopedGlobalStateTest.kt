@@ -27,24 +27,6 @@ class BootScopedGlobalStateTest {
     }
 
     @Test
-    fun `application bootstrap invalidates previously cached scanning indexes`() {
-        val packageName = "io.github.darkryh.katalyst.di.config"
-        val scannerType = io.github.darkryh.katalyst.scanner.scanner.ReflectionsTypeScanner::class.java
-        val cache = scannerType.getDeclaredField("reflectionsCache").apply { isAccessible = true }
-            .get(null) as Map<*, *>
-        val scanner = io.github.darkryh.katalyst.scanner.scanner.ReflectionsTypeScanner(
-            Runnable::class.java, listOf(packageName),
-        )
-        scanner.discover()
-        val first = kotlin.test.assertNotNull(cache[setOf(packageName)])
-        boot()
-        scanner.discover()
-        kotlin.test.assertNotSame(first, cache[setOf(packageName)])
-        stopKatalystStandalone()
-        assertTrue(cache.isEmpty())
-    }
-
-    @Test
     fun `a second bootstrap does not report the first bootstrap's startup warnings`() {
         boot()
         val firstBootWarnings = StartupWarnings.get()

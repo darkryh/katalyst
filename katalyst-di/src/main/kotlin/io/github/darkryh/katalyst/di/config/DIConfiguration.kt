@@ -3,7 +3,6 @@ package io.github.darkryh.katalyst.di.config
 import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
-import io.github.darkryh.katalyst.scanner.scanner.ReflectionsTypeScanner
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
@@ -48,7 +47,7 @@ import kotlin.time.toDuration
 /**
  * Complete DI Configuration for the Katalyst Application.
  *
- * Orchestrates the core modules (core + scanner) and provides
+ * Orchestrates the core modules and provides
  * convenient initialization methods. Optional subsystems (scheduler, events,
  * websockets, etc.) plug in via [KatalystFeature] implementations.
  */
@@ -121,10 +120,10 @@ data class KatalystDIOptions(
  * Bootstraps Katalyst dependency injection with automatic component discovery.
  *
  * This is the core initialization function that:
- * 1. Loads all Katalyst modules (core, scanner, scheduler if enabled)
+ * 1. Loads the boot plan the build linked for this launch (a launch without one does not boot) and all Katalyst modules
  * 2. Starts or augments the installed bean container
- * 3. Performs automatic discovery and registration of components
- * 4. Discovers and registers database tables
+ * 3. Registers the components, configurations and routes the plan selected
+ * 4. Registers the database tables the plan selected
  * 5. Initializes the database schema with discovered tables
  *
  * **Component Discovery:**
@@ -142,7 +141,7 @@ data class KatalystDIOptions(
  * creating a new one.
  *
  * @param databaseConfig Database connection configuration
- * @param scanPackages Package names to scan for components
+ * @param scanPackages Package names the launch scans; they must equal the roots the boot plan was linked for
  * @param features Optional feature set (scheduler, events, websockets, etc.)
  * @return The active Katalyst container facade with all modules loaded
  */
@@ -233,15 +232,13 @@ internal fun bootstrapKatalystContainerInternal(
         val orchestrator = ComponentRegistrationOrchestrator(
             container,
             selectedBeanEngine,
-            scanPackages,
             enabledFeatureIds = features.map { it.id }.toSet(),
         )
         val persistenceBindings = modules.flatMap { it.definitions }
             .filter { it.qualifier == null && it.type in KnownPlatformTypes.persistenceContracts }
             .map { it.type }
             .toSet()
-        if (aotPlan == null) orchestrator.registerAllWithValidation(persistenceBindings)
-        else orchestrator.registerPlan(aotPlan, persistenceBindings)
+        orchestrator.registerPlan(aotPlan, persistenceBindings)
         logger.info("ComponentRegistrationOrchestrator completed with full validation")
         BootstrapProgress.completeLifecycle(
             BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION,
@@ -251,10 +248,8 @@ internal fun bootstrapKatalystContainerInternal(
         if (failure is FatalDependencyValidationException) logger.error(failure.renderReport())
         else logger.error("✗ Error during component registration: {}", failure.message)
         BootstrapProgress.failLifecycle(BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION, failure)
-        if (aotPlan != null) {
-            runCatching { stopKatalystStandalone() }.onFailure { cleanup ->
-                if (cleanup !== failure) failure.addSuppressed(cleanup)
-            }
+        runCatching { stopKatalystStandalone() }.onFailure { cleanup ->
+            if (cleanup !== failure) failure.addSuppressed(cleanup)
         }
         throw failure
     }
@@ -596,7 +591,6 @@ private fun resetBootScopedGlobals() {
     // shutdown seam for a container that is already gone.
     ApplicationShutdown.uninstall()
     activeFeatures = emptyList()
-    ReflectionsTypeScanner.resetCache()
     RegistryManager.resetAll()
     GlobalEventHandlerRegistry.consumeAll()
     BootstrapProgress.clear()

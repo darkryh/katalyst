@@ -32,16 +32,18 @@ dependencies {
     implementation(projects.katalystCore)
     implementation(projects.katalystDi)
     implementation(projects.katalystDiscoveryModel)
-    implementation(libs.asm)
 
     // Testing
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(kotlin("reflect"))
     testImplementation(projects.katalystSchedulerAot)
     testImplementation(projects.katalystAotSpi)
     testImplementation(projects.katalystDiscoveryModel)
     // An SLF4J binding on the test classpath: the discovery tests assert that a rejected
     // scheduler method is reported at WARN, which needs a real appender to capture.
     testImplementation(libs.logback)
+    testImplementation(libs.asm)
+    testImplementation("org.ow2.asm:asm-tree:${libs.versions.asm.get()}")
 }
 
 // Per-module coverage floor (ratchet — raise as coverage grows; never lower). See TESTING_STRATEGY.md.

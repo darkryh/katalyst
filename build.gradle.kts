@@ -131,7 +131,6 @@ dependencies {
     kover(project(":katalyst-core"))
     kover(project(":katalyst-di"))
     kover(project(":katalyst-koin-bean"))
-    kover(project(":katalyst-scanner"))
     kover(project(":katalyst-persistence"))
     kover(project(":katalyst-transactions"))
     kover(project(":katalyst-migrations"))

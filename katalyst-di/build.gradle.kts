@@ -10,7 +10,6 @@ dependencies {
     implementation(projects.katalystCore)
     implementation(projects.katalystTransactions)
     implementation(projects.katalystPersistence)
-    implementation(projects.katalystScanner)
     implementation(projects.katalystKtor)
     implementation(projects.katalystConfigProvider)
     implementation(projects.katalystConfigSpi)
@@ -33,10 +32,6 @@ dependencies {
     implementation(kotlin("reflect"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.slf4j.api)
-
-    // Diagnostics & reflection aids
-    implementation(libs.reflections)
-    implementation(libs.asm)
 
     // Testing
     testImplementation(libs.exposed.core)

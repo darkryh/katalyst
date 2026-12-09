@@ -12,8 +12,8 @@ import kotlin.reflect.KClass
 
 /**
  * Renders what a linked plan decided for a set of scan roots in the line format of the discovery goldens
- * (`src/test/resources/golden`), so the same goldens that froze the previous discovery can be compared with the
- * plan the application boots on.
+ * (`src/test/resources/golden`), so the goldens that froze the former runtime discovery can be compared with the
+ * plan the application boots on. It is also the plan dump tool: see `harness/dump-aot-plan.py`.
  *
  * Only facts a plan carries are rendered: categories, tables, configurations, route install order, each
  * component's constructor descriptor, instantiability, aliases, multibindings and dependencies, the live probes of
@@ -23,16 +23,28 @@ import kotlin.reflect.KClass
  */
 @KatalystInternalApi
 object PlannedDiscoverySnapshot {
-    /** Writes a snapshot of the plan found on the class path for [args]`[1..]` as roots. */
+    /**
+     * Renders the plan found on the class path, so an installed application's plan can be inspected or compared with a
+     * golden: `<output | -> [scan package]...`. `-` writes to standard output. Without packages the plan's own roots
+     * are used (a production plan); packages must equal those roots for a production plan and lie inside the coverage
+     * of a test plan.
+     */
     @JvmStatic
     fun main(args: Array<String>) {
-        require(args.size >= 2) { "Usage: PlannedDiscoverySnapshot <output> <scan package>..." }
-        Files.writeString(Path.of(args.first()), capture(*args.drop(1).toTypedArray()))
+        require(args.isNotEmpty()) { "Usage: PlannedDiscoverySnapshot <output | -> [scan package]..." }
+        val roots = args.drop(1)
+        val text = if (roots.isEmpty()) {
+            val plan = LoadedPlan.load()
+            render(plan, plan.data.roots, null)
+        } else {
+            capture(*roots.toTypedArray())
+        }
+        if (args.first() == "-") print(text) else Files.writeString(Path.of(args.first()), text)
     }
 
     /**
-     * The test plan on the class path, re-linked for [roots] exactly as a test boot would be. When [container] is
-     * absent, preflight sees no external bindings beyond the platform contracts.
+     * The plan on the class path for [roots], as a boot of those roots would select it (a test plan is re-linked for
+     * them). When [container] is absent, preflight sees no external bindings beyond the platform contracts.
      */
     fun capture(vararg roots: String, container: KatalystContainer? = null): String =
         render(LoadedPlan.load(roots.toList()), roots.toList(), container)

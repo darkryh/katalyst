@@ -34,7 +34,7 @@ class AutoBindingRegistrarInitializerMultibindingTest {
 
     @Test
     fun `allows multiple StartupHook implementations without collision`() {
-        val registrar = AutoBindingRegistrar(engine.container, engine, emptyArray())
+        val registrar = AutoBindingRegistrar(engine.container, engine)
 
         registrar.registerInstance(FirstInitializer(), FirstInitializer::class, listOf(StartupHook::class))
         registrar.registerInstance(SecondInitializer(), SecondInitializer::class, listOf(StartupHook::class))
@@ -45,7 +45,7 @@ class AutoBindingRegistrarInitializerMultibindingTest {
 
     @Test
     fun `allows multiple ReadyHook implementations without collision`() {
-        val registrar = AutoBindingRegistrar(engine.container, engine, emptyArray())
+        val registrar = AutoBindingRegistrar(engine.container, engine)
 
         registrar.registerInstance(FirstRuntimeReadyInitializer(), FirstRuntimeReadyInitializer::class, listOf(ReadyHook::class))
         registrar.registerInstance(SecondRuntimeReadyInitializer(), SecondRuntimeReadyInitializer::class, listOf(ReadyHook::class))
@@ -56,7 +56,7 @@ class AutoBindingRegistrarInitializerMultibindingTest {
 
     @Test
     fun `keeps strict collision behavior for non-multibinding secondary interfaces`() {
-        val registrar = AutoBindingRegistrar(engine.container, engine, emptyArray())
+        val registrar = AutoBindingRegistrar(engine.container, engine)
 
         registrar.registerInstance(FirstFooImpl(), FirstFooImpl::class, listOf(FooContract::class))
 

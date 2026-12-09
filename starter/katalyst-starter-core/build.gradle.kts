@@ -6,7 +6,6 @@ dependencies {
     api(projects.katalystCore)
     api(projects.katalystDi)
     api(projects.katalystKoinBean)
-    api(projects.katalystScanner)
     api(projects.katalystConfigProvider)
     api(projects.katalystConfigYaml)
     api(projects.katalystEvents)

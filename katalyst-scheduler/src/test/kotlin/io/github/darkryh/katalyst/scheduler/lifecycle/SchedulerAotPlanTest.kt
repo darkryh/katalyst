@@ -30,9 +30,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * The scheduler's boot-plan section against the scheduler's own runtime discovery: the same candidates, verdicts,
- * rejections, warnings, invocation order and registered jobs, direct call sites for the shapes they cover, and the
- * handling of services outside linked coverage.
+ * The scheduler's boot-plan section: the candidates, verdicts, rejections, warnings, invocation order and registered
+ * jobs it decides, direct call sites for the shapes it covers, and the handling of services outside linked coverage.
+ * The golden records what the scheduler's former runtime discovery produced for the same fixtures.
  */
 class SchedulerAotPlanTest {
     private val loggers = listOf("SchedulerInitializer", "io.github.darkryh.katalyst.scheduler.service.SchedulerService")
@@ -106,11 +106,11 @@ class SchedulerAotPlanTest {
         }
     }
 
-    private fun observe(types: List<Class<*>>, plan: SchedulerPlanSupport.Generated?): Observed {
+    private fun observe(types: List<Class<*>>, plan: SchedulerPlanSupport.Generated): Observed {
         ServiceRegistry.clear()
         appender.list.clear()
         container.requests.clear()
-        if (plan != null) SchedulerPlanSupport.install(plan) else AotPlanAccess.reset()
+        SchedulerPlanSupport.install(plan)
         types.forEach { ServiceRegistry.register(newService(it)) }
         var failure: String? = null
         kotlinx.coroutines.runBlocking {
@@ -126,19 +126,15 @@ class SchedulerAotPlanTest {
     }
 
     @Test
-    fun `the planned boot is observably identical to the dynamic one over every fixture`() {
+    fun `the planned boot over every fixture matches the golden of the former runtime discovery`() {
         val types = fixtureTypes()
         assertTrue(types.size >= 8, "fixtures missing: $types")
-        val plan = SchedulerPlanSupport.generate(types.map { it.name })
-        val dynamic = observe(types, null)
-        val planned = observe(types, plan)
-        assertEquals(dynamic, planned)
-        assertDiscoveryGolden("scheduler-boot", dynamic.snapshot())
+        val planned = observe(types, SchedulerPlanSupport.generate(types.map { it.name }))
         assertDiscoveryGolden("scheduler-boot", planned.snapshot())
         // The scenario is only meaningful if it really covers accepted jobs, rejections and a failure.
-        assertTrue(dynamic.logs.any { it.contains("Scheduling cron task 'plan.public'") }, dynamic.logs.toString())
-        assertTrue(dynamic.logs.any { it.contains("not registered") && it.contains("private") }, dynamic.logs.toString())
-        assertTrue(dynamic.logs.any { it.contains("not registered") && it.contains("does not reach") }, dynamic.logs.toString())
+        assertTrue(planned.logs.any { it.contains("Scheduling cron task 'plan.public'") }, planned.logs.toString())
+        assertTrue(planned.logs.any { it.contains("not registered") && it.contains("private") }, planned.logs.toString())
+        assertTrue(planned.logs.any { it.contains("not registered") && it.contains("does not reach") }, planned.logs.toString())
     }
 
     @Test
@@ -178,15 +174,5 @@ class SchedulerAotPlanTest {
         assertTrue(privateMethod.isPrivate)
         assertEquals(PlanFormat.NO_CALL_SITE, privateMethod.site)
         assertNotEquals(null, plan.decoded.sitesClass)
-    }
-
-    @Test
-    fun `the discovery comparison tool finds no difference between the plan and runtime discovery`() {
-        val types = fixtureTypes()
-        val plan = SchedulerPlanSupport.generate(types.map { it.name })
-        val notes = mutableListOf<String>()
-        val issues = SchedulerPlanDiscoveryCheck().compare(plan.section, mapOf("services" to types)) { notes += it }
-        assertEquals(emptyList(), issues)
-        assertTrue(notes.first().contains("service(s) planned"), notes.toString())
     }
 }

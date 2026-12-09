@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 
 /**
  * A suite boots through the test plan its build linked for its own launch, and every boot selects the part of that
- * plan it asks for. These run in strict mode, so a boot that did not find a plan would fail rather than scan.
+ * plan it asks for. A boot that did not find a plan fails.
  */
 class TestPlanSelectionTest {
     private val base = "io.github.darkryh.katalyst.testing.core.secondarytypes"
@@ -26,12 +26,11 @@ class TestPlanSelectionTest {
         }.use { it.container.getOrNull(PaymentGateway::class)?.provider }
 
     @Test
-    fun `the first plan on the class path is the suite's test plan and the build runs strict`() {
+    fun `the first plan on the class path is the suite's test plan`() {
         val resource = checkNotNull(javaClass.classLoader.getResource(PlanFormat.RESOURCE))
         val plan = resource.openStream().buffered().use { PlanFormat.read(DataInputStream(it)) }
         assertTrue(plan.testPlan, "the plan a test boots on must be a test plan")
         assertNull(plan.mainClass, "a test plan is not bound to an entry point")
-        assertEquals("true", System.getProperty("katalyst.aot.strict"), "test tasks run without a discovery fallback")
         assertTrue(plan.roots.any { it == "io.github.darkryh.katalyst.testing.core" }, "coverage is derived from the module's outputs: ${plan.roots}")
     }
 

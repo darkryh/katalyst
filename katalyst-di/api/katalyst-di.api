@@ -54,15 +54,6 @@ public final class io/github/darkryh/katalyst/di/analysis/ComponentNode {
 	public final fun unresolvableDependencies ()Ljava/util/List;
 }
 
-public final class io/github/darkryh/katalyst/di/analysis/ComponentOrderComputer {
-	public fun <init> (Lio/github/darkryh/katalyst/di/analysis/DependencyGraph;)V
-	public final fun computeOrder ()Ljava/util/List;
-	public final fun describe ()Ljava/lang/String;
-	public final fun getInitialComponents ()Ljava/util/List;
-	public final fun getInstantiationGroup (Lkotlin/reflect/KClass;)I
-	public final fun validateOrder (Ljava/util/List;)Z
-}
-
 public final class io/github/darkryh/katalyst/di/analysis/Dependency {
 	public fun <init> (Lkotlin/reflect/KClass;Ljava/lang/String;ZZLio/github/darkryh/katalyst/di/analysis/DependencySource;Lkotlin/reflect/KClass;ZLio/github/darkryh/katalyst/di/analysis/InjectionMode;Ljava/lang/String;)V
 	public synthetic fun <init> (Lkotlin/reflect/KClass;Ljava/lang/String;ZZLio/github/darkryh/katalyst/di/analysis/DependencySource;Lkotlin/reflect/KClass;ZLio/github/darkryh/katalyst/di/analysis/InjectionMode;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -90,12 +81,6 @@ public final class io/github/darkryh/katalyst/di/analysis/Dependency {
 	public final fun isOptional ()Z
 	public final fun isResolvable ()Z
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class io/github/darkryh/katalyst/di/analysis/DependencyAnalyzer {
-	public fun <init> (Ljava/util/Map;Lio/github/darkryh/katalyst/core/di/KatalystContainer;[Ljava/lang/String;Ljava/util/Set;)V
-	public synthetic fun <init> (Ljava/util/Map;Lio/github/darkryh/katalyst/core/di/KatalystContainer;[Ljava/lang/String;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun buildGraph ()Lio/github/darkryh/katalyst/di/analysis/DependencyGraph;
 }
 
 public final class io/github/darkryh/katalyst/di/analysis/DependencyGraph {
@@ -444,26 +429,6 @@ public final class io/github/darkryh/katalyst/di/config/SslConfiguration {
 	public final fun validate ()V
 }
 
-public final class io/github/darkryh/katalyst/di/discovery/DiscoverySnapshot {
-	public fun <init> (Ljava/util/Map;)V
-	public final fun asValidationMap ()Ljava/util/Map;
-	public final fun component1 ()Ljava/util/Map;
-	public final fun copy (Ljava/util/Map;)Lio/github/darkryh/katalyst/di/discovery/DiscoverySnapshot;
-	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/di/discovery/DiscoverySnapshot;Ljava/util/Map;ILjava/lang/Object;)Lio/github/darkryh/katalyst/di/discovery/DiscoverySnapshot;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAllTypes ()Ljava/util/Set;
-	public final fun getCategories ()Ljava/util/Map;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-	public final fun types (Ljava/lang/String;)Ljava/util/Set;
-}
-
-public final class io/github/darkryh/katalyst/di/discovery/DiscoverySnapshotBuilder {
-	public fun <init> ()V
-	public final fun build ()Lio/github/darkryh/katalyst/di/discovery/DiscoverySnapshot;
-	public final fun category (Ljava/lang/String;Ljava/util/Set;)Lio/github/darkryh/katalyst/di/discovery/DiscoverySnapshotBuilder;
-}
-
 public final class io/github/darkryh/katalyst/di/error/CircularDependencyError : io/github/darkryh/katalyst/di/error/ValidationError {
 	public fun <init> (Ljava/util/List;)V
 	public final fun component1 ()Ljava/util/List;
@@ -754,7 +719,7 @@ public abstract interface annotation class io/github/darkryh/katalyst/di/injecti
 
 public final class io/github/darkryh/katalyst/di/internal/AutoBindingRegistrar {
 	public static final field Companion Lio/github/darkryh/katalyst/di/internal/AutoBindingRegistrar$Companion;
-	public fun <init> (Lio/github/darkryh/katalyst/core/di/KatalystContainer;Lio/github/darkryh/katalyst/di/feature/KatalystBeanEngine;[Ljava/lang/String;)V
+	public fun <init> (Lio/github/darkryh/katalyst/core/di/KatalystContainer;Lio/github/darkryh/katalyst/di/feature/KatalystBeanEngine;)V
 }
 
 public final class io/github/darkryh/katalyst/di/internal/AutoBindingRegistrar$Companion {
@@ -762,9 +727,8 @@ public final class io/github/darkryh/katalyst/di/internal/AutoBindingRegistrar$C
 }
 
 public final class io/github/darkryh/katalyst/di/internal/ComponentRegistrationOrchestrator {
-	public fun <init> (Lio/github/darkryh/katalyst/core/di/KatalystContainer;Lio/github/darkryh/katalyst/di/feature/KatalystBeanEngine;[Ljava/lang/String;Ljava/util/Set;)V
-	public synthetic fun <init> (Lio/github/darkryh/katalyst/core/di/KatalystContainer;Lio/github/darkryh/katalyst/di/feature/KatalystBeanEngine;[Ljava/lang/String;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun registerAllWithValidation ()V
+	public fun <init> (Lio/github/darkryh/katalyst/core/di/KatalystContainer;Lio/github/darkryh/katalyst/di/feature/KatalystBeanEngine;Ljava/util/Set;)V
+	public synthetic fun <init> (Lio/github/darkryh/katalyst/core/di/KatalystContainer;Lio/github/darkryh/katalyst/di/feature/KatalystBeanEngine;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
 public final class io/github/darkryh/katalyst/di/internal/KtorModuleRegistry : io/github/darkryh/katalyst/di/registry/ResettableRegistry {

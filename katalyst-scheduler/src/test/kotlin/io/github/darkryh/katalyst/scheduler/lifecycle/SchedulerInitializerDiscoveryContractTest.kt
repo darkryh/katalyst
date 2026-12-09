@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
+import io.github.darkryh.katalyst.di.aot.AotPlanAccess
 import io.github.darkryh.katalyst.di.internal.ServiceRegistry
 import io.github.darkryh.katalyst.scheduler.TestSchedulerContainer
 import io.github.darkryh.katalyst.scheduler.exception.SchedulerInvocationException
@@ -35,7 +36,7 @@ import kotlin.test.assertTrue
  * All cron fixtures use far-future expressions (03:00-07:00 on 1 January) so no job body ever
  * runs during the suite.
  */
-open class SchedulerInitializerDiscoveryContractTest {
+class SchedulerInitializerDiscoveryContractTest {
 
     private lateinit var scheduler: SchedulerService
     private val initializerLogger = LoggerFactory.getLogger("SchedulerInitializer") as Logger
@@ -45,6 +46,10 @@ open class SchedulerInitializerDiscoveryContractTest {
     @BeforeTest
     fun setUp() {
         scheduler = SchedulerService()
+        // The services' reflection and bytecode work is answered by the plan the build-side contributor produces.
+        SchedulerPlanSupport.install(
+            SchedulerPlanSupport.generate(SchedulerPlanSupport.serviceClasses { it.startsWith("io.github.darkryh.katalyst.scheduler.lifecycle.") }),
+        )
         KatalystContainerProvider.set(TestSchedulerContainer(mapOf(SchedulerService::class to scheduler)))
         ServiceRegistry.clear()
 
@@ -63,6 +68,7 @@ open class SchedulerInitializerDiscoveryContractTest {
         initializerLogger.level = previousLevel
 
         scheduler.close()
+        AotPlanAccess.reset()
         ServiceRegistry.clear()
         KatalystContainerProvider.reset()
     }

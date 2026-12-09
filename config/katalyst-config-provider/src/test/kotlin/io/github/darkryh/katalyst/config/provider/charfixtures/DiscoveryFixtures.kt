@@ -4,7 +4,7 @@ import io.github.darkryh.katalyst.config.provider.ConfigBinding
 import io.github.darkryh.katalyst.config.provider.ConfigPrefix
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 
-/** Fixtures for ConfigBinderDiscoveryCharacterizationTest; only that test scans this package. */
+/** Fixtures the manual-binding test of ConfigBinderTest binds by name (frozen order, including shapes that cannot bind). */
 @ConfigPrefix("concrete")
 data class ConcretePrefixed(val a: String = "x")
 
