@@ -1,6 +1,8 @@
+import org.gradle.api.attributes.Usage
+
 plugins {
     `java-gradle-plugin`
-    id("io.github.darkryh.katalyst.conventions.base")
+    id("io.github.darkryh.katalyst.conventions.common")
 }
 
 // Consumer-facing Gradle plugin. Applying `id("io.github.darkryh.katalyst")` in an application
@@ -19,6 +21,81 @@ dependencies {
     implementation(projects.katalystAot)
     implementation(projects.katalystDiscoveryModel)
     implementation(libs.kotlin.serialization.gradle.plugin)
+}
+
+// The functional tests build real fixture applications with Gradle TestKit. A fixture links the framework runtime
+// from these project artifacts (one file path per line), so the tests need no published version.
+val fixtureRuntime: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes.attribute(
+        Usage.USAGE_ATTRIBUTE,
+        objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+    )
+}
+val fixtureTesting: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes.attribute(
+        Usage.USAGE_ATTRIBUTE,
+        objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+    )
+}
+val fixtureCompanion: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+    attributes.attribute(
+        Usage.USAGE_ATTRIBUTE,
+        objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+    )
+}
+val fixtureScheduler: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes.attribute(
+        Usage.USAGE_ATTRIBUTE,
+        objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+    )
+}
+
+dependencies {
+    testImplementation(gradleTestKit())
+    fixtureRuntime(projects.katalystStarterWeb)
+    fixtureRuntime(projects.katalystStarterEngineCio)
+    fixtureRuntime(projects.katalystStarterPersistence)
+    fixtureTesting(projects.katalystStarterTest)
+    fixtureScheduler(projects.katalystScheduler)
+    fixtureCompanion(projects.katalystSchedulerAot)
+}
+
+val fixtureClasspath = tasks.register("fixtureClasspath") {
+    val runtime = files(fixtureRuntime)
+    val scheduler = files(fixtureScheduler)
+    val testing = files(fixtureTesting)
+    val companion = files(fixtureCompanion)
+    val companionVersion = project.version.toString()
+    val directory = layout.buildDirectory.dir("fixture")
+    inputs.files(runtime, scheduler, testing, companion)
+    inputs.property("companionVersion", companionVersion)
+    outputs.dir(directory)
+    doLast {
+        val out = directory.get().asFile.apply { mkdirs() }
+        out.resolve("runtime.txt").writeText(runtime.files.joinToString("\n") { it.absolutePath })
+        out.resolve("testing.txt").writeText(testing.files.joinToString("\n") { it.absolutePath })
+        out.resolve("companion.txt").writeText(companionVersion + "\n" + companion.singleFile.absolutePath)
+        out.resolve("scheduler.txt").writeText(scheduler.files.joinToString("\n") { it.absolutePath })
+    }
+}
+
+tasks.test {
+    dependsOn(fixtureClasspath)
+    val fixtures = layout.buildDirectory.dir("fixture")
+    systemProperty("katalyst.fixture.directory", fixtures.get().asFile.absolutePath)
+    systemProperty("katalyst.fixture.gradleUserHome", gradle.gradleUserHomeDir.absolutePath)
+    // The TestKit builds run on the JDK that runs this build.
+    systemProperty("katalyst.fixture.javaHome", System.getProperty("java.home"))
+    maxHeapSize = "1g"
 }
 
 gradlePlugin {

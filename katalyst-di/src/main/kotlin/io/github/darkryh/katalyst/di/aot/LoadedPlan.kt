@@ -222,7 +222,9 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             val launch = System.getProperty("java.class.path").split(File.pathSeparatorChar)
                 .map { File(it.ifEmpty { "." }).absoluteFile.normalize() }.distinct()
             val sealStart = System.nanoTime()
-            val singleArchive = launch.singleOrNull()?.takeIf { it.isFile && it == planOrigin }
+            // The JVM reports the path it was started with; the plan origin is the real location of the archive.
+            fun real(file: File): File = runCatching { file.canonicalFile }.getOrElse { file }
+            val singleArchive = launch.singleOrNull()?.takeIf { it.isFile && real(it) == real(planOrigin) }
             val fatFailure = singleArchive?.let(ArchiveSeal::verify)
             if (fatFailure != null && !fatFailure.startsWith("archive carries no Katalyst seal")) error(fatFailure)
             if (singleArchive == null || fatFailure != null) {
