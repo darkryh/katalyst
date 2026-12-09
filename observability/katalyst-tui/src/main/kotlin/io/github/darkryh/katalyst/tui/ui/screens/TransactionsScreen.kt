@@ -23,7 +23,9 @@ fun TransactionsScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBac
         SectionMissing("Transactions", "No transaction manager is active on the attached backend.", theme)
         return
     }
-    val total = tx.committed + tx.rolledBack + tx.timedOut + tx.failed
+    // `failed` is the capturer's rolledBack + timedOut aggregate, so it is neither added to the
+    // total nor shown as a third outcome — that double-counted every rollback.
+    val total = tx.committed + tx.rolledBack + tx.timedOut
 
     SubScreen(
         title = "Transactions",
@@ -32,7 +34,6 @@ fun TransactionsScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBac
             add("committed ${tx.committed}")
             add(if (tx.rolledBack > 0) "⚠ rolled back ${tx.rolledBack}" else "rolled back 0")
             add(if (tx.timedOut > 0) "✗ timed out ${tx.timedOut}" else "timed out 0")
-            add(if (tx.failed > 0) "✗ failed ${tx.failed}" else "failed 0")
             add("p95 ${formatMs(tx.p95Ms.toLong())}")
         },
         theme = theme,

@@ -5,6 +5,7 @@ import io.github.darkryh.katalyst.telemetry.model.DescriptorStatus
 import io.github.darkryh.katalyst.telemetry.model.RunDescriptor
 import io.github.darkryh.katalyst.telemetry.model.TelemetrySnapshot
 import io.github.darkryh.katalyst.tui.attach.RunDiscovery
+import io.github.darkryh.katalyst.tui.ui.SessionLedger
 import io.github.darkryh.katalyst.tui.attach.ShutdownCoordinator
 import io.github.darkryh.katalyst.tui.attach.TelemetryClient
 import kotlinx.coroutines.delay
@@ -97,6 +98,7 @@ class InspectorViewModel(
                 }
 
                 else -> updateState {
+                    SessionLedger.observe(live.second)
                     it.copy(
                         backends = found,
                         selected = live.first,

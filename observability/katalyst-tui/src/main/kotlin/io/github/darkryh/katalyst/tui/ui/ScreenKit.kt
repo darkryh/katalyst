@@ -9,6 +9,7 @@ import io.github.darkryh.dispatch.layout.Row
 import io.github.darkryh.dispatch.modifier.Modifier
 import io.github.darkryh.dispatch.modifier.fillMaxWidth
 import io.github.darkryh.dispatch.modifier.weight
+import io.github.darkryh.dispatch.runtime.LocalExitPromptState
 import io.github.darkryh.dispatch.runtime.LocalHibernation
 import io.github.darkryh.dispatch.runtime.requireDispatchScope
 import io.github.darkryh.dispatch.theme.DispatchTheme
@@ -17,6 +18,7 @@ import io.github.darkryh.dispatch.widget.Panel
 import io.github.darkryh.dispatch.widget.Text
 import io.github.darkryh.dispatch.widget.TextOverflow
 import io.github.darkryh.dispatch.widget.rememberTableState
+import io.github.darkryh.katalyst.tui.embedded.EmbeddedTuiSession
 import io.github.darkryh.katalyst.tui.viewmodel.InspectorUiState
 import java.time.Instant
 import java.time.ZoneId
@@ -127,7 +129,9 @@ fun SubFooter(
 ) {
     Row(modifier = Modifier.fillMaxWidth()) {
         val hibernating = LocalHibernation.current?.isHibernating == true
-        if (hibernating) {
+        if (LocalExitPromptState.current.isArmed) {
+            Text(exitConfirmHint(EmbeddedTuiSession.embedded), style = theme.warning, modifier = Modifier.weight(1f), maxLines = 1)
+        } else if (hibernating) {
             Text(HIBERNATION_HINT, style = theme.warning, modifier = Modifier.weight(1f), maxLines = 1)
         } else {
             Text(hint, style = theme.muted, modifier = Modifier.weight(1f), maxLines = 1)

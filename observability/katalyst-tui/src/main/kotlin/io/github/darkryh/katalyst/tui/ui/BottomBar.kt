@@ -14,6 +14,7 @@ import io.github.darkryh.dispatch.layout.Row
 import io.github.darkryh.dispatch.modifier.Modifier
 import io.github.darkryh.dispatch.modifier.fillMaxWidth
 import io.github.darkryh.dispatch.modifier.weight
+import io.github.darkryh.dispatch.runtime.LocalExitPromptState
 import io.github.darkryh.dispatch.runtime.LocalHibernation
 import io.github.darkryh.dispatch.runtime.requireDispatchScope
 import io.github.darkryh.dispatch.theme.DispatchTheme
@@ -86,7 +87,10 @@ fun BottomBar(
                 // Confirmed gone. Quitting now is the honest end of "stop the server and quit".
                 // detachRequested is left alone: it only means anything to the embedded feature,
                 // which by definition is not running in this branch.
-                ShutdownResult.Stopped -> scope.exit(0)
+                ShutdownResult.Stopped -> {
+                    backendStoppedByInspector = true
+                    scope.exit(0)
+                }
                 ShutdownResult.NoBackend -> PaletteState.message = NO_BACKEND_MESSAGE
                 is ShutdownResult.StillRunning -> PaletteState.message =
                     "${result.descriptor.appName} (pid ${result.descriptor.pid}) took the request but " +
@@ -166,6 +170,12 @@ fun BottomBar(
             val message = PaletteState.message
             val hibernating = LocalHibernation.current?.isHibernating == true
             when {
+                LocalExitPromptState.current.isArmed -> Text(
+                    exitConfirmHint(EmbeddedTuiSession.embedded),
+                    style = theme.warning,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                )
                 hibernating -> Text(
                     HIBERNATION_HINT,
                     style = theme.warning,

@@ -4,6 +4,8 @@ import io.github.darkryh.katalyst.di.feature.KatalystBeanContext
 import io.github.darkryh.katalyst.di.feature.KatalystFeature
 import io.github.darkryh.katalyst.tui.isInteractiveTerminal
 import io.github.darkryh.katalyst.tui.runInspectorTui
+import io.github.darkryh.katalyst.tui.ui.SessionEnding
+import io.github.darkryh.katalyst.tui.ui.printGoodbye
 import org.slf4j.LoggerFactory
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
@@ -112,6 +114,7 @@ object EmbeddedTuiFeature : KatalystFeature, io.github.darkryh.katalyst.di.featu
                     if (EmbeddedTuiSession.detachRequested) {
                         // `/exit`: close only the inspector. The backend keeps serving; console
                         // logging returns so the terminal is not left silent.
+                        printGoodbye(SessionEnding.INSPECTOR_CLOSED)
                         restoreLogLevel?.invoke()
                         logger.info(
                             "Inspector detached — backend keeps running; console logging restored. " +
@@ -121,6 +124,7 @@ object EmbeddedTuiFeature : KatalystFeature, io.github.darkryh.katalyst.di.featu
                         // `/shutdown` or Ctrl+C: in embedded mode the TUI is the console, so
                         // quitting it stops the backend (shutdown hooks run: descriptor flips to
                         // STOPPING/STOPPED, server stops).
+                        printGoodbye(SessionEnding.SERVER_STOPPED)
                         exitProcess(0)
                     }
                 }

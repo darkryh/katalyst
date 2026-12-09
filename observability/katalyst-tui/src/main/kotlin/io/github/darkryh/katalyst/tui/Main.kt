@@ -59,6 +59,8 @@ fun main(args: Array<String>) {
         exitProcess(64)
     }
     runInspectorTui(args)
+    // Standalone: Ctrl+C or /exit leaves the backend running; /shutdown stops it.
+    printGoodbye(if (backendStoppedByInspector) SessionEnding.SERVER_STOPPED else SessionEnding.INSPECTOR_CLOSED)
 }
 
 /**

@@ -107,6 +107,15 @@ class ScreensRenderTest {
     }
 
     @Test
+    fun `a rollback is counted once on the Transactions screen`() {
+        // As the capturer reports it: 5 committed, 1 rolled back, failed = rolledBack + timedOut = 1.
+        val tx = sampleSnapshot.transactions!!.copy(committed = 5, rolledBack = 1, timedOut = 0, failed = 1)
+        val frame = render(100, 42) { TransactionsScreen(sampleSnapshot.copy(transactions = tx), theme) {} }
+        assertTrue(frame.contains("5 of 6 committed"), frame.toString())
+        assertFalse(frame.text[1].contains("Failed"), "the aggregate is not shown as a separate outcome: ${frame.text[1]}")
+    }
+
+    @Test
     fun `a missing section says so instead of crashing`() {
         screens.forEach { (section, screen) ->
             val frame = render(100, 42) { screen(null) }
