@@ -84,18 +84,8 @@ class InspectorViewModel(
                 delay(250.milliseconds)
                 continue
             }
-            // Drop descriptors a backend has already marked dead so a leftover file can't pin us.
-            val found = runCatching { RunDiscovery.discover() }.getOrDefault(emptyList())
-                .filter { it.status != DescriptorStatus.STOPPED && it.status != DescriptorStatus.STOPPING }
-
-            // Try the pinned backend first (embedded = the host process, else the previous
-            // selection), then any other live one — so a crashed or stale descriptor never traps
-            // us: we fall through to a backend that actually answers.
-            val pinnedPid = preferredPid ?: currentState.selected?.pid
-            val ordered = buildList {
-                pinnedPid?.let { pid -> found.firstOrNull { it.pid == pid }?.let(::add) }
-                addAll(found.filter { it.pid != pinnedPid })
-            }
+            val found = liveDescriptors(runCatching { RunDiscovery.discover() }.getOrDefault(emptyList()))
+            val ordered = attachCandidates(found, preferredPid, currentState.selected?.pid)
 
             when (val live = attachToFirstLive(ordered)) {
                 null -> updateState {
@@ -137,5 +127,34 @@ class InspectorViewModel(
             if (snapshot != null) return descriptor to snapshot
         }
         return null
+    }
+}
+
+/**
+ * Descriptors worth probing: not marked STOPPED/STOPPING by their backend, and whose process still
+ * exists — a leftover file from a killed backend would otherwise show as "No response" forever.
+ */
+internal fun liveDescriptors(
+    found: List<RunDescriptor>,
+    isAlive: (Long) -> Boolean = RunDiscovery::isAlive,
+): List<RunDescriptor> = found.filter {
+    it.status != DescriptorStatus.STOPPED && it.status != DescriptorStatus.STOPPING && isAlive(it.pid)
+}
+
+/**
+ * The order in which to try backends. Embedded ([preferredPid] set): only the host process — even
+ * before its descriptor appears, the inspector waits for it instead of showing some other backend
+ * on the machine. Standalone: the previous selection first, then every other live backend, so a
+ * backend that stops answering never traps the inspector.
+ */
+internal fun attachCandidates(
+    found: List<RunDescriptor>,
+    preferredPid: Long?,
+    previousPid: Long?,
+): List<RunDescriptor> {
+    if (preferredPid != null) return found.filter { it.pid == preferredPid }
+    return buildList {
+        previousPid?.let { pid -> found.firstOrNull { it.pid == pid }?.let(::add) }
+        addAll(found.filter { it.pid != previousPid })
     }
 }

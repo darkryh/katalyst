@@ -35,6 +35,14 @@ object RunDiscovery {
             .mapNotNull { parse(it) }
     }
 
+    /**
+     * Whether the process behind a descriptor still exists. A backend killed outright (SIGKILL, a crash,
+     * power loss) never gets to mark its descriptor STOPPED, so its file keeps claiming RUNNING forever.
+     * Unknown (the platform cannot tell) counts as alive, so nothing is hidden on a guess.
+     */
+    fun isAlive(pid: Long): Boolean =
+        runCatching { ProcessHandle.of(pid).map { it.isAlive }.orElse(false) }.getOrDefault(true)
+
     private fun parse(file: File): RunDescriptor? = runCatching {
         json.decodeFromString(RunDescriptor.serializer(), file.readText())
     }.getOrNull()
