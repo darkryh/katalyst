@@ -35,10 +35,19 @@ private fun buildEmbeddedServer(
 ): EmbeddedServer<ApplicationEngine, ApplicationEngine.Configuration> {
     val config = KatalystCommandLineConfig.prepare(bootstrapArgs.ktorArgs, bootstrapArgs.forceCliConfig)
 
-    return EmbeddedServer(config.rootConfig, Netty) {
+    var drainGraceMillis = 0L
+    val server = EmbeddedServer(config.rootConfig, Netty) {
         takeFrom(config.engineConfig)
         loadConfiguration(config.environment.config)
-    } as EmbeddedServer<ApplicationEngine, ApplicationEngine.Configuration>
+        drainGraceMillis = shutdownGracePeriod.coerceAtMost(shutdownTimeout)
+        // Netty's event-loop quiet period waits even when the server has no work. Use
+        // the configured grace for the request drain instead, with a zero quiet period.
+        shutdownGracePeriod = 0
+    }
+    val drain = NettyRequestDrain(drainGraceMillis)
+    server.monitor.subscribe(ApplicationStarting, drain::install)
+    server.monitor.subscribe(ApplicationStopPreparing) { drain.stopAcceptingAndDrain() }
+    return server as EmbeddedServer<ApplicationEngine, ApplicationEngine.Configuration>
 }
 
 internal fun NettyApplicationEngine.Configuration.loadConfiguration(config: ApplicationConfig) {
