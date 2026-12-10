@@ -11,54 +11,46 @@ declare for the main dependencies, so add the BOM to the test configuration too 
 starter's version:
 
 ```kotlin
-testImplementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta06"))
+testImplementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta07"))
 testImplementation("io.github.darkryh.katalyst:katalyst-starter-test")
 ```
 
-`katalyst-starter-test` brings the test host (`katalystTestEnvironment`,
-`katalystTestApplication`), JUnit 5, the Ktor WebSocket test client, and Testcontainers for
-PostgreSQL transitively — you don't list them yourself.
+`katalyst-starter-test` brings the integration test helpers, `katalystTestApplication`,
+JUnit 5, the Ktor WebSocket test client, and Testcontainers for PostgreSQL.
 
 ## Choose a helper
 
 | Goal | Helper |
 |------|--------|
 | Unit-test a config reader or validator | `FakeConfigProvider` (no DI bootstrap) |
-| Integration-test services, repositories, events, scheduler | `katalystTestEnvironment` |
+| Integration-test services, repositories, events, scheduler | `katalystTest` |
+| Run a suspending test in an environment you already manage | `env.runTest` |
+| Exercise a race between callers | `env.concurrently` |
 | End-to-end test over HTTP or WebSockets | `katalystTestApplication` |
-| Test against real Postgres | `katalystTestEnvironment` + Testcontainers |
+| Test against real Postgres | `katalystTest` + Testcontainers |
 
-## Integration tests with katalystTestEnvironment
+## Integration tests with katalystTest
 
-`katalystTestEnvironment` boots the full container against a database and resolves beans with
-`environment.get<T>()`. Use `inMemoryDatabaseConfig()` for a fast embedded H2 database.
+Use `katalystTest` in place of a hand-written `runTest` wrapper for a suspending integration
+test. It boots the container, runs the test with a real-time timeout (60 seconds by default),
+and closes the environment even on failure. Resolve beans with `get<T>()` inside the block.
+Use `inMemoryDatabaseConfig()` for a fast embedded H2 database.
 
 ```kotlin
-import io.github.darkryh.katalyst.testing.core.KatalystTestEnvironment
-import io.github.darkryh.katalyst.testing.core.katalystTestEnvironment
 import io.github.darkryh.katalyst.testing.core.inMemoryDatabaseConfig
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
+import io.github.darkryh.katalyst.testing.core.katalystTest
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 
 class AuthServiceIntegrationTest {
-    private lateinit var env: KatalystTestEnvironment
-
-    @BeforeTest
-    fun setUp() {
-        env = katalystTestEnvironment {
+    @Test
+    fun `registers an account`() = katalystTest(
+        configure = {
             database(inMemoryDatabaseConfig())
             scan("com.example")
-        }
-    }
-
-    @AfterTest
-    fun tearDown() = env.close()
-
-    @Test
-    fun `registers an account`() = runBlocking {
-        val service = env.get<AuthService>()
+        },
+    ) {
+        val service = get<AuthService>()
         val account = service.register("a@example.com", "Ada")
         assertNotNull(account.id)
     }
@@ -69,15 +61,39 @@ The environment installs the same optional features as production — `ConfigPro
 migrations, scheduler, and WebSockets (when on the classpath) — so calls like
 `requireScheduler()` behave identically.
 
+### Reuse an environment and start concurrent calls
+
+If the fixture already manages a `KatalystTestEnvironment`, use `env.runTest` for the test
+body. It uses the same real-time timeout and leaves teardown to the fixture. Call
+`concurrently` inside the block to release workers from a shared start gate on a dedicated
+thread pool. The returned `List<Result<T>>` lets you assert each caller's outcome by index.
+
+```kotlin
+import io.github.darkryh.katalyst.testing.core.concurrently
+import io.github.darkryh.katalyst.testing.core.runTest
+import kotlin.time.Duration.Companion.seconds
+
+@Test
+fun `registers two accounts concurrently`() = env.runTest(timeout = 20.seconds) {
+    val service = get<AuthService>()
+    val results = concurrently(times = 2) { index ->
+        service.register("account-$index@example.com", "Account $index")
+    }
+    results.forEach { assertNotNull(it.getOrThrow().id) }
+}
+```
+
 ### Override a binding
 
 Swap a dependency for a fake with `overrideModules`:
 
 ```kotlin
-env = katalystTestEnvironment {
+katalystTest(configure = {
     database(inMemoryDatabaseConfig())
     scan("com.example")
     overrideModules(module { single<Clock> { FixedClock() } })
+}) {
+    // Exercise the service with the fixed clock.
 }
 ```
 
@@ -86,15 +102,19 @@ env = katalystTestEnvironment {
 Pass a `DatabaseConfig` pointing at the container instead of `inMemoryDatabaseConfig()`:
 
 ```kotlin
-val postgres = PostgreSQLContainer("postgres:16").apply { start() }
-env = katalystTestEnvironment {
-    database(DatabaseConfig(
-        url = postgres.jdbcUrl,
-        username = postgres.username,
-        password = postgres.password,
-        driver = "org.postgresql.Driver"
-    ))
-    scan("com.example")
+PostgreSQLContainer("postgres:16").use { postgres ->
+    postgres.start()
+    katalystTest(configure = {
+        database(DatabaseConfig(
+            url = postgres.jdbcUrl,
+            username = postgres.username,
+            password = postgres.password,
+            driver = "org.postgresql.Driver",
+        ))
+        scan("com.example")
+    }) {
+        // Exercise the service against Postgres.
+    }
 }
 ```
 

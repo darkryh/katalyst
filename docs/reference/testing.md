@@ -6,8 +6,65 @@ application uses, so tests exercise real wiring. For a walkthrough, see
 
 | Module | Provides |
 |--------|----------|
-| `katalyst-testing-core` | `katalystTestEnvironment`, `inMemoryDatabaseConfig`, `FakeConfigProvider` |
+| `katalyst-testing-core` | `katalystTest`, `katalystTestEnvironment`, `KatalystTestEnvironment.runTest`, `KatalystTestEnvironment.concurrently`, `inMemoryDatabaseConfig`, `FakeConfigProvider` |
 | `katalyst-testing-ktor` | `katalystTestApplication` |
+
+## katalystTest and KatalystTestEnvironment.runTest
+
+Use these helpers for suspending integration tests in place of hand-written `runTest`
+wrappers. Both return `Unit` and run the block on `Dispatchers.Default` with a real-time
+timeout of 60 seconds by default. `katalystTest` creates an environment and closes it when
+the block succeeds, fails, or times out. If you already own an environment, call `env.runTest`
+and close it separately. The timeout covers the suspending block.
+
+```kotlin
+fun katalystTest(
+    configure: KatalystTestEnvironmentBuilder.() -> Unit,
+    timeout: Duration = 60.seconds,
+    block: suspend KatalystTestEnvironment.() -> Unit,
+): Unit
+
+fun KatalystTestEnvironment.runTest(
+    timeout: Duration = 60.seconds,
+    block: suspend KatalystTestEnvironment.() -> Unit,
+): Unit
+```
+
+```kotlin
+@Test
+fun `lists bookmarks in a fresh environment`() = katalystTest({ scan("com.example") }) {
+    assertTrue(get<BookmarkService>().list().isEmpty())
+}
+
+@Test
+fun `lists bookmarks in the fixture environment`() = env.runTest(timeout = 15.seconds) {
+    assertTrue(get<BookmarkService>().list().isEmpty())
+}
+```
+
+## KatalystTestEnvironment.concurrently
+
+`concurrently` runs `times` calls on a dedicated pool of `times` threads, releases them
+from a shared start gate, and closes the pool afterward. It returns one `Result` per call
+in index order and requires `times > 0`.
+
+```kotlin
+suspend fun <T> KatalystTestEnvironment.concurrently(
+    times: Int,
+    block: suspend (index: Int) -> T,
+): List<Result<T>>
+```
+
+```kotlin
+@Test
+fun `reads from two callers`() = katalystTest({ scan("com.example") }) {
+    val service = get<BookmarkService>()
+    val results = concurrently(times = 2) { service.list() }
+    assertTrue(results.all { it.getOrThrow().isEmpty() })
+}
+```
+
+The helpers are in `io.github.darkryh.katalyst.testing.core`.
 
 ## katalystTestEnvironment
 
@@ -38,12 +95,15 @@ val env = katalystTestEnvironment {
 
 ### Test plans
 
-A test environment boots on a *test plan*: a plan the build links for the test task's own class path, covering every
-package in the test and main outputs. Each `scan(...)` selects the part of that coverage it names, so any call shape
-works (varargs, an `Iterable`, spreads, no call at all for an environment that discovers nothing). A package outside
-the coverage fails the boot with the packages the plan does cover; fixtures that live in another module are added to
-the coverage in the build. Inside this repository the `io.github.darkryh.katalyst.conventions.test-plans` convention
-links the plan with `KatalystAotCli` and runs the module's `Test` tasks without any discovery fallback.
+A test environment boots on a *test plan* that the build links for the test task's own classpath.
+By default, the Gradle plugin covers packages in the project's own classes and in Gradle project
+dependencies on the suite's runtime classpath. Each `scan(...)` selects from that coverage using
+varargs, an `Iterable`, or spreads. Omit `scan(...)` for an environment that discovers nothing.
+A scan outside the coverage fails with the linked packages and the Gradle project where you can
+update them. See [Test coverage](gradle-plugin.md#test-coverage).
+
+Inside this repository, the `io.github.darkryh.katalyst.conventions.test-plans` convention
+links plans for the modules' own `Test` tasks with `KatalystAotCli`.
 
 `KatalystTestEnvironment`:
 

@@ -4,6 +4,10 @@ How-to guides are recipes. Each one solves a single real task and assumes you al
 the basics (if you don't, start with the [tutorial](../getting-started.md)). For the full
 option set behind any task, follow the links into the [reference](../reference/index.md).
 
+## Upgrades
+
+- [Migrate to Katalyst beta07](migrate-to-beta07.md) — upgrade from beta05 or beta06.
+
 ## Configuration
 
 - [Configure your application with YAML](configure-yaml.md) — profiles, environment

@@ -92,13 +92,32 @@ aborts and transient connection acquisition failures. SQLState class `23` integr
 are vetoed by default. Use `retryIf` to retry a specific integrity violation. A predicate
 returning `false` leaves the default rules in effect.
 
+For a PostgreSQL check-then-insert that can safely be replayed after a unique-key race,
+match SQLState `23505` in the exception's cause chain. The retry runs the whole block in
+a fresh transaction.
+
+```kotlin
+import java.sql.SQLException
+
+val retryUniqueRace = RetryPolicy(retryIf = { failure ->
+    generateSequence(failure) { it.cause }
+        .any { it is SQLException && it.sqlState == "23505" }
+})
+
+suspend fun findOrCreate(email: String) = transaction(
+    config = TransactionConfig(retryPolicy = retryUniqueRace),
+) {
+    accounts.findByEmail(email) ?: accounts.save(Account(id = null, email = email))
+}
+```
+
 ## TransactionIsolationLevel
 
 `READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ`, and `SERIALIZABLE` each
 override the JDBC connection’s isolation for a root transaction. With `isolationLevel = null`,
-the transaction inherits the connection’s level, typically set by
-`database.transactionIsolation` in `application.yaml` (HikariCP defaults to
-`TRANSACTION_REPEATABLE_READ`).
+the transaction inherits the connection’s level. Katalyst’s `DatabaseConfig` defaults
+`transactionIsolation` to `TRANSACTION_REPEATABLE_READ` and applies it to the pool.
+Override it with `database.transactionIsolation` in `application.yaml`.
 
 A nested `transaction { … }` joins the open transaction and keeps its isolation level. The
 manager logs a warning if the nested call explicitly requests a different level.

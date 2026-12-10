@@ -77,6 +77,7 @@ nav:
       - tutorials/index.md
   - How-to guides:
       - how-to/index.md
+      - Migrate to Katalyst beta07: how-to/migrate-to-beta07.md
       - Configure with YAML: how-to/configure-yaml.md
       - Add typed service configuration: how-to/add-service-config.md
       - Define tables and repositories: how-to/define-tables-and-repositories.md

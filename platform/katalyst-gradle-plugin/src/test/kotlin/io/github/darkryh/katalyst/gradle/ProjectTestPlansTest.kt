@@ -103,6 +103,41 @@ class ProjectTestPlansTest {
     }
 
     @Test
+    fun `plain Kotlin JVM consumers resolve the linked application jar`() {
+        val fixture = Fixture.create("plain-kotlin-consumer").includeProjects("app", "consumer")
+        fixture.project("app", applicationBuild(testDependencies = false))
+            .write("src/main/kotlin/fixture/app/Main.kt", Sources.APP)
+            .write("src/main/resources/application.yaml", Sources.APPLICATION_YAML)
+        fixture.project("consumer", """
+            import java.util.jar.JarFile
+
+            plugins { id("org.jetbrains.kotlin.jvm") }
+            kotlin { jvmToolchain(25) }
+            repositories { mavenCentral() }
+            dependencies { implementation(project(":app")) }
+
+            val runtime = files(configurations.runtimeClasspath)
+            tasks.register("resolveRuntime") {
+                inputs.files(runtime)
+                doLast {
+                    val resolved = inputs.files.files
+                    val appJar = resolved.singleOrNull { it.name == "app-1.0.jar" }
+                    check(appJar != null && resolved.none { it.name == "app-1.0-unlinked.jar" }) {
+                        "Expected only the linked application JAR in the resolved runtime, got " + resolved.map { it.name }
+                    }
+                    JarFile(appJar).use { jar ->
+                        check(jar.getEntry("${PlanFormat.RESOURCE}") != null) { "Missing boot plan in " + appJar.name }
+                    }
+                }
+            }
+        """)
+
+        val result = fixture.build(":consumer:resolveRuntime", "--configuration-cache")
+        assertEquals(TaskOutcome.SUCCESS, result.task(":app:katalystAot")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, result.task(":consumer:resolveRuntime")?.outcome)
+    }
+
+    @Test
     fun `an opted-in JavaExec boots from its test classpath in library mode`() {
         val fixture = Fixture.create("seed").includeProjects("tools")
         fixture.project("tools", """
