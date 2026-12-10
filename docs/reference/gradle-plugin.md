@@ -15,8 +15,49 @@ the plugins it needs.
 | Mode | Trigger | Result |
 |---|---|---|
 | Application | `application` plugin | `katalystAot` links the launch of `application.mainClass`. Its output is a task-built directory on `main.output`, so `jar`, `run`, `installDist`/`distZip` and any packager that takes the output see the plan. |
-| Library | `java-library` applied before `io.github.darkryh.katalyst` | No application wiring. Test plans only. |
+| Library | `io.github.darkryh.katalyst.library`, or a JVM library with the AOT plugin | Test plans and plans for opted-in tool launches. |
 | Tests | every `Test` task, both modes | `katalystAot<Task>` (`katalystAotTest`, `katalystAotIntegrationTest`, ...) links that task's effective classpath, including test-only dependencies and optional-module companions found on it. The plan is first on the task's classpath. |
+
+## Multi-module builds
+
+- Use `io.github.darkryh.katalyst` in an application module. It applies Kotlin JVM,
+  Kotlin serialization and `application`, pins the Java 25 toolchain and links production
+  and test plans.
+- Use `io.github.darkryh.katalyst.library` in a library module that tests Katalyst code.
+  It applies Kotlin JVM, Kotlin serialization and `java-library`, pins the Java 25 toolchain
+  and links test plans.
+- Use `io.github.darkryh.katalyst.aot` when a convention plugin already configures the JVM
+  plugins and toolchain. The standalone artifact leaves Kotlin Gradle plugin selection to that
+  build. It links production plans when `application` is present and test plans for every `Test` task.
+
+If you use the umbrella ID in a library module, apply `java-library` first. The umbrella
+checks for it during plugin application and otherwise applies `application`.
+
+For a precompiled convention plugin, add the standalone AOT artifact to the build-logic
+dependencies. Set `katalystVersion` to the Katalyst release used by the rest of the build.
+
+```kotlin
+// build-logic/build.gradle.kts
+plugins { `kotlin-dsl` }
+
+repositories {
+    gradlePluginPortal()
+    mavenCentral()
+}
+
+val katalystVersion = providers.gradleProperty("katalystVersion").get()
+dependencies {
+    implementation("io.github.darkryh.katalyst:katalyst-aot-gradle-plugin:$katalystVersion")
+}
+```
+
+```kotlin
+// build-logic/src/main/kotlin/my-katalyst-library.gradle.kts
+plugins {
+    id("my-jvm-library") // Your existing JVM convention
+    id("io.github.darkryh.katalyst.aot")
+}
+```
 
 ## Behaviour and limits
 
@@ -57,15 +98,24 @@ An empty or omitted root list fails the build.
 
 ## Test coverage
 
-A test plan covers the packages of the project's own classes (main and the suite). A test can
-select any subset with `scan(...)`. Replace the default for fixtures that live elsewhere, or to
-leave a deliberately unlinkable fixture package out:
+A test plan covers packages from the project's own classes (main and the suite) and from Gradle
+project dependencies on that suite's runtime classpath. A test can select any subset with
+`scan(...)`. Set `testScanPackages` to replace the default coverage, for example to include an
+external library's fixtures or to exclude a package:
 
 ```kotlin
 katalyst { testScanPackages = listOf("com.example.app", "com.example.fixtures") }
 ```
 
-A scan outside the coverage fails with a message naming the coverage.
+A scan outside the coverage reports the missing roots, the linked coverage and the Gradle
+project where you can update it.
+
+### Testing against an application module
+
+Add `testImplementation(project(":app"))` to a test module that applies the AOT plugin.
+Gradle selects the application's unlinked runtime JAR for the test suite. The suite's plan
+covers the application's packages, so its tests can call `scan("com.example.app")` with the
+default settings.
 
 ## Packaging
 
@@ -78,8 +128,15 @@ A scan outside the coverage fails with a message naming the coverage.
   transform that changes the linked classes fails the task. Other single-archive tasks are
   declared with `katalyst { fatArchive(tasks.named<Jar>("fatJar")) }`. A fat archive needs
   `Multi-Release: true` if a dependency is multi-release, and no `Class-Path` attribute.
+  For direct launches, you can put resource-only directories before or after the JAR on the
+  classpath. They must contain no `.class` files or entries under `META-INF/katalyst/`.
+  On Unix, for example, use `java -cp config:app-all.jar com.example.MainKt` to load an
+  external `application.yaml` ahead of the bundled one.
 - **`run`** keeps its classpath, which must equal the linked layout; entries added by other
   plugins are rejected with their paths. It must launch on the toolchain the plan was linked for.
+
+The `-XX:+UseCompactObjectHeaders` and `--enable-native-access=ALL-UNNAMED` options added
+by `run` and the installed start scripts are optional for direct JAR launches.
 
 ## Compact object headers
 
@@ -133,6 +190,8 @@ using the same JDK and VM configuration.
 
 ## Several launches
 
+Use `launches` to add a production entry point to an application module.
+
 ```kotlin
 katalyst {
     launches {
@@ -147,6 +206,19 @@ katalyst {
 Each launch gets `katalystAotWorker` (own plan and graph export), `runWorker` and `workerJar`.
 A classpath carrying more than one launch plan is rejected. Packaging a launch elsewhere
 selects its plan explicitly through the `katalystAotWorker` task output.
+
+Use `link(...)` for a tool or seeder that boots with `katalystTestEnvironment`. It works in
+application and library modules and links a test-style plan from the JavaExec task's classpath.
+Register the task and call `link` during build script evaluation. Use a test source set's
+runtime classpath directly to select the unlinked variant of any application dependencies.
+
+```kotlin
+val seed by tasks.registering(JavaExec::class) {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.example.SeedKt"
+}
+katalyst { link(seed) }
+```
 
 ## Limits
 

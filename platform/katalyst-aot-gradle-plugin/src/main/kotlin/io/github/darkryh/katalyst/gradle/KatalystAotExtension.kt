@@ -3,9 +3,11 @@ package io.github.darkryh.katalyst.gradle
 import org.gradle.api.Action
 import org.gradle.api.Named
 import org.gradle.api.NamedDomainObjectContainer
+import org.gradle.api.logging.Logging
 import org.gradle.api.model.ObjectFactory
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import javax.inject.Inject
@@ -19,10 +21,9 @@ abstract class KatalystAotExtension @Inject constructor(objects: ObjectFactory) 
     abstract val scanPackages: ListProperty<String>
 
     /**
-     * Package roots covered by the plan of every `Test` task. Unset (the default) means the packages of the
-     * classes in the project's own outputs: the main source set and the suite's own classes. Set it to replace that
-     * default, for example to include fixtures that live in a dependency or to leave a deliberately unlinkable
-     * fixture package out of the linked coverage. A test can only select scan roots inside this coverage.
+     * Package roots covered by test plans and JavaExec tasks registered via [link]. The default covers the
+     * project's classes and project dependencies on each task's runtime classpath. Set this to replace that
+     * coverage, for example to include fixtures from external modules or exclude packages from the plan.
      */
     abstract val testScanPackages: ListProperty<String>
 
@@ -57,6 +58,30 @@ abstract class KatalystAotExtension @Inject constructor(objects: ObjectFactory) 
     fun aotCache(action: Action<KatalystAotCache>) = action.execute(aotCache)
 
     internal val fatArchives = mutableListOf<TaskProvider<out AbstractArchiveTask>>()
+
+    private val linkedExecs = linkedSetOf<TaskProvider<out JavaExec>>()
+    private var linkRegistrationClosed = false
+
+    internal fun closeLinkRegistration(): Set<TaskProvider<out JavaExec>> {
+        linkRegistrationClosed = true
+        return linkedExecs
+    }
+
+    /**
+     * Attaches a test-style plan to a tool or seeder, linked against the task's classpath and Java launcher.
+     * Call this while evaluating the build script. Use a test source set's runtime classpath to consume
+     * unlinked application project dependencies.
+     */
+    fun link(task: TaskProvider<out JavaExec>) {
+        if (linkRegistrationClosed) {
+            Logging.getLogger(KatalystAotExtension::class.java).warn(
+                "Katalyst AOT: '{}' was linked after the project was evaluated and has no boot plan; " +
+                    "call katalyst.link while the build script is evaluated.", task.name,
+            )
+        } else {
+            linkedExecs += task
+        }
+    }
 
     /**
      * Declares an archive task that bundles the whole application classpath into one file, such as a custom fat-jar

@@ -18,9 +18,10 @@ dependencies {
     // Bundled so KatalystPlugin can apply these plugins by id in the consumer build. They live on
     // the plugin's runtime classpath; the consumer never declares them.
     implementation(libs.kotlin.gradle.plugin)
-    implementation(projects.katalystAot)
-    implementation(projects.katalystDiscoveryModel)
     implementation(libs.kotlin.serialization.gradle.plugin)
+    // Keep the AOT DSL and task types visible to callers that compile against the umbrella artifact.
+    // TestKit also includes this project's .aot descriptor in plugin-under-test metadata.
+    api(projects.katalystAotGradlePlugin)
 }
 
 // The functional tests build real fixture applications with Gradle TestKit. A fixture links the framework runtime
@@ -61,6 +62,7 @@ val fixtureScheduler: Configuration by configurations.creating {
 
 dependencies {
     testImplementation(gradleTestKit())
+    testImplementation(projects.katalystDiscoveryModel)
     fixtureRuntime(projects.katalystStarterWeb)
     fixtureRuntime(projects.katalystStarterEngineCio)
     fixtureRuntime(projects.katalystStarterPersistence)
@@ -100,12 +102,6 @@ tasks.test {
 
 gradlePlugin {
     plugins {
-        create("katalystAot") {
-            id = "io.github.darkryh.katalyst.aot"
-            implementationClass = "io.github.darkryh.katalyst.gradle.KatalystAotPlugin"
-            displayName = "Katalyst AOT"
-            description = "Links the Katalyst boot plan for an existing JVM application."
-        }
         create("katalyst") {
             id = "io.github.darkryh.katalyst"
             implementationClass = "io.github.darkryh.katalyst.gradle.KatalystPlugin"
@@ -113,6 +109,12 @@ gradlePlugin {
             description = "Applies the Kotlin, kotlinx.serialization and application plugins a " +
                 "Katalyst application needs, so consumer builds never wire Ktor/Exposed/" +
                 "serialization plugins themselves."
+        }
+        create("katalystLibrary") {
+            id = "io.github.darkryh.katalyst.library"
+            implementationClass = "io.github.darkryh.katalyst.gradle.KatalystLibraryPlugin"
+            displayName = "Katalyst Library"
+            description = "Configures a Kotlin JVM library and links its Katalyst test plans."
         }
     }
 }

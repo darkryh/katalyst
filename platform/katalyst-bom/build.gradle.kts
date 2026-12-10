@@ -18,14 +18,14 @@ javaPlatform {
 
 // Modules that are NOT consumer library dependencies and therefore must never be a BOM constraint:
 //  - katalyst-bom: the platform itself.
-//  - katalyst-gradle-plugin: a Gradle plugin, resolved via pluginManagement (a marker artifact),
-//    not via `implementation` — constraining it would be meaningless and misleading.
+//  - Gradle plugins and their marker artifacts: build classpath dependencies.
 // The filter is by NAME PREFIX, so any never-published module must stay outside the `katalyst-`
 // namespace (today: `harness/memory-profile`) or be listed below — otherwise the BOM would ship a
 // constraint pointing at an artifact that does not exist on Maven Central.
 val nonLibraryModules = setOf(
     project.name,
     "katalyst-gradle-plugin",
+    "katalyst-aot-gradle-plugin",
     "katalyst-aot",
 )
 

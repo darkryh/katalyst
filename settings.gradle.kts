@@ -133,6 +133,7 @@ includeIn(
     "platform",
     "katalyst-bom",
     "katalyst-gradle-plugin",
+    "katalyst-aot-gradle-plugin",
 )
 
 // ── Tooling: the IntelliJ plugin is the separate composite build included above; it reads the

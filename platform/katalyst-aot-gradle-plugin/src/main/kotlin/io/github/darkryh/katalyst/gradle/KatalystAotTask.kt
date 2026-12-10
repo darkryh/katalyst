@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.gradle
 
 import io.github.darkryh.katalyst.aot.KatalystAotCompiler
 import io.github.darkryh.katalyst.aot.RootsMode
+import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
@@ -9,6 +10,8 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
@@ -24,21 +27,29 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.jvm.toolchain.JavaLauncher
 import java.io.File
 import java.util.Properties
+import java.util.jar.JarFile
 import java.util.zip.ZipFile
 
 /**
- * Links one launch (production) or one `Test` task's classpath (tests) and writes the plan directory.
+ * Links the classpath of a production launch, test suite, or tool and writes the plan directory.
  *
  * Cacheable: every input that influences the plan is declared. Application classes are fingerprinted as a classpath
  * (content, not timestamps or locations). Runtime artifacts are fingerprinted by file name and exact bytes, because
- * the seal records each dependency jar's name, length and central-directory checksum; their order is a separate
- * input because the plan's classpath order is part of discovery.
+ * the seal records the dependency jars' exact archive signatures. The relative paths of directory contents and the
+ * ordered dependency labels also affect the plan.
  */
 @CacheableTask
 abstract class KatalystAotTask : DefaultTask() {
     @get:Classpath abstract val applicationClasses: ConfigurableFileCollection
-    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val runtimeArtifacts: ConfigurableFileCollection
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val runtimeArtifacts: ConfigurableFileCollection
     @get:Input abstract val runtimeOrder: ListProperty<String>
+    @get:Input
+    internal val dependencyLabels: List<String>
+        get() = runtimeArtifacts.files.filter(File::exists).map(ClasspathSeal::dependencyLabel)
+    /** Project artifacts from the runtime classpath that contribute to the default test coverage. */
+    @get:Classpath abstract val projectRuntimeArtifacts: ConfigurableFileCollection
+    /** Gradle project path to report if a scan falls outside the linked coverage. */
+    @get:Input @get:Optional abstract val testProjectPath: Property<String>
     /** The companions of the optional modules on the linked classpath; their bytes are part of the cache key. */
     @get:Classpath abstract val contributorClasspath: ConfigurableFileCollection
     @get:Input abstract val contributorCoordinates: ListProperty<String>
@@ -68,11 +79,14 @@ abstract class KatalystAotTask : DefaultTask() {
         val started = System.nanoTime()
         val mode = RootsMode.valueOf(rootsMode.getOrElse("SINGLE_VIEW"))
         val classes = applicationClasses.files.toList()
-        val roots = scanPackages.orNull ?: if (mode == RootsMode.UNION) TestCoverage.packages(classes) else null
+        val jvm = javaVersion.get()
+        val roots = scanPackages.orNull ?: if (mode == RootsMode.UNION) {
+            TestCoverage.packages(classes + projectRuntimeArtifacts.files, jvm)
+        } else null
         val result = KatalystAotCompiler.generate(
-            classes, runtimeArtifacts.files.toList(), javaVersion.get(),
+            classes, runtimeArtifacts.files.toList(), jvm,
             planDirectory.get().asFile, graphFile.get().asFile, contributorClasspath.files.toList(),
-            mode, roots, mainClass.orNull, platformHome.get().asFile,
+            mode, roots, mainClass.orNull, platformHome.get().asFile, testProjectPath.orNull,
         )
         logger.lifecycle("Katalyst AOT: {} ({} ms)", result, (System.nanoTime() - started) / 1_000_000)
     }
@@ -80,26 +94,38 @@ abstract class KatalystAotTask : DefaultTask() {
 
 /** The packages a test plan covers when the build does not declare `testScanPackages`. */
 internal object TestCoverage {
-    /** Distinct packages of the classes in [directories], reduced to the ancestors that cover the rest. */
-    fun packages(directories: Collection<File>): List<String> {
+    /** Distinct packages of the classes in [artifacts], reduced to the ancestors that cover the rest. */
+    fun packages(artifacts: Collection<File>, javaVersion: Int): List<String> {
         val all = sortedSetOf<String>()
-        for (root in directories.filter(File::isDirectory)) {
-            root.walkTopDown().filter { it.isFile && it.name.endsWith(".class") && it.name != "module-info.class" }.forEach {
-                val directory = it.parentFile.relativeTo(root).invariantSeparatorsPath
-                if (directory.isNotEmpty() && !directory.startsWith("META-INF")) all += directory.replace('/', '.')
+        fun addPackage(path: String) {
+            val directory = path.substringBeforeLast('/', "")
+            if (path.endsWith(".class") && path.substringAfterLast('/') != "module-info.class" &&
+                directory.isNotEmpty() && !directory.startsWith("META-INF")
+            ) {
+                all += directory.replace('/', '.')
+            }
+        }
+        val version = Runtime.Version.parse(javaVersion.toString())
+        for (artifact in artifacts) {
+            if (artifact.isDirectory) {
+                artifact.walkTopDown().filter(File::isFile).forEach { addPackage(it.relativeTo(artifact).invariantSeparatorsPath) }
+            } else if (artifact.isFile) {
+                JarFile(artifact, false, ZipFile.OPEN_READ, version).use { jar ->
+                    jar.versionedStream().use { entries -> entries.forEach { addPackage(it.name) } }
+                }
             }
         }
         return all.filter { candidate -> all.none { it != candidate && candidate.startsWith("$it.") } }
     }
 }
 
-/** Reads the `META-INF/katalyst/aot-contributor.properties` descriptors of the resolved artifacts. */
-internal object ContributorDescriptors {
-    private const val DESCRIPTOR = "META-INF/katalyst/aot-contributor.properties"
-    private const val SUPPORTED_SPI = "1"
+/** Tracks the discovered companion coordinates as a configuration input, even on a cold project build. */
+internal abstract class ContributorDescriptors : ValueSource<List<String>, ContributorDescriptors.Parameters> {
+    interface Parameters : ValueSourceParameters {
+        val classpath: ConfigurableFileCollection
+    }
 
-    /** Companion coordinates (`group:artifact:version`) of every optional module whose descriptor this plugin understands. */
-    fun companions(runtime: Collection<File>): List<String> = runtime.asSequence()
+    override fun obtain(): List<String> = parameters.classpath.files.asSequence()
         .filter { it.isFile && it.name.endsWith(".jar") }
         .mapNotNull { jar ->
             runCatching {
@@ -115,4 +141,9 @@ internal object ContributorDescriptors {
         .distinct()
         .sorted()
         .toList()
+
+    private companion object {
+        const val DESCRIPTOR = "META-INF/katalyst/aot-contributor.properties"
+        const val SUPPORTED_SPI = "1"
+    }
 }

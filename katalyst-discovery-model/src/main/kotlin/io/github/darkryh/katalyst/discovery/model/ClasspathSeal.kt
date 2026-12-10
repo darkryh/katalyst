@@ -26,6 +26,8 @@ data class ClasspathSeal(
     val applicationEntries: List<String> = emptyList(),
     val applicationPayload: String = "",
     val manifestEdges: Map<String, List<String>> = emptyMap(),
+    /** Link-time paths for diagnostics, in dependency order. Runtime identity uses [dependencies]. */
+    val dependencyLabels: List<String> = emptyList(),
 ) {
     fun matches(other: ClasspathSeal): Boolean =
         application == other.application && applicationEntries == other.applicationEntries && applicationPayload == other.applicationPayload &&
@@ -72,20 +74,48 @@ data class ClasspathSeal(
 
         val appCount = if (thin) 1 else applicationEntries.size
         val app = effective.take(appCount)
-        val actual = effective.drop(appCount).map(signatures::getValue)
+        val actualDependencies = effective.drop(appCount)
+        val actual = actualDependencies.map(signatures::getValue)
         check(actual == dependencies) {
-            val index = (0 until minOf(actual.size, dependencies.size)).firstOrNull { actual[it] != dependencies[it] }
-                ?: minOf(actual.size, dependencies.size)
-            "runtime classpath differs from the linked application at dependency ${index + 1}: " +
-                "expected ${dependencies.getOrNull(index) ?: "end of classpath"}, found ${actual.getOrNull(index) ?: "end of classpath"}"
+            mismatch("dependency", dependencies, actual, actualDependencies, dependencyLabels)
         }
         check(if (thin) app == listOf(origin) else app.map(signatures::getValue) == applicationEntries) {
-            "runtime classpath differs from the linked application outputs"
+            if (thin) {
+                "runtime classpath differs from the linked application outputs: expected $origin, found $app"
+            } else {
+                mismatch("application output", applicationEntries, app.map(signatures::getValue), app)
+            }
         }
         check(origin in app || (origin in inputs && signatures[origin] == EMPTY_DIRECTORY &&
             inputs.indexOf(origin) <= inputs.indexOfFirst { it in effective.drop(appCount) }.let { if (it < 0) inputs.size else it })) {
             "plan origin is outside the application classpath"
         }
+    }
+
+    private fun mismatch(
+        kind: String,
+        expected: List<String>,
+        actual: List<String>,
+        paths: List<File>,
+        labels: List<String> = emptyList(),
+    ): String {
+        val commonSize = minOf(expected.size, actual.size)
+        val index = (0 until commonSize).firstOrNull { expected[it] != actual[it] } ?: commonSize
+        return buildString {
+            appendLine("runtime classpath differs from the linked application at $kind ${index + 1}")
+            for (entry in maxOf(0, index - 3) until minOf(maxOf(expected.size, actual.size), index + 4)) {
+                val expectedLabel = expected.getOrNull(entry)?.let { signature ->
+                    labels.getOrNull(entry) ?: if (signature.startsWith(JAR_PREFIX)) {
+                        signature.removePrefix(JAR_PREFIX).substringBefore(':')
+                    } else {
+                        "<classes directory>"
+                    }
+                } ?: "<added entry>"
+                val actualPath = paths.getOrNull(entry)?.path ?: "<missing entry>"
+                val marker = if (entry == index) ">" else " "
+                appendLine("$marker ${entry + 1}. expected $expectedLabel | actual $actualPath")
+            }
+        }.trimEnd()
     }
 
     /** Explicit inputs sealed independently of plan decoding for one launch. */
@@ -126,9 +156,15 @@ data class ClasspathSeal(
                     dependencies = runtime.map(signatures::getValue),
                     applicationEntries = appEntries.map(signatures::getValue).filterNot { it == EMPTY_DIRECTORY },
                     manifestEdges = links.entries.associate { (file, edges) -> signatures.getValue(file) to edges },
+                    dependencyLabels = runtime.map(::dependencyLabel),
                 ),
             )
         }
+
+        /** A short display label for a dependency on the linked classpath, without an absolute path. */
+        fun dependencyLabel(file: File): String = if (file.isDirectory) {
+            file.toPath().normalize().toList().takeLast(4).joinToString("/")
+        } else file.name
 
         /** Parses manifests during linking and package qualification. */
         internal fun manifestLinks(file: File): List<String> = when {

@@ -68,6 +68,18 @@ class PlanRoundTripTest {
     }
 
     @Test
+    fun `dependency labels round trip and version six plans still decode`() {
+        val original = plan(listOf(0, 1, 2), emptyMap())
+        val labeled = original.copy(classpath = original.classpath.copy(dependencyLabels = listOf("library.jar")))
+        assertEquals(labeled, roundTrip(labeled))
+
+        // The only difference in version six was the absence of the final label list.
+        val legacy = encode { PlanFormat.write(it, original) }.dropLast(Int.SIZE_BYTES).toByteArray()
+        java.nio.ByteBuffer.wrap(legacy).putInt(6)
+        assertEquals(original, read(legacy))
+    }
+
+    @Test
     fun `view index validates pool references nested budgets and class coverage`() {
         val valid = ViewIndex(listOf("app"), listOf(ViewIndex.Entry("app.A", listOf("java.lang.Object"), emptyList())), emptyMap())
         val encoded = encode { ViewIndex.write(it, valid) }

@@ -111,13 +111,41 @@ class TestPlansTest {
 
     @Test
     fun `a library module gets test plans and no application wiring`() {
-        val fixture = Fixture.create("library").apply {
+        assertLibraryPlans("""`java-library`
+            id("io.github.darkryh.katalyst")""")
+    }
+
+    @Test
+    fun `the library plugin configures Kotlin and test plans without an application`() {
+        assertLibraryPlans("""id("io.github.darkryh.katalyst.library")""")
+    }
+
+    @Test
+    fun `the AOT plugin can be applied directly to an existing JVM build`() {
+        val fixture = Fixture.create("direct-aot").apply {
             write("settings.gradle.kts", Sources.SETTINGS)
             write("build.gradle.kts", """
                 plugins {
                     `java-library`
-                    id("io.github.darkryh.katalyst")
+                    id("io.github.darkryh.katalyst.aot")
                 }
+                check(!pluginManager.hasPlugin("org.jetbrains.kotlin.jvm"))
+            """)
+        }
+        assertTrue(fixture.hasTask("katalystAotTest"))
+        assertFalse(fixture.hasTask("katalystAot"))
+    }
+
+    private fun assertLibraryPlans(plugins: String) {
+        val fixture = Fixture.create("library").apply {
+            write("settings.gradle.kts", Sources.SETTINGS)
+            write("build.gradle.kts", """
+                plugins {
+                    $plugins
+                }
+                check(pluginManager.hasPlugin("java-library"))
+                check(pluginManager.hasPlugin("org.jetbrains.kotlin.plugin.serialization"))
+                check(java.toolchain.languageVersion.get() == JavaLanguageVersion.of(25))
                 repositories {
                     mavenCentral()
                     maven { url = uri("${Runtime.companionRepository.absolutePath}") }
