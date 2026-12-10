@@ -22,15 +22,21 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
  */
 class KatalystPlugin : Plugin<Project> {
     override fun apply(target: Project) {
-        with(target.pluginManager) {
-            apply("org.jetbrains.kotlin.jvm")
-            apply("org.jetbrains.kotlin.plugin.serialization")
-            if (!hasPlugin("java-library")) apply("application")
-            apply("io.github.darkryh.katalyst.aot")
-        }
-
-        // Katalyst is built and runs on Java 25; pin the consumer's Kotlin toolchain to match the
-        // framework bytecode it links against.
-        target.extensions.getByType(KotlinJvmProjectExtension::class.java).jvmToolchain(25)
+        target.applyKatalystJvmPlugins(library = false)
     }
+}
+
+internal fun Project.applyKatalystJvmPlugins(library: Boolean) {
+    with(pluginManager) {
+        apply("org.jetbrains.kotlin.jvm")
+        apply("org.jetbrains.kotlin.plugin.serialization")
+        when {
+            library -> apply("java-library")
+            !hasPlugin("java-library") -> apply("application")
+        }
+        apply("io.github.darkryh.katalyst.aot")
+    }
+
+    // Match the framework bytecode the consumer links against.
+    extensions.getByType(KotlinJvmProjectExtension::class.java).jvmToolchain(25)
 }

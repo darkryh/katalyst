@@ -15,8 +15,49 @@ the plugins it needs.
 | Mode | Trigger | Result |
 |---|---|---|
 | Application | `application` plugin | `katalystAot` links the launch of `application.mainClass`. Its output is a task-built directory on `main.output`, so `jar`, `run`, `installDist`/`distZip` and any packager that takes the output see the plan. |
-| Library | `java-library` applied before `io.github.darkryh.katalyst` | No application wiring. Test plans only. |
+| Library | `io.github.darkryh.katalyst.library`, or a JVM library with the AOT plugin | Test plans only. |
 | Tests | every `Test` task, both modes | `katalystAot<Task>` (`katalystAotTest`, `katalystAotIntegrationTest`, ...) links that task's effective classpath, including test-only dependencies and optional-module companions found on it. The plan is first on the task's classpath. |
+
+## Multi-module builds
+
+- Use `io.github.darkryh.katalyst` in an application module. It applies Kotlin JVM,
+  Kotlin serialization and `application`, pins the Java 25 toolchain and links production
+  and test plans.
+- Use `io.github.darkryh.katalyst.library` in a library module that tests Katalyst code.
+  It applies Kotlin JVM, Kotlin serialization and `java-library`, pins the Java 25 toolchain
+  and links test plans.
+- Use `io.github.darkryh.katalyst.aot` when a convention plugin already configures the JVM
+  plugins and toolchain. The standalone artifact leaves Kotlin Gradle plugin selection to that
+  build. It links production plans when `application` is present and test plans for every `Test` task.
+
+If you use the umbrella ID in a library module, apply `java-library` first. The umbrella
+checks for it during plugin application and otherwise applies `application`.
+
+For a precompiled convention plugin, add the standalone AOT artifact to the build-logic
+dependencies. Set `katalystVersion` to the Katalyst release used by the rest of the build.
+
+```kotlin
+// build-logic/build.gradle.kts
+plugins { `kotlin-dsl` }
+
+repositories {
+    gradlePluginPortal()
+    mavenCentral()
+}
+
+val katalystVersion = providers.gradleProperty("katalystVersion").get()
+dependencies {
+    implementation("io.github.darkryh.katalyst:katalyst-aot-gradle-plugin:$katalystVersion")
+}
+```
+
+```kotlin
+// build-logic/src/main/kotlin/my-katalyst-library.gradle.kts
+plugins {
+    id("my-jvm-library") // Your existing JVM convention
+    id("io.github.darkryh.katalyst.aot")
+}
+```
 
 ## Behaviour and limits
 
@@ -78,8 +119,15 @@ A scan outside the coverage fails with a message naming the coverage.
   transform that changes the linked classes fails the task. Other single-archive tasks are
   declared with `katalyst { fatArchive(tasks.named<Jar>("fatJar")) }`. A fat archive needs
   `Multi-Release: true` if a dependency is multi-release, and no `Class-Path` attribute.
+  For direct launches, you can put resource-only directories before or after the JAR on the
+  classpath. They must contain no `.class` files or entries under `META-INF/katalyst/`.
+  On Unix, for example, use `java -cp config:app-all.jar com.example.MainKt` to load an
+  external `application.yaml` ahead of the bundled one.
 - **`run`** keeps its classpath, which must equal the linked layout; entries added by other
   plugins are rejected with their paths. It must launch on the toolchain the plan was linked for.
+
+The `-XX:+UseCompactObjectHeaders` and `--enable-native-access=ALL-UNNAMED` options added
+by `run` and the installed start scripts are optional for direct JAR launches.
 
 ## Compact object headers
 

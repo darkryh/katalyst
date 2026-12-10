@@ -62,7 +62,8 @@ data class PlanRoute(
 
 /** Compact startup descriptor. The human/IDE-readable graph is generated separately. */
 object PlanFormat {
-    const val VERSION = 6
+    const val VERSION = 7
+    private const val VERSION_WITHOUT_DEPENDENCY_LABELS = 6
     /** Version of the generated dispatch, helper and contributor contract consumed by this runtime. */
     const val GENERATED_ABI = 1
     private const val MAX_BYTES = 8 * 1024 * 1024
@@ -138,6 +139,7 @@ object PlanFormat {
             writeInt(value.size)
             write(value)
         }
+        writeStrings(plan.classpath.dependencyLabels)
     }
 
     /** Decodes and validates a complete plan within fixed aggregate byte and record budgets. */
@@ -145,18 +147,23 @@ object PlanFormat {
         val bounded = BoundedData(input, "boot plan", MAX_BYTES, MAX_RECORDS)
         with(bounded.input) {
             val version = readInt()
-            require(version == VERSION) { "plan format version $version, expected $VERSION" }
+            require(version in VERSION_WITHOUT_DEPENDENCY_LABELS..VERSION) {
+                "plan format version $version, expected $VERSION_WITHOUT_DEPENDENCY_LABELS through $VERSION"
+            }
             checkGeneratedAbi(readInt())
             val mainClass = readNullable()
             val testPlan = readBoolean()
             fun strings() = bounded.list(::readUTF)
             var sectionBudget = MAX_ALL_SECTION_BYTES
+            val roots = strings()
+            val javaVersion = readInt()
+            val classpath = ClasspathSeal(
+                readUTF(), strings(), readUTF(), readUTF(), strings(), readUTF(), bounded.named(::strings),
+            )
             val plan = PlanData(
-                roots = strings(),
-                javaVersion = readInt(),
-                classpath = ClasspathSeal(
-                    readUTF(), strings(), readUTF(), readUTF(), strings(), readUTF(), bounded.named(::strings),
-                ),
+                roots = roots,
+                javaVersion = javaVersion,
+                classpath = classpath,
                 categories = bounded.named(::strings),
                 components = bounded.list {
                     PlanComponent(
@@ -182,9 +189,11 @@ object PlanFormat {
                 mainClass = mainClass,
                 testPlan = testPlan,
             )
+            val labeledPlan = if (version == VERSION_WITHOUT_DEPENDENCY_LABELS) plan else
+                plan.copy(classpath = classpath.copy(dependencyLabels = strings()))
             bounded.complete()
-            validate(plan)
-            return plan
+            validate(labeledPlan)
+            return labeledPlan
         }
     }
 
@@ -198,6 +207,8 @@ object PlanFormat {
         require(plan.javaVersion >= 21) { "Invalid plan JVM feature ${plan.javaVersion}" }
         val app = plan.classpath.applicationEntries.toSet()
         val dependencies = plan.classpath.dependencies.toSet()
+        val labels = plan.classpath.dependencyLabels
+        require(labels.isEmpty() || labels.size == plan.classpath.dependencies.size) { "Invalid plan dependency label count" }
         require(plan.classpath.manifestEdges.all { (signature, edges) ->
             signature.startsWith("jar:") && (signature in app || signature in dependencies) &&
                 edges.isNotEmpty() && edges.none(String::isBlank)

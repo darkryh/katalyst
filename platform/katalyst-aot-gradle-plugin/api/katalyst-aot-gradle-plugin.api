@@ -1,0 +1,75 @@
+public abstract class io/github/darkryh/katalyst/gradle/KatalystAotCache {
+	public fun <init> ()V
+	public abstract fun getEnabled ()Lorg/gradle/api/provider/Property;
+	public abstract fun getTimeoutSeconds ()Lorg/gradle/api/provider/Property;
+	public abstract fun getTrainingArgs ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getTrainingEnvironment ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getTrainingJvmArgs ()Lorg/gradle/api/provider/ListProperty;
+}
+
+public abstract class io/github/darkryh/katalyst/gradle/KatalystAotExtension {
+	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
+	public final fun aotCache (Lorg/gradle/api/Action;)V
+	public final fun fatArchive (Lorg/gradle/api/tasks/TaskProvider;)V
+	public final fun getAotCache ()Lio/github/darkryh/katalyst/gradle/KatalystAotCache;
+	public abstract fun getCompactObjectHeaders ()Lorg/gradle/api/provider/Property;
+	public abstract fun getEnableNativeAccess ()Lorg/gradle/api/provider/Property;
+	public final fun getLaunches ()Lorg/gradle/api/NamedDomainObjectContainer;
+	public abstract fun getScanPackages ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getTestScanPackages ()Lorg/gradle/api/provider/ListProperty;
+	public final fun launches (Lorg/gradle/api/Action;)V
+}
+
+public final class io/github/darkryh/katalyst/gradle/KatalystAotPlugin : org/gradle/api/Plugin {
+	public fun <init> ()V
+	public synthetic fun apply (Ljava/lang/Object;)V
+	public fun apply (Lorg/gradle/api/Project;)V
+}
+
+public abstract class io/github/darkryh/katalyst/gradle/KatalystAotTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public abstract fun getApplicationClasses ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getContributorClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getContributorCoordinates ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getGraphFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getJavaVersion ()Lorg/gradle/api/provider/Property;
+	public abstract fun getJdkIdentity ()Lorg/gradle/api/provider/Property;
+	public abstract fun getMainClass ()Lorg/gradle/api/provider/Property;
+	public abstract fun getPlanDirectory ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getPlatformHome ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getPlatformImage ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getRootsMode ()Lorg/gradle/api/provider/Property;
+	public abstract fun getRuntimeArtifacts ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getRuntimeOrder ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getScanPackages ()Lorg/gradle/api/provider/ListProperty;
+	public final fun link ()V
+}
+
+public abstract class io/github/darkryh/katalyst/gradle/KatalystLaunch : org/gradle/api/Named {
+	public fun <init> (Ljava/lang/String;)V
+	public abstract fun getMainClass ()Lorg/gradle/api/provider/Property;
+	public fun getName ()Ljava/lang/String;
+	public abstract fun getScanPackages ()Lorg/gradle/api/provider/ListProperty;
+}
+
+public abstract class io/github/darkryh/katalyst/gradle/TrainAotCache : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public abstract fun getAppArgs ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getArchiveDirectory ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getDistribution ()Lorg/gradle/api/file/DirectoryProperty;
+	public final fun getInstalledClasspath ()Ljava/util/List;
+	public abstract fun getJarNames ()Lorg/gradle/api/provider/ListProperty;
+	public final fun getJarTimestamps ()Ljava/util/List;
+	public final fun getJdkIdentity ()Ljava/util/List;
+	public abstract fun getJvmArgs ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getJvmEnvironment ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getLauncher ()Lorg/gradle/api/provider/Property;
+	public abstract fun getMainClass ()Lorg/gradle/api/provider/Property;
+	public abstract fun getPlatform ()Lorg/gradle/api/provider/Property;
+	public abstract fun getTimeoutSeconds ()Lorg/gradle/api/provider/Property;
+	public abstract fun getTrainingEnvironment ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getWorkingDirectory ()Lorg/gradle/api/file/DirectoryProperty;
+	public final fun train ()V
+}
+

@@ -19,7 +19,7 @@ apiValidation {
     nonPublicMarkers += "io.github.darkryh.katalyst.core.annotation.KatalystInternalApi"
 
     // Exclude aggregator / test-helper / sample modules from public API tracking — most of these
-    // ARE published to Maven Central (starters, testing-core/ktor, the BOM, the plugin marker);
+    // ARE published to Maven Central (starters, testing-core/ktor, the BOM);
     // they're just thin dependency bundles or non-library artifacts with no meaningful API surface
     // to snapshot. katalyst-tui and memory-profile are the only modules NOT published at all.
     ignoredProjects += listOf(
@@ -40,7 +40,6 @@ apiValidation {
         "katalyst-starter-engine-netty",
         "katalyst-starter-engine-jetty",
         "katalyst-starter-engine-cio",
-        "katalyst-gradle-plugin",
         "katalyst-aot",
         "katalyst-aot-spi",
         "katalyst-scheduler-aot",

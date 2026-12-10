@@ -16,6 +16,8 @@ import org.slf4j.LoggerFactory
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.File
+import java.nio.file.FileVisitOption
+import java.nio.file.Files
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import kotlin.reflect.KClass
@@ -175,10 +177,12 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             val sealStart = System.nanoTime()
             // The JVM reports the path it was started with; the plan origin is the real location of the archive.
             fun real(file: File): File = runCatching { file.canonicalFile }.getOrElse { file }
-            val singleArchive = launch.singleOrNull()?.takeIf { it.isFile && real(it) == real(planOrigin) }
-            val fatFailure = singleArchive?.let(ArchiveSeal::verify)
-            if (fatFailure != null && !fatFailure.startsWith("archive carries no Katalyst seal")) error(fatFailure)
-            if (singleArchive == null || fatFailure != null) {
+            val archive = real(planOrigin).takeIf { origin -> origin.isFile && launch.any { real(it) == origin } }
+            val fatFailure = archive?.let(ArchiveSeal::verify)
+            if (archive != null && fatFailure == null) {
+                launch.filterNot { real(it) == archive }.forEach(::verifyResourceOverlay)
+            } else {
+                if (fatFailure != null && !fatFailure.startsWith("archive carries no Katalyst seal")) error(fatFailure)
                 if (prepared != null && !testing) {
                     data.classpath.verify(prepared.getOrThrow(), planOrigin, data.javaVersion)
                 } else {
@@ -189,6 +193,20 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             logger.debug("Katalyst AOT seal of {} dependencies checked in {} ms", data.classpath.dependencies.size,
                 sealNanos / 1_000_000.0)
             return selectedView()
+        }
+
+        private fun verifyResourceOverlay(entry: File) {
+            val hint = "Fat archive classpath extras must be resource-only directories"
+            check(entry.isDirectory) { "$hint: $entry" }
+            val root = entry.toPath()
+            Files.walk(root, FileVisitOption.FOLLOW_LINKS).use { paths ->
+                val forbidden = paths.filter { path ->
+                    val relative = root.relativize(path).toString().replace(File.separatorChar, '/')
+                    relative.equals("META-INF/katalyst", ignoreCase = true) ||
+                        (relative.endsWith(".class", ignoreCase = true) && !Files.isDirectory(path))
+                }.findFirst()
+                check(forbidden.isEmpty) { "$hint: $entry contains ${forbidden.get()}" }
+            }
         }
 
         /**

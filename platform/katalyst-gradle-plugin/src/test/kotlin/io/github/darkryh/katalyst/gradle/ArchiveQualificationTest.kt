@@ -1,9 +1,12 @@
 package io.github.darkryh.katalyst.gradle
 
 import org.gradle.testkit.runner.TaskOutcome
+import java.io.File
+import java.util.jar.JarFile
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 
 /** Single-archive packages are qualified as the last action of their archive task. */
 class ArchiveQualificationTest {
@@ -36,6 +39,46 @@ class ArchiveQualificationTest {
         assertEquals(0, launch.exitCode, launch.summary)
         assertContains(launch.output, "FIXTURE_GREETER_CREATED", message = launch.summary)
         assertContains(launch.output, "Katalyst discovery path: AOT")
+    }
+
+    @Test
+    fun `a shadow archive boots with resource directories on either side and no extra JVM flags`() {
+        val fixture = application("shadow-resources")
+        fixture.write("config/application.yaml", Sources.APPLICATION_YAML)
+        fixture.write("resources/extra.txt", "extra resource")
+        fixture.build("shadowJar")
+
+        val classpath = listOf("config", "build/libs/fixture-app-1.0-all.jar", "resources")
+            .joinToString(File.pathSeparator) { fixture.file(it).path }
+        val launch = fixture.launch("java", "-cp", classpath, "fixture.app.MainKt")
+        assertEquals(0, launch.exitCode, launch.summary)
+        assertContains(launch.output, "FIXTURE_GREETER_CREATED", message = launch.summary)
+        assertContains(launch.output, "Katalyst discovery path: AOT")
+    }
+
+    @Test
+    fun `a shadow archive rejects classpath directories with classes or Katalyst metadata`() {
+        val fixture = application("shadow-code")
+        fixture.build("shadowJar")
+        val archive = fixture.file("build/libs/fixture-app-1.0-all.jar")
+        val classPath = "fixture/app/Greeter.class"
+        val shadowingClass = fixture.file("extra/$classPath").also { it.parentFile.mkdirs() }
+        JarFile(archive).use { jar ->
+            jar.getInputStream(jar.getJarEntry(classPath)).use { input ->
+                shadowingClass.outputStream().use { input.copyTo(it) }
+            }
+        }
+        fixture.write("metadata/META-INF/katalyst/extra.txt", "unexpected metadata")
+
+        for ((entries, forbidden) in listOf(
+            listOf(fixture.file("extra"), archive) to shadowingClass,
+            listOf(archive, fixture.file("metadata")) to fixture.file("metadata/META-INF/katalyst"),
+        )) {
+            val launch = fixture.launch("java", "-cp", entries.joinToString(File.pathSeparator), "fixture.app.MainKt")
+            assertNotEquals(0, launch.exitCode, launch.summary)
+            assertContains(launch.output, "Fat archive classpath extras must be resource-only directories")
+            assertContains(launch.output, forbidden.path)
+        }
     }
 
     @Test
