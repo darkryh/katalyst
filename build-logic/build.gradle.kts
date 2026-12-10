@@ -26,6 +26,10 @@ gradlePlugin {
             id = "io.github.darkryh.katalyst.conventions.base"
             implementationClass = "io.github.darkryh.katalyst.buildlogic.BaseConventionPlugin"
         }
+        register("katalystKotlinCompatibility") {
+            id = "io.github.darkryh.katalyst.conventions.kotlin-compatibility"
+            implementationClass = "io.github.darkryh.katalyst.buildlogic.KotlinCompatibilityConventionPlugin"
+        }
         register("katalystCommon") {
             id = "io.github.darkryh.katalyst.conventions.common"
             implementationClass = "io.github.darkryh.katalyst.buildlogic.CommonConventionPlugin"

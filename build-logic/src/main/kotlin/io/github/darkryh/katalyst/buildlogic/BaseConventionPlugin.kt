@@ -18,6 +18,7 @@ class BaseConventionPlugin : Plugin<Project> {
             version = findProperty("katalystVersion") as? String ?: "0.0.1"
 
             pluginManager.apply("org.jetbrains.kotlin.jvm")
+            pluginManager.apply(KotlinCompatibilityConventionPlugin::class.java)
             pluginManager.apply("java-library")
             pluginManager.apply("org.jetbrains.kotlinx.kover")
             pluginManager.apply("com.vanniktech.maven.publish")

@@ -9,13 +9,15 @@ You will build a small **bookmarks API**: store a URL, list the stored URLs.
 
 ## Before you begin
 
-You need:
+### Compatibility
 
-- **JDK 25 or newer** (`java -version` to check).
-- **Gradle** (the wrapper below handles the version).
-- Familiarity with Kotlin and basic Ktor concepts (routes, `call.respond`).
+- Katalyst runs on **Java 25 or newer**.
+- Projects consuming the published libraries need **Kotlin 2.4 or newer**.
+- Katalyst's build uses the **Gradle 9.9.3** wrapper. Run the Gradle daemon on **JDK 25** when using
+  the Katalyst Gradle plugin.
 
-No database server is required — this tutorial uses an embedded H2 database.
+This tutorial assumes familiarity with Kotlin and basic Ktor concepts (routes, `call.respond`).
+It uses an embedded H2 database.
 
 ## Step 1: Create the project
 

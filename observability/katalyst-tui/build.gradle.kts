@@ -3,6 +3,7 @@ import com.vanniktech.maven.publish.KotlinJvm
 
 plugins {
     kotlin("jvm")
+    id("io.github.darkryh.katalyst.conventions.kotlin-compatibility")
     // Dispatch runs on the Jetpack Compose runtime, so the Compose compiler plugin is required to
     // compile @Composable functions in this module.
     id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
@@ -16,7 +17,7 @@ plugins {
     id("io.github.darkryh.katalyst.conventions.remote-signing") apply false
 }
 
-// Explicit coordinates (the convention plugin is not applied here) so composite builds can
+// Explicit coordinates (the base convention plugin is not applied here) so composite builds can
 // substitute `io.github.darkryh.katalyst:katalyst-tui` with this project — that is how a backend
 // gets the embedded inspector on its runtime classpath.
 group = "io.github.darkryh.katalyst"
@@ -100,7 +101,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
 
     // ── Testing ──────────────────────────────────────────────────────────────────────────────
-    // This module does NOT apply the convention plugin (see the coordinates comment above), so
+    // This module does NOT apply the base convention plugin (see the coordinates comment above), so
     // the JUnit Platform, the test dependencies and the tag exclusion are all wired by hand here.
     // Without `useJUnitPlatform()` below, Gradle's Test task defaults to JUnit 4 and every JUnit 5
     // test in this module is silently NOT executed while the build still reports success — the
