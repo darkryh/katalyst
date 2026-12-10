@@ -6,6 +6,7 @@ import org.gradle.api.Task
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.attributes.Usage
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.Directory
 import org.gradle.api.file.FileCollection
 import org.gradle.api.plugins.JavaApplication
@@ -349,17 +350,25 @@ private fun attachClasspathPlan(
     val original = task.linkableClasspath
     wiring.original = original
     if (task is Test) wiring.testClasses.from(task.testClassesDirs)
-    // Gradle exposes the source set's classpath as a FileCollection. Compare its identity without resolving it.
+    // JavaExec wraps the assigned classpath in a ConfigurableFileCollection. Inspect its sources without resolving it.
+    val classpathSources = generateSequence(original) {
+        (it as? ConfigurableFileCollection)?.from?.singleOrNull() as? FileCollection
+    }.toList()
     val sourceSet = sourceSets.firstOrNull {
-        it.runtimeClasspath === original || target.configurations.getByName(it.runtimeClasspathConfigurationName) === original
+        val runtimeClasspath = it.runtimeClasspath
+        val runtime = target.configurations.getByName(it.runtimeClasspathConfigurationName)
+        classpathSources.any { source -> source === runtimeClasspath || source === runtime }
     }
-        ?: if (task is Test) {
-            suiteSource ?: sourceSets.firstOrNull { it.output.classesDirs === task.testClassesDirs }
-                ?: sourceSets.firstOrNull { it.name == SourceSet.TEST_SOURCE_SET_NAME }
-        } else null
-    if (sourceSet != null) {
-        requestUnlinkedRuntime(target, state, sourceSet)
-        val runtime = target.configurations.getByName(sourceSet.runtimeClasspathConfigurationName)
+    val unlinkedSourceSet = sourceSet ?: if (task is Test) {
+        suiteSource ?: sourceSets.firstOrNull { it.output.classesDirs === task.testClassesDirs }
+            ?: sourceSets.firstOrNull { it.name == SourceSet.TEST_SOURCE_SET_NAME }
+    } else null
+    unlinkedSourceSet?.let { requestUnlinkedRuntime(target, state, it) }
+
+    // A composed classpath may hide its source sets. ClasspathPlan intersects these candidates with the launch files.
+    for (sources in sourceSet?.let(::listOf) ?: sourceSets) {
+        val runtime = target.configurations.getByName(sources.runtimeClasspathConfigurationName)
+        if (!runtime.isCanBeResolved) continue
         wiring.projectArtifacts.from(runtime.incoming.artifactView { view ->
             // This view only classifies files. The actual launch classpath still reports resolution errors.
             view.isLenient = true

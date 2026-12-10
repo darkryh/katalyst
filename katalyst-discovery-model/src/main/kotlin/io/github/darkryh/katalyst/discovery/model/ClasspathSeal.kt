@@ -68,16 +68,17 @@ data class ClasspathSeal(
                 val identity = expanded.getOrPut(file) { signature(file, reader) }
                 if (thin && file == origin) packageEdges else manifestEdges[identity].orEmpty()
             }
-        }.let { files ->
-            if (EMPTY_DIRECTORY in dependencies) files else files.filter { signatures.getValue(it) != EMPTY_DIRECTORY }
-        }
+        }.filter { signatures.getValue(it) != EMPTY_DIRECTORY }
 
+        // Application entries already omit directories without classes. Compare dependencies on the same basis.
         val appCount = if (thin) 1 else applicationEntries.size
         val app = effective.take(appCount)
         val actualDependencies = effective.drop(appCount)
         val actual = actualDependencies.map(signatures::getValue)
-        check(actual == dependencies) {
-            mismatch("dependency", dependencies, actual, actualDependencies, dependencyLabels)
+        val expected = dependencies.filterNot { it == EMPTY_DIRECTORY }
+        check(actual == expected) {
+            val labels = dependencyLabels.filterIndexed { index, _ -> dependencies.getOrNull(index) != EMPTY_DIRECTORY }
+            mismatch("dependency", expected, actual, actualDependencies, labels)
         }
         check(if (thin) app == listOf(origin) else app.map(signatures::getValue) == applicationEntries) {
             if (thin) {

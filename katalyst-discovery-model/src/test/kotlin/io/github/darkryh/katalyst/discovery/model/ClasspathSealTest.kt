@@ -53,6 +53,26 @@ class ClasspathSealTest {
         assertContains(added, "expected <added entry> | actual ${extra.canonicalPath}")
     }
 
+    @Test
+    fun `resource directories are ignored until they contain classes`() {
+        val plan = root.resolve("plan").apply { mkdir() }
+        val app = classes("application")
+        val appResources = root.resolve("app-resources").apply { mkdir() }
+        val dependencyResources = root.resolve("dependency-resources").apply {
+            mkdir()
+            resolve("fixture.properties").writeText("fixture=true")
+        }
+        val dependency = classes("dependency")
+        val seal = ClasspathSeal.compute(listOf(app, appResources), listOf(dependencyResources, dependency), 25)
+        val launch = listOf(plan, app, appResources, dependencyResources, dependency)
+
+        seal.verify(launch, plan, 25)
+
+        dependencyResources.resolve("Added.class").writeText("added code")
+        val message = assertFailsWith<IllegalStateException> { seal.verify(launch, plan, 25) }.message.orEmpty()
+        assertContains(message, "> 1. expected ${seal.dependencyLabels.last()} | actual ${dependencyResources.canonicalPath}")
+    }
+
     private fun classes(path: String): File = root.resolve(path).apply {
         mkdirs()
         resolve("Example.class").writeText(path)

@@ -72,26 +72,46 @@ class ProjectTestPlansTest {
                     implementation(files($runtime))
                 }
             }
+            val tools = sourceSets.create("tools")
+            dependencies {
+                add(tools.implementationConfigurationName, project(":app"))
+                add(tools.implementationConfigurationName, files($runtime))
+            }
+            val seed = tasks.register<JavaExec>("seed") {
+                classpath = tools.runtimeClasspath
+                mainClass = "fixture.e2e.SeedKt"
+            }
+            katalyst { link(seed) }
         """).write(
             "src/test/kotlin/fixture/e2e/EndToEndTest.kt",
             Sources.suiteTest("fixture.e2e", "EndToEndTest", "fixture.app"),
         ).write(
             "src/integrationTest/kotlin/fixture/e2e/IntegrationTest.kt",
             Sources.suiteTest("fixture.e2e", "IntegrationTest", "fixture.app"),
-        )
+        ).write("src/tools/kotlin/fixture/e2e/Seed.kt", """
+            package fixture.e2e
+            import fixture.app.Greeter
+            import io.github.darkryh.katalyst.testing.core.katalystTestEnvironment
+            fun main() {
+                katalystTestEnvironment { scan("fixture.app") }.use { it.get<Greeter>() }
+                println("FIXTURE_APP_SEED_BOOTED")
+            }
+        """)
 
         val result = fixture.build(
-            ":e2e:test", ":e2e:integrationTest", ":e2e:assertProductionRuntime",
+            ":e2e:test", ":e2e:integrationTest", ":e2e:seed", ":e2e:assertProductionRuntime",
             ":app:jar", ":app:test", ":app:run", "--configuration-cache",
         )
         assertEquals(TaskOutcome.SUCCESS, result.task(":app:katalystUnlinkedJar")?.outcome)
         assertEquals(TaskOutcome.SUCCESS, result.task(":e2e:katalystAotTest")?.outcome)
         assertEquals(TaskOutcome.SUCCESS, result.task(":e2e:test")?.outcome)
         assertEquals(TaskOutcome.SUCCESS, result.task(":e2e:integrationTest")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, result.task(":e2e:seed")?.outcome)
         assertEquals(TaskOutcome.SUCCESS, result.task(":app:jar")?.outcome)
         assertEquals(TaskOutcome.SUCCESS, result.task(":app:test")?.outcome)
         assertEquals(TaskOutcome.SUCCESS, result.task(":app:run")?.outcome)
         assertContains(result.output, "FIXTURE_GREETER_CREATED")
+        assertContains(result.output, "FIXTURE_APP_SEED_BOOTED")
         JarFile(fixture.file("app/build/libs/app-1.0-unlinked.jar")).use { jar ->
             assertTrue(jar.getEntry("fixture/app/Greeter.class") != null)
             assertTrue(jar.getEntry("application.yaml") != null)
@@ -138,34 +158,82 @@ class ProjectTestPlansTest {
     }
 
     @Test
-    fun `an opted-in JavaExec boots from its test classpath in library mode`() {
-        val fixture = Fixture.create("seed").includeProjects("tools")
-        fixture.project("tools", """
+    fun `an opted-in JavaExec covers project dependencies on its test classpath`() {
+        val fixture = Fixture.create("seed").includeProjects("core", "feature")
+        fixture.project("core", """
             plugins { id("io.github.darkryh.katalyst.library") }
             repositories { mavenCentral() }
-            dependencies { testImplementation(files(${Runtime.files(Runtime.testing)})) }
-            val seed by tasks.registering(JavaExec::class) {
-                classpath = sourceSets.test.get().runtimeClasspath
-                mainClass = "fixture.seed.SeedKt"
+            dependencies { api(files(${Runtime.files(Runtime.main)})) }
+        """).write("src/main/kotlin/fixture/core/CoreComponent.kt", """
+            package fixture.core
+            import io.github.darkryh.katalyst.core.component.Component
+            class CoreComponent : Component
+        """)
+        fixture.project("feature", """
+            plugins { id("io.github.darkryh.katalyst.library") }
+            repositories { mavenCentral() }
+            dependencies {
+                implementation(project(":core"))
+                testImplementation(files(${Runtime.files(Runtime.testing)}))
             }
-            katalyst { link(tasks.named<JavaExec>("seed")) }
-        """).write("src/test/kotlin/fixture/seed/Seed.kt", """
-            package fixture.seed
+            tasks.register<JavaExec>("seed") {
+                classpath = sourceSets.test.get().runtimeClasspath
+                mainClass = "fixture.feature.SeedKt"
+            }
+            tasks.test {
+                useJUnitPlatform()
+                classpath += files("seed-config")
+            }
+            val seedWithConfig = tasks.register<JavaExec>("seedWithConfig") {
+                classpath = sourceSets.test.get().runtimeClasspath + files("seed-config")
+                mainClass = "fixture.feature.SeedKt"
+                args("--expect-seed-config")
+            }
+            katalyst {
+                link(tasks.named<JavaExec>("seed"))
+                link(seedWithConfig)
+            }
+        """).write("src/test/kotlin/fixture/feature/Seed.kt", """
+            package fixture.feature
+            import fixture.core.CoreComponent
             import io.github.darkryh.katalyst.core.component.Component
             import io.github.darkryh.katalyst.testing.core.katalystTestEnvironment
+            import kotlin.test.Test
             class SeedComponent : Component
-            fun main() {
-                katalystTestEnvironment { scan("fixture.seed") }.use {
+
+            private fun checkSeedConfig() {
+                val resource = Thread.currentThread().contextClassLoader.getResource("seed.properties")
+                check(resource?.readText()?.trim() == "fixture=true")
+            }
+
+            fun main(args: Array<String>) {
+                if ("--expect-seed-config" in args) checkSeedConfig()
+                katalystTestEnvironment { scan("fixture.core", "fixture.feature") }.use {
+                    it.get<CoreComponent>()
                     it.get<SeedComponent>()
                     println("FIXTURE_SEED_BOOTED")
                 }
             }
-        """)
 
-        val result = fixture.build(":tools:seed", "--configuration-cache")
-        assertEquals(TaskOutcome.SUCCESS, result.task(":tools:katalystAotExecSeed")?.outcome)
-        assertContains(result.output, "FIXTURE_SEED_BOOTED")
-        assertContains(fixture.build(":tools:seed", "--configuration-cache").output, "Reusing configuration cache.")
+            class SeedResourceTest {
+                @Test
+                fun bootsWithResources() {
+                    checkSeedConfig()
+                    katalystTestEnvironment { scan("fixture.core", "fixture.feature") }.use { it.get<CoreComponent>() }
+                }
+            }
+        """).write("seed-config/seed.properties", "fixture=true")
+
+        val arguments = arrayOf(":feature:seed", ":feature:seedWithConfig", ":feature:test", "--configuration-cache")
+        val result = fixture.build(*arguments)
+        assertEquals(TaskOutcome.SUCCESS, result.task(":feature:katalystAotExecSeed")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, result.task(":feature:seed")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, result.task(":feature:seedWithConfig")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, result.task(":feature:test")?.outcome)
+        assertEquals(2, result.output.lineSequence().count { it == "FIXTURE_SEED_BOOTED" })
+        val cached = fixture.build(*arguments)
+        assertContains(cached.output, "Reusing configuration cache.")
+        assertEquals(2, cached.output.lineSequence().count { it == "FIXTURE_SEED_BOOTED" })
     }
 
     private fun testBuild(dependency: String): String = """
