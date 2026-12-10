@@ -360,8 +360,8 @@ Extend `Fixture.kt` to support `settings.gradle.kts` with several projects, then
 dependency.
 
 **Consumer surface.** After publishing to Maven Local, run
-[`consumer-multimodule`](../../harness/consumer-multimodule/README.md) alongside
-[`consumer-smoke`](../../harness/consumer-smoke/README.md). The multi-module build compiles and
+[`consumer-multimodule`](https://github.com/darkryh/katalyst/tree/master/harness/consumer-multimodule) alongside
+[`consumer-smoke`](https://github.com/darkryh/katalyst/tree/master/harness/consumer-smoke). The multi-module build compiles and
 boots against the published AOT plugin and starters, with assertions for the scenarios listed
 in its README.
 
