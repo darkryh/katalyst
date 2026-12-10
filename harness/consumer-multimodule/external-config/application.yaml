@@ -1,0 +1,19 @@
+ktor:
+  deployment:
+    host: 127.0.0.1
+    port: 29142
+    shutdownGracePeriod: 100
+    shutdownTimeout: 1000
+    connectionGroupSize: 1
+    workerGroupSize: 2
+    callGroupSize: 2
+    maxInitialLineLength: 4096
+    maxHeaderSize: 8192
+    maxChunkSize: 8192
+    connectionIdleTimeoutMs: 30000
+
+database:
+  url: "jdbc:h2:mem:multimodule-overlay;MODE=PostgreSQL;DB_CLOSE_DELAY=-1"
+  driver: org.h2.Driver
+  username: sa
+  password: ""

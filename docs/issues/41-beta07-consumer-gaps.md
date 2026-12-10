@@ -359,10 +359,11 @@ Extend `Fixture.kt` to support `settings.gradle.kts` with several projects, then
 **Transactions.** The tests listed in 1.1–1.3. The Postgres ones use the existing testcontainers
 dependency.
 
-**Consumer surface.** Add a `harness/consumer-smoke` multi-module variant that compiles and boots
-against the symbol list in the issue's §6. Each symbol must be referenced at least once, so `apiCheck`
-plus a compile catches source breaks that the per-module `.api` dumps miss (nullability changes such
-as 1.3 are invisible to `apiCheck`).
+**Consumer surface.** After publishing to Maven Local, run
+[`consumer-multimodule`](../../harness/consumer-multimodule/README.md) alongside
+[`consumer-smoke`](../../harness/consumer-smoke/README.md). The multi-module build compiles and
+boots against the published AOT plugin and starters, with assertions for the scenarios listed
+in its README.
 
 ---
 
@@ -376,7 +377,7 @@ failing-first for every bug.
 |---|---|---|---|
 | A: transactions | 1.1, 1.3, 1.2, 1.4 | `katalyst-transactions`, `katalyst-persistence`, `katalyst-di` | Smallest blast radius, highest value. `apiDump` for `retryIf`, `jdbcParallelism`, nullable `isolationLevel`. |
 | B: testing API | 3.1, 3.2 | `katalyst-testing-core` | Depends on A only for its tests. |
-| C: plugin packaging | 2.1, 2.2 (docs + optional `.library`) | `platform/katalyst-gradle-plugin`, new `katalyst-aot-gradle-plugin`, BOM | Needs a `publishToMavenLocal` check in `consumer-smoke`. |
+| C: plugin packaging | 2.1, 2.2 (docs + optional `.library`) | `platform/katalyst-gradle-plugin`, new `katalyst-aot-gradle-plugin`, BOM | Run `consumer-smoke` and `consumer-multimodule` after `publishToMavenLocal`. |
 | D: multi-module linking | fixture first, then 2.3, 2.4, 2.5 | plugin, `katalyst-aot`, `katalyst-di` (`LoadedPlan` message) | The largest piece. Variant design (2.4) gets a short review before coding. |
 | E: packaging and diagnostics | 2.7 (prove, then fix), 2.6 | `katalyst-discovery-model`, `katalyst-di`, plugin | |
 | F: docs and release | §4–5 migration guide, Kotlin range, release notes | `docs/` | Written last, so it describes what shipped. |

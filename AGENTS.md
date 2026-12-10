@@ -31,12 +31,13 @@ katalyst/
 ├── platform/      katalyst-bom, katalyst-gradle-plugin        packaging, not runtime code
 ├── tools/         katalyst-intellij-plugin                     developer tooling
 ├── web/           initializr                                   the browser project generator
-├── harness/       consumer-smoke, memory-profile               verification outside `check`
+├── harness/       consumer-smoke, consumer-multimodule, memory-profile   verification outside `check`
 ├── samples/       katalyst-example                             runnable reference application
 └── build-logic/   convention plugins (included build)
 ```
 
-`samples/`, `web/initializr/`, `tools/katalyst-intellij-plugin/` and `harness/consumer-smoke/` are
+`samples/`, `web/initializr/`, `tools/katalyst-intellij-plugin/`, `harness/consumer-smoke/` and
+`harness/consumer-multimodule/` are
 each their own standalone Gradle builds, deliberately outside the library build. Opt into the
 samples/plugin composites with `-PincludeSamplesComposite=true` /
 `-PincludeIntellijPluginComposite=true`, or build the generator directly with
@@ -56,6 +57,9 @@ Use JDK 25 to run the Gradle build and its application tests.
   intentional signature change; CI's `apiCheck` fails the build on undeclared drift.
 - `cd samples && ./gradlew :katalyst-example:koverHtmlReport` — coverage report for the
   reference app.
+- After `./gradlew --no-daemon publishToMavenLocal`, run `harness/consumer-smoke/run-all-engines.sh`
+  for the published engine starters and `harness/consumer-multimodule/run.sh` for the published
+  multi-module scenarios from issue #41.
 
 ## Coding Style & Naming Conventions
 `kotlin.code.style=official` (four-space indents, trailing commas where idiomatic). Keep
