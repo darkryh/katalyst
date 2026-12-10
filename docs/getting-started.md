@@ -44,13 +44,13 @@ Then replace the generated `app/build.gradle.kts` with this:
 
 ```kotlin
 plugins {
-    id("io.github.darkryh.katalyst") version "1.0.0-beta06"
+    id("io.github.darkryh.katalyst") version "1.0.0-beta07"
 }
 
 repositories { mavenCentral() }
 
 dependencies {
-    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta06"))
+    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta07"))
     implementation("io.github.darkryh.katalyst:katalyst-starter-web")
     implementation("io.github.darkryh.katalyst:katalyst-starter-engine-netty")
     implementation("io.github.darkryh.katalyst:katalyst-starter-persistence")
