@@ -120,8 +120,14 @@ internal class Fixture(val directory: File, private val buildCache: File? = null
 }
 
 internal object Sources {
-    const val SETTINGS = """
+    val SETTINGS = """
         rootProject.name = "fixture-app"
+        dependencyResolutionManagement {
+            repositories {
+                maven { url = uri(${Runtime.files(listOf(Runtime.companionRepository.absolutePath))}) }
+                mavenCentral()
+            }
+        }
         buildCache {
             local {
                 directory = providers.systemProperty("katalyst.fixture.buildCache").map { file(it) }.orNull
@@ -210,10 +216,6 @@ internal fun applicationBuild(extra: String = "", pluginExtra: String = "", test
     plugins {
         id("io.github.darkryh.katalyst")
         $pluginExtra
-    }
-    repositories {
-        mavenCentral()
-        maven { url = uri("${Runtime.companionRepository.absolutePath.replace("\\", "\\\\")}") }
     }
     group = "fixture"
     version = "1.0"

@@ -16,7 +16,6 @@ class ProjectTestPlansTest {
         val fixture = Fixture.create("test-project-coverage").includeProjects("core", "feature")
         fixture.project("core", """
             plugins { id("io.github.darkryh.katalyst.library") }
-            repositories { mavenCentral() }
             dependencies { api(files(${Runtime.files(Runtime.main)})) }
         """).write("src/main/kotlin/fixture/core/CoreService.kt", """
             package fixture.core
@@ -133,7 +132,6 @@ class ProjectTestPlansTest {
 
             plugins { id("org.jetbrains.kotlin.jvm") }
             kotlin { jvmToolchain(25) }
-            repositories { mavenCentral() }
             dependencies { implementation(project(":app")) }
 
             val runtime = files(configurations.runtimeClasspath)
@@ -162,7 +160,6 @@ class ProjectTestPlansTest {
         val fixture = Fixture.create("seed").includeProjects("core", "feature")
         fixture.project("core", """
             plugins { id("io.github.darkryh.katalyst.library") }
-            repositories { mavenCentral() }
             dependencies { api(files(${Runtime.files(Runtime.main)})) }
         """).write("src/main/kotlin/fixture/core/CoreComponent.kt", """
             package fixture.core
@@ -171,7 +168,6 @@ class ProjectTestPlansTest {
         """)
         fixture.project("feature", """
             plugins { id("io.github.darkryh.katalyst.library") }
-            repositories { mavenCentral() }
             dependencies {
                 implementation(project(":core"))
                 testImplementation(files(${Runtime.files(Runtime.testing)}))
@@ -243,7 +239,6 @@ class ProjectTestPlansTest {
         }
         apply(plugin = "org.jetbrains.kotlin.jvm")
         java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
-        repositories { mavenCentral() }
         dependencies {
             testImplementation(project(":$dependency"))
             testImplementation(files(${Runtime.files(Runtime.main)}, ${Runtime.files(Runtime.testing)}))

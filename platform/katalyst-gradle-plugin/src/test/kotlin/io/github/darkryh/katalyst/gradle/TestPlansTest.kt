@@ -146,10 +146,6 @@ class TestPlansTest {
                 check(pluginManager.hasPlugin("java-library"))
                 check(pluginManager.hasPlugin("org.jetbrains.kotlin.plugin.serialization"))
                 check(java.toolchain.languageVersion.get() == JavaLanguageVersion.of(25))
-                repositories {
-                    mavenCentral()
-                    maven { url = uri("${Runtime.companionRepository.absolutePath}") }
-                }
                 dependencies {
                     api(files(${Runtime.files(Runtime.main)}))
                     testImplementation(files(${Runtime.files(Runtime.testing)}))
