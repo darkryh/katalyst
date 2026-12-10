@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
@@ -144,6 +145,7 @@ class DatabaseTransactionManager(
 ) : TransactionManager {
 
     private val warnedExposedRetries = AtomicBoolean(false)
+    private val warnedIntegrityRetryVeto = AtomicBoolean(false)
 
     private var jdbcDispatcher: CoroutineDispatcher = Dispatchers.IO
 
@@ -247,10 +249,12 @@ class DatabaseTransactionManager(
                 try {
                     var result: ResultBox<T>? = null
                     try {
-                        result = withTimeoutOrNull(activeConfig.timeout) {
-                            ResultBox(executeTransactionBlock(
-                                resolvedWorkflowId, activeConfig, eventContext, scopeContext, outcomeState, block,
-                            ))
+                        result = withContext(jdbcDispatcher) {
+                            withTimeoutOrNull(activeConfig.timeout) {
+                                ResultBox(executeTransactionBlock(
+                                    resolvedWorkflowId, activeConfig, eventContext, scopeContext, outcomeState, block,
+                                ))
+                            }
                         } ?: outcomeState.committedResult() ?: throw TransactionTimeoutException(
                             message = "Transaction timeout after ${activeConfig.timeout}",
                             transactionId = resolvedWorkflowId,
@@ -264,7 +268,10 @@ class DatabaseTransactionManager(
                             result = committedBox
                         } else {
                             val retry = (!outcomeState.commitBoundary || outcomeState.isCommitAbort(e)) &&
-                                shouldRetryException(e, activeConfig.retryPolicy, attempt, maxAttempts, outcomeState.acquisitionFailed)
+                                shouldRetryException(
+                                    e, activeConfig.retryPolicy, attempt, maxAttempts, outcomeState.acquisitionFailed,
+                                    onIntegrityRetryVeto = ::warnIntegrityRetryVeto,
+                                )
                             if (!retry) {
                                 if (e !is CancellationException) logNonRetryableException(resolvedWorkflowId, e, activeConfig)
                                 val elapsed = System.currentTimeMillis() - txStart
@@ -301,22 +308,19 @@ class DatabaseTransactionManager(
         }
     }
 
-    /**
-     * Translates [TransactionConfig.isolationLevel] into the JDBC constant Exposed expects, or
-     * `null` to keep whatever the connection already carries.
-     *
-     * [TransactionIsolationLevel.READ_COMMITTED] is the *default* value of the setting and there
-     * is no separate "unspecified" constant, so it is treated as "do not override": the level the
-     * connection arrives with - typically the pool-wide `transactionIsolation` configured on
-     * HikariCP by katalyst-persistence - stays in force. Any other value is an explicit request
-     * and is applied to the transaction, overriding the pool default.
-     *
-     * Making READ_COMMITTED an active override instead would silently *weaken* isolation for every
-     * existing application that never touched this setting (the persistence default pool level is
-     * `TRANSACTION_REPEATABLE_READ`), which is why the default is inheriting rather than forcing.
-     */
+    private fun warnIntegrityRetryVeto() {
+        if (warnedIntegrityRetryVeto.compareAndSet(false, true)) {
+            logger.warn(
+                "A SQLState 23xxx integrity violation matched RetryPolicy.retryableExceptions and was vetoed. " +
+                    "Use RetryPolicy.retryIf to opt in to retrying specific integrity violations."
+            )
+        }
+    }
+
+    /** Maps an explicit isolation level to JDBC, or inherits the connection's level. */
     private fun TransactionConfig.jdbcIsolationOverride(): Int? = when (isolationLevel) {
-        TransactionIsolationLevel.READ_COMMITTED -> null
+        null -> null
+        TransactionIsolationLevel.READ_COMMITTED -> Connection.TRANSACTION_READ_COMMITTED
         TransactionIsolationLevel.READ_UNCOMMITTED -> Connection.TRANSACTION_READ_UNCOMMITTED
         TransactionIsolationLevel.REPEATABLE_READ -> Connection.TRANSACTION_REPEATABLE_READ
         TransactionIsolationLevel.SERIALIZABLE -> Connection.TRANSACTION_SERIALIZABLE
@@ -324,8 +328,7 @@ class DatabaseTransactionManager(
 
     /**
      * A joined transaction reuses the connection (and therefore the isolation level) of the
-     * transaction it joins - JDBC cannot change the isolation level of an in-flight transaction.
-     * Rather than silently dropping the request, say so loudly.
+     * transaction it joins. Warn when an explicit request differs from that level.
      */
     private fun warnIfIsolationCannotBeApplied(
         config: TransactionConfig,
@@ -369,7 +372,7 @@ class DatabaseTransactionManager(
                 phaseLoggingEnabled = config.phaseLoggingEnabled
             )
 
-            withContext(jdbcDispatcher + transactionEventContext + transactionScopeContext) {
+            withContext(transactionEventContext + transactionScopeContext) {
                 if (database.config.defaultMaxAttempts > 1 && warnedExposedRetries.compareAndSet(false, true)) {
                     logger.warn(
                         "Exposed defaultMaxAttempts is greater than one; managed statements use one attempt. " +
@@ -444,6 +447,8 @@ class DatabaseTransactionManager(
                         phaseLoggingEnabled = config.phaseLoggingEnabled
                     )
 
+                    // Blocking JDBC and user code can return after the deadline without suspending.
+                    currentCoroutineContext().ensureActive()
                     outcomeState.result = ResultBox(outcome)
                     outcomeState.commitBoundary = true
                     outcome
@@ -650,10 +655,17 @@ internal fun shouldRetryException(
     attempt: Int,
     maxAttempts: Int,
     acquisitionFailed: Boolean = false,
+    onIntegrityRetryVeto: (() -> Unit)? = null,
 ): Boolean {
     if (attempt >= maxAttempts - 1) return false
-
-    if (exception.causeChain().any { it is CancellationException || (it is SQLException && it.sqlState?.startsWith("23") == true) }) return false
+    if (exception.causeChain().any { it is CancellationException }) return false
+    if (retryPolicy.retryIf?.invoke(exception) == true) return true
+    if (exception.causeChain().filterIsInstance<SQLException>().any { it.sqlState?.startsWith("23") == true }) {
+        if (onIntegrityRetryVeto != null && exception.matchesAny(retryPolicy.retryableExceptions)) {
+            onIntegrityRetryVeto()
+        }
+        return false
+    }
     if (exception.matchesAny(retryPolicy.nonRetryableExceptions)) return false
     if (exception.matchesAny(retryPolicy.retryableExceptions)) return true
     return exception.isConfirmedAbort() || (acquisitionFailed &&

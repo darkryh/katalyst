@@ -1,10 +1,11 @@
 package io.github.darkryh.katalyst.transactions.manager
 
 import io.github.darkryh.katalyst.transactions.config.RetryPolicy
+import kotlinx.coroutines.CancellationException
+import java.sql.SQLException
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import java.sql.SQLException
 
 class DatabaseTransactionManagerRetryClassificationTest {
 
@@ -75,5 +76,29 @@ class DatabaseTransactionManagerRetryClassificationTest {
         assertFalse(shouldRetryException(SQLException("connection lost", "08003"), RetryPolicy(), 0, 2))
     }
 
-}
+    @Test
+    fun `retryIf overrides the integrity veto and non retryable classes`() {
+        val policy = RetryPolicy(
+            nonRetryableExceptions = setOf(SQLException::class),
+            retryIf = { (it as? SQLException)?.sqlState == "23505" },
+        )
 
+        assertTrue(shouldRetryException(SQLException("duplicate", "23505"), policy, 0, 2))
+        assertFalse(shouldRetryException(SQLException("foreign key", "23503"), policy, 0, 2))
+    }
+
+    @Test
+    fun `cancellation and exhausted attempts skip retryIf`() {
+        val policy = RetryPolicy(retryIf = { error("Predicate should not be called") })
+
+        assertFalse(shouldRetryException(RuntimeException(CancellationException()), policy, 0, 2))
+        assertFalse(shouldRetryException(SQLException("duplicate", "23505"), policy, 1, 2))
+    }
+
+    @Test
+    fun `retryIf returning false falls through to default retry rules`() {
+        val policy = RetryPolicy(retryIf = { false })
+
+        assertTrue(shouldRetryException(SQLException("serialization failure", "40001"), policy, 0, 2))
+    }
+}

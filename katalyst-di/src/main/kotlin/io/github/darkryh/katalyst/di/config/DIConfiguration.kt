@@ -182,6 +182,7 @@ internal fun bootstrapKatalystContainerInternal(
     // that threw before completing never reaches shutdown, so entering a fresh boot with
     // leftovers from a previous (possibly failed) one must not be possible.
     resetBootScopedGlobals()
+    val jdbcDispatcher = databaseConfig?.let(::createJdbcDispatcher)
     // The database settings are final here, so the pool opens on its own thread while the plan is loaded and the
     // features are set up. It is joined where the container resolves the database factory, and closed if the
     // bootstrap ends before anything asked for it.
@@ -205,7 +206,13 @@ internal fun bootstrapKatalystContainerInternal(
 
     val modules = mutableListOf<KatalystBeanModule>()
     val enabledFeatureIds = mutableListOf<String>()
-    if (databaseConfig != null) modules += coreDIModule(databaseConfig, databaseFactory = checkNotNull(pendingDatabase)::await)
+    if (databaseConfig != null) {
+        modules += coreDIModule(
+            config = databaseConfig,
+            jdbcDispatcher = checkNotNull(jdbcDispatcher),
+            databaseFactory = checkNotNull(pendingDatabase)::await,
+        )
+    }
 
 
     // Register ServerConfiguration and engine as singletons for DI injection
@@ -298,15 +305,11 @@ internal fun bootstrapKatalystContainerInternal(
     }
 
     val phaseLoggingEnabled = resolveTransactionPhaseLoggingEnabled(container)
+    val dispatcher = checkNotNull(jdbcDispatcher)
     val transactionDefaultsModule = katalystBeanModule {
         single<DatabaseTransactionManager> {
             val databaseFactory = get<DatabaseFactory>()
-            DatabaseTransactionManager(
-                database = databaseFactory.database,
-                defaultTransactionConfig = TransactionConfig(
-                    phaseLoggingEnabled = phaseLoggingEnabled
-                )
-            )
+            createDatabaseTransactionManager(databaseFactory.database, dispatcher, phaseLoggingEnabled)
         }
     }
     selectedBeanEngine.loadModules(listOf(transactionDefaultsModule), allowOverrides = allowOverrides)
@@ -350,12 +353,7 @@ internal fun bootstrapKatalystContainerInternal(
                 single<DatabaseFactory> { databaseFactory }
                 single<DatabaseTransactionManager> {
                     logger.debug("Creating DatabaseTransactionManager with discovered tables")
-                    DatabaseTransactionManager(
-                        database = databaseFactory.database,
-                        defaultTransactionConfig = TransactionConfig(
-                            phaseLoggingEnabled = phaseLoggingEnabled
-                        )
-                    )
+                    createDatabaseTransactionManager(databaseFactory.database, dispatcher, phaseLoggingEnabled)
                 }
             }
             selectedBeanEngine.loadModules(listOf(databaseModule), allowOverrides = true)

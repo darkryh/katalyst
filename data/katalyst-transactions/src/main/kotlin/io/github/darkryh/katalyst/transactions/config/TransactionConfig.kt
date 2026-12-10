@@ -129,7 +129,13 @@ data class RetryPolicy(
     val nonRetryableExceptions: Set<KClass<out Exception>> = setOf(
         java.lang.IllegalArgumentException::class,
         java.lang.SecurityException::class
-    )
+    ),
+
+    /**
+     * Explicit opt-in that wins over every default retry rule except cancellation.
+     * Receives the original failure when another attempt is available.
+     */
+    val retryIf: ((Throwable) -> Boolean)? = null,
 )
 
 /**
@@ -197,7 +203,9 @@ object DefaultTransactionExceptionSeverityClassifier : TransactionExceptionSever
     ): TransactionExceptionSeverity {
         val retryPolicy = config.retryPolicy
 
-        if (shouldRetryException(exception, retryPolicy, attempt = 0, maxAttempts = 2)) {
+        // A user predicate controls real attempts only. Logging can classify failures even after exhaustion.
+        val defaultRetryRules = if (retryPolicy.retryIf == null) retryPolicy else retryPolicy.copy(retryIf = null)
+        if (shouldRetryException(exception, defaultRetryRules, attempt = 0, maxAttempts = 2)) {
             return TransactionExceptionSeverity.ERROR
         }
 
@@ -330,22 +338,14 @@ data class TransactionConfig(
     /**
      * Isolation level for the transaction.
      *
-     * Determines how this transaction interacts with concurrent transactions. Any level other
-     * than the default is applied to the JDBC connection that runs the transaction, overriding
-     * the pool-wide `database.transactionIsolation` setting.
+     * The default, `null`, inherits the connection's isolation level, typically configured via
+     * `database.transactionIsolation`. Every enum value is an explicit override for a root
+     * transaction, including [TransactionIsolationLevel.READ_COMMITTED].
      *
-     * The default [TransactionIsolationLevel.READ_COMMITTED] means *inherit*: the connection keeps
-     * whatever the pool configured (katalyst-persistence defaults HikariCP to
-     * `TRANSACTION_REPEATABLE_READ`). Set `database.transactionIsolation` to
-     * `TRANSACTION_READ_COMMITTED` to make read-committed the application-wide level.
-     *
-     * A transaction that joins an already-open transaction cannot change the isolation level -
-     * JDBC fixes it when the transaction begins - so the request is logged as a warning instead of
-     * being applied.
-     *
-     * Default: READ_COMMITTED (inherit the pool/connection level)
+     * A joined transaction keeps the existing isolation level. The manager logs a warning
+     * if the joined call requests a different level.
      */
-    val isolationLevel: TransactionIsolationLevel = TransactionIsolationLevel.READ_COMMITTED,
+    val isolationLevel: TransactionIsolationLevel? = null,
 
     /**
      * Exception types that represent expected business failures for this application.

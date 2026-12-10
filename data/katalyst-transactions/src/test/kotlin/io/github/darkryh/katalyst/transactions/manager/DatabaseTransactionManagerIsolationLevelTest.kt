@@ -4,6 +4,8 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import io.github.darkryh.katalyst.transactions.config.TransactionConfig
 import io.github.darkryh.katalyst.transactions.config.TransactionIsolationLevel
 import kotlinx.coroutines.runBlocking
@@ -11,12 +13,8 @@ import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.slf4j.LoggerFactory
-import java.io.PrintWriter
 import java.sql.Connection
-import java.sql.DriverManager
-import java.sql.SQLException
-import java.util.concurrent.atomic.AtomicInteger
-import javax.sql.DataSource
+import java.util.UUID
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,8 +31,6 @@ import kotlin.test.assertTrue
  */
 class DatabaseTransactionManagerIsolationLevelTest {
 
-    private val dbCounter = AtomicInteger(0)
-
     private val managerLogger = LoggerFactory.getLogger(DatabaseTransactionManager::class.java) as Logger
     private val appender = ListAppender<ILoggingEvent>()
 
@@ -44,8 +40,9 @@ class DatabaseTransactionManagerIsolationLevelTest {
     }
 
     @AfterTest
-    fun resetAppender() {
-        appender.list.clear()
+    fun detachAppender() {
+        managerLogger.detachAppender(appender)
+        appender.stop()
     }
 
     /** The isolation level the driver is actually running this transaction at. */
@@ -55,17 +52,16 @@ class DatabaseTransactionManagerIsolationLevelTest {
     }
 
     private fun urlFor(name: String): String =
-        "jdbc:h2:mem:${name}_${dbCounter.incrementAndGet()};DB_CLOSE_DELAY=-1;MODE=PostgreSQL"
+        "jdbc:h2:mem:${name}_${UUID.randomUUID()};DB_CLOSE_DELAY=-1;MODE=PostgreSQL"
 
     private fun directDatabase(name: String): Database =
         Database.connect(url = urlFor(name), driver = "org.h2.Driver")
 
-    /**
-     * Stands in for HikariCP's `transactionIsolation` setting: every connection handed out is
-     * pre-set to [isolation], exactly like a pool-configured default.
-     */
-    private fun pooledDatabase(name: String, isolation: Int): Database =
-        Database.connect(PresetIsolationDataSource(urlFor(name), isolation))
+    private fun pool(name: String) = HikariDataSource(HikariConfig().apply {
+        jdbcUrl = urlFor(name)
+        transactionIsolation = "TRANSACTION_REPEATABLE_READ"
+        maximumPoolSize = 1
+    })
 
     // ========== The configured level reaches the driver ==========
 
@@ -146,40 +142,26 @@ class DatabaseTransactionManagerIsolationLevelTest {
     // ========== Interaction with the pool-level default ==========
 
     @Test
-    fun `a non-default level overrides the pool default`() = runBlocking {
-        val manager = DatabaseTransactionManager(
-            pooledDatabase("isolation_override_pool", Connection.TRANSACTION_READ_COMMITTED)
-        )
+    fun `explicit READ_COMMITTED overrides repeatable read from the pool`() = runBlocking {
+        pool("isolation_override_pool").use { pool ->
+            val manager = DatabaseTransactionManager(Database.connect(pool))
+            val actual = manager.transaction(
+                config = TransactionConfig(isolationLevel = TransactionIsolationLevel.READ_COMMITTED),
+            ) { actualJdbcIsolation() }
 
-        val actual = manager.transaction(
-            config = TransactionConfig(isolationLevel = TransactionIsolationLevel.SERIALIZABLE)
-        ) {
-            actualJdbcIsolation()
+            assertEquals(Connection.TRANSACTION_READ_COMMITTED, actual)
         }
-
-        assertEquals(
-            Connection.TRANSACTION_SERIALIZABLE,
-            actual,
-            "An explicit non-default level must win over the pool-configured default"
-        )
     }
 
     @Test
-    fun `the default config leaves the pool-configured isolation untouched`() = runBlocking {
-        // Regression guard for the documented nuance: katalyst-persistence configures HikariCP's
-        // transactionIsolation (default TRANSACTION_REPEATABLE_READ). A transaction that does not
-        // ask for a specific level must not silently downgrade that pool default.
-        val manager = DatabaseTransactionManager(
-            pooledDatabase("isolation_pool_default_kept", Connection.TRANSACTION_SERIALIZABLE)
-        )
+    fun `the default config inherits repeatable read from the pool`() = runBlocking {
+        pool("isolation_pool_default_kept").use { pool ->
+            val manager = DatabaseTransactionManager(Database.connect(pool))
 
-        val actual = manager.transaction { actualJdbcIsolation() }
+            val actual = manager.transaction { actualJdbcIsolation() }
 
-        assertEquals(
-            Connection.TRANSACTION_SERIALIZABLE,
-            actual,
-            "The default TransactionConfig must inherit the pool default rather than override it"
-        )
+            assertEquals(Connection.TRANSACTION_REPEATABLE_READ, actual)
+        }
     }
 
     // ========== Inertness is made loud where it cannot be honoured ==========
@@ -229,35 +211,5 @@ class DatabaseTransactionManagerIsolationLevelTest {
             "A matching isolation level must not produce warning noise: " +
                 "${appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }}"
         )
-    }
-
-    /**
-     * Minimal [DataSource] that pre-sets the isolation level of every connection it hands out,
-     * mirroring what HikariCP does with its `transactionIsolation` property.
-     */
-    private class PresetIsolationDataSource(
-        private val url: String,
-        private val isolation: Int
-    ) : DataSource {
-        override fun getConnection(): Connection =
-            DriverManager.getConnection(url).apply { transactionIsolation = isolation }
-
-        override fun getConnection(username: String?, password: String?): Connection = connection
-
-        override fun getLogWriter(): PrintWriter? = null
-
-        override fun setLogWriter(out: PrintWriter?) = Unit
-
-        override fun setLoginTimeout(seconds: Int) = Unit
-
-        override fun getLoginTimeout(): Int = 0
-
-        override fun getParentLogger(): java.util.logging.Logger =
-            java.util.logging.Logger.getLogger(PresetIsolationDataSource::class.java.name)
-
-        override fun <T : Any?> unwrap(iface: Class<T>?): T =
-            throw SQLException("unwrap is not supported by the test data source")
-
-        override fun isWrapperFor(iface: Class<*>?): Boolean = false
     }
 }

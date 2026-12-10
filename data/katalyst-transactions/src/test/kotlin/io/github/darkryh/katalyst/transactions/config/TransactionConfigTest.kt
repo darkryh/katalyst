@@ -28,7 +28,7 @@ class TransactionConfigTest {
         // Then
         assertEquals(30.toDuration(DurationUnit.SECONDS), config.timeout)
         assertNotNull(config.retryPolicy)
-        assertEquals(TransactionIsolationLevel.READ_COMMITTED, config.isolationLevel)
+        assertNull(config.isolationLevel)
         assertTrue(config.phaseLoggingEnabled)
     }
 

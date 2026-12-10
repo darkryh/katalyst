@@ -23,6 +23,10 @@ class DatabaseConfigurationBuilder internal constructor(
     var username: String? = null
     var password: String = ""
     var maxPoolSize: Int = DEFAULT_MAX_POOL_SIZE
+
+    /** Caps JDBC dispatcher parallelism. Null sizes it from the maximum connection pool size. */
+    var jdbcParallelism: Int? = null
+
     var minIdleConnections: Int = DEFAULT_MIN_IDLE_CONNECTIONS
     var connectionTimeout: Long = DEFAULT_CONNECTION_TIMEOUT
     var idleTimeout: Long = DEFAULT_IDLE_TIMEOUT
@@ -85,6 +89,7 @@ class DatabaseConfigurationBuilder internal constructor(
         poolName = config.stringOrNull("$prefix.pool.poolName") ?: "katalyst-pool"
         autoCommit = config.booleanOrNull("$prefix.autoCommit") ?: DEFAULT_AUTO_COMMIT
         transactionIsolation = config.stringOrNull("$prefix.transactionIsolation") ?: DEFAULT_TRANSACTION_ISOLATION
+        jdbcParallelism = config.intOrNull("$prefix.jdbcParallelism")
     }
 
     internal fun build(): DatabaseConfig =
@@ -110,6 +115,7 @@ class DatabaseConfigurationBuilder internal constructor(
             poolName = poolName,
             autoCommit = autoCommit,
             transactionIsolation = transactionIsolation,
+            jdbcParallelism = jdbcParallelism,
         )
 
     companion object {

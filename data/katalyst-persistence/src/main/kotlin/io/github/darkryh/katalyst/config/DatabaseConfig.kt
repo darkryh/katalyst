@@ -24,6 +24,8 @@ import io.github.darkryh.katalyst.database.sanitizeJdbcUrl
  * @param leakDetectionThreshold Milliseconds before reporting a potential leak, or zero to disable.
  * @param keepaliveTime Milliseconds between idle connection checks, or zero to disable.
  * @param validationTimeout Maximum milliseconds to validate a connection.
+ * @param jdbcParallelism Maximum concurrent JDBC dispatcher tasks. Defaults to the larger of
+ * 64 and twice [maxPoolSize].
  *
  * **Example:**
  * ```kotlin
@@ -52,6 +54,7 @@ data class DatabaseConfig(
     val leakDetectionThreshold: Long = 0,
     val keepaliveTime: Long = 0,
     val validationTimeout: Long = minOf(5_000L, connectionTimeout),
+    val jdbcParallelism: Int? = null,
 ) {
     /** Creates database settings with the default pool options. */
     constructor(
@@ -69,6 +72,7 @@ data class DatabaseConfig(
     ) : this(
         url, driver, username, password, maxPoolSize, minIdleConnections, connectionTimeout,
         idleTimeout, maxLifetime, autoCommit, transactionIsolation, poolName = "katalyst-pool",
+        jdbcParallelism = null,
     )
 
     /** Copies the legacy settings while retaining the current pool options. */
@@ -87,6 +91,7 @@ data class DatabaseConfig(
     ): DatabaseConfig = copy(
         url, driver, username, password, maxPoolSize, minIdleConnections, connectionTimeout,
         idleTimeout, maxLifetime, autoCommit, transactionIsolation, poolName = poolName,
+        jdbcParallelism = jdbcParallelism,
     )
 
     /**
@@ -98,6 +103,7 @@ data class DatabaseConfig(
         require(url.isNotBlank()) { "Database URL cannot be blank" }
         require(driver.isNotBlank()) { "Database driver cannot be blank" }
         require(maxPoolSize > 0) { "Max pool size must be greater than 0" }
+        require(jdbcParallelism == null || jdbcParallelism > 0) { "JDBC parallelism must be greater than 0" }
         require(minIdleConnections >= 0) { "Min idle connections cannot be negative" }
         require(minIdleConnections <= maxPoolSize) { "Min idle connections cannot exceed max pool size" }
         require(poolName.isNotBlank()) { "Pool name cannot be blank" }
@@ -133,6 +139,7 @@ data class DatabaseConfig(
             "idleTimeout=$idleTimeout, " +
             "maxLifetime=$maxLifetime, " +
             "autoCommit=$autoCommit, " +
-            "transactionIsolation=$transactionIsolation" +
+            "transactionIsolation=$transactionIsolation, " +
+            "jdbcParallelism=$jdbcParallelism" +
             ")"
 }

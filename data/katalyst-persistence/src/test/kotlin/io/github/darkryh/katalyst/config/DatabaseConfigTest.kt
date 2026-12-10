@@ -65,6 +65,16 @@ class DatabaseConfigTest {
         assertEquals("TRANSACTION_SERIALIZABLE", config.transactionIsolation)
     }
 
+    @Test
+    fun `jdbc parallelism defaults to automatic and is retained by a legacy copy`() {
+        val defaults = DatabaseConfig("jdbc:h2:mem:test", "org.h2.Driver", "sa", "")
+        assertNull(defaults.jdbcParallelism)
+        val configured = defaults.copy(jdbcParallelism = 24)
+        assertEquals(24, configured.copy(maxPoolSize = 12).jdbcParallelism)
+        assertNull(configured.copy(jdbcParallelism = null).jdbcParallelism)
+        assertFailsWith<IllegalArgumentException> { defaults.copy(jdbcParallelism = 0) }
+    }
+
     // ========== DEFAULT VALUES TESTS ==========
 
     @Test

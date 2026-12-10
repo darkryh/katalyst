@@ -164,6 +164,7 @@ Read by `database { fromConfiguration() }`. Required: `database.url`, `database.
 | `database.pool.validationTimeout` | long (ms) | Bounds connection validation (default: the lesser of 5000 ms and the connection timeout). |
 | `database.autoCommit` | boolean | |
 | `database.transactionIsolation` | string | JDBC isolation level name. |
+| `database.jdbcParallelism` | int | Positive cap on concurrent JDBC dispatcher tasks. Defaults to the larger of 64 and twice the maximum pool size. An explicit cap below twice the maximum pool size logs a warning at startup. |
 
 Omitted pool keys fall back to HikariCP-oriented defaults. Override individual values in code
 through the `database { … }` block.

@@ -295,6 +295,7 @@ public final class io/github/darkryh/katalyst/di/config/DatabaseConfigurationBui
 	public final fun getConnectionTimeout ()J
 	public final fun getDriver ()Ljava/lang/String;
 	public final fun getIdleTimeout ()J
+	public final fun getJdbcParallelism ()Ljava/lang/Integer;
 	public final fun getKeepaliveTime ()J
 	public final fun getLeakDetectionThreshold ()J
 	public final fun getMaxLifetime ()J
@@ -310,6 +311,7 @@ public final class io/github/darkryh/katalyst/di/config/DatabaseConfigurationBui
 	public final fun setConnectionTimeout (J)V
 	public final fun setDriver (Ljava/lang/String;)V
 	public final fun setIdleTimeout (J)V
+	public final fun setJdbcParallelism (Ljava/lang/Integer;)V
 	public final fun setKeepaliveTime (J)V
 	public final fun setLeakDetectionThreshold (J)V
 	public final fun setMaxLifetime (J)V

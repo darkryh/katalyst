@@ -81,8 +81,8 @@ public final class io/github/darkryh/katalyst/transactions/config/DefaultTransac
 
 public final class io/github/darkryh/katalyst/transactions/config/RetryPolicy {
 	public fun <init> ()V
-	public fun <init> (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;)V
-	public synthetic fun <init> (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
 	public final fun component2 ()Lio/github/darkryh/katalyst/transactions/config/BackoffStrategy;
 	public final fun component3 ()J
@@ -90,8 +90,9 @@ public final class io/github/darkryh/katalyst/transactions/config/RetryPolicy {
 	public final fun component5 ()D
 	public final fun component6 ()Ljava/util/Set;
 	public final fun component7 ()Ljava/util/Set;
-	public final fun copy (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;)Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
-	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;ILjava/lang/Object;)Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
+	public final fun component8 ()Lkotlin/jvm/functions/Function1;
+	public final fun copy (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;)Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBackoffStrategy ()Lio/github/darkryh/katalyst/transactions/config/BackoffStrategy;
 	public final fun getInitialDelayMs ()J
@@ -99,6 +100,7 @@ public final class io/github/darkryh/katalyst/transactions/config/RetryPolicy {
 	public final fun getMaxDelayMs ()J
 	public final fun getMaxRetries ()I
 	public final fun getNonRetryableExceptions ()Ljava/util/Set;
+	public final fun getRetryIf ()Lkotlin/jvm/functions/Function1;
 	public final fun getRetryableExceptions ()Ljava/util/Set;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

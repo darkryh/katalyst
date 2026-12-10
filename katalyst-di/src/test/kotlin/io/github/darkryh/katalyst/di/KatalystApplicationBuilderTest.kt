@@ -7,6 +7,7 @@ import io.github.darkryh.katalyst.di.feature.KatalystFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class KatalystApplicationBuilderTest {
@@ -177,6 +178,7 @@ class KatalystApplicationBuilderTest {
         assertEquals("configured-user", config.username)
         assertEquals("configured-password", config.password)
         assertEquals(10, config.maxPoolSize)
+        assertNull(config.jdbcParallelism)
         assertEquals(2, config.minIdleConnections)
         assertEquals(30_000L, config.connectionTimeout)
         assertEquals(600_000L, config.idleTimeout)
@@ -194,6 +196,7 @@ class KatalystApplicationBuilderTest {
                     "database.username" to "configured-user",
                     "database.password" to "configured-password",
                     "database.pool.maxSize" to 12,
+                    "database.jdbcParallelism" to "24",
                     "database.pool.poolName" to "test-pool",
                     "database.pool.leakDetectionThreshold" to 10_000L,
                     "database.pool.keepaliveTime" to 60_000L,
@@ -215,6 +218,7 @@ class KatalystApplicationBuilderTest {
         assertEquals(60_000L, config.keepaliveTime)
         assertEquals(2_000L, config.validationTimeout)
         assertEquals(20, config.maxPoolSize)
+        assertEquals(24, config.jdbcParallelism)
         assertEquals(4, config.minIdleConnections)
         assertEquals(true, config.autoCommit)
     }

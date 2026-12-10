@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.telemetry.capture
 
+import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.core.di.getOrNull
 import io.github.darkryh.katalyst.telemetry.model.AdapterEntry
@@ -24,6 +25,7 @@ class TransactionCapturer : SubsystemCapturer {
                 AdapterEntry(it.name, it.priority, it.critical)
             }
             val defaults = manager.defaultConfiguration()
+            val configuredIsolation = defaults.isolationLevel?.name
 
             val (p50, p95, p99) = TransactionTelemetry.percentiles()
             val rolledBack = TransactionTelemetry.rolledBack
@@ -32,10 +34,9 @@ class TransactionCapturer : SubsystemCapturer {
             TransactionSnapshot(
                 adapters = adapters,
                 metricsCollectorAttached = true,
-                isolationConfigured = defaults.isolationLevel.name,
-                isolationEffective = if (defaults.isolationLevel.name != "READ_COMMITTED") defaults.isolationLevel.name
-                    else container.getOrNull<io.github.darkryh.katalyst.config.DatabaseConfig>()
-                        ?.transactionIsolation?.removePrefix("TRANSACTION_"),
+                isolationConfigured = configuredIsolation,
+                isolationEffective = configuredIsolation ?: container.getOrNull<DatabaseConfig>()
+                    ?.transactionIsolation?.removePrefix("TRANSACTION_"),
                 timeoutMs = defaults.timeout.inWholeMilliseconds,
                 maxRetries = defaults.retryPolicy.maxRetries,
                 committed = TransactionTelemetry.committed,

@@ -57,9 +57,9 @@ Passed to any helper to tune a single transaction.
 
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `timeout` | `Duration` | 30 s | Maximum execution time; exceeding it cancels with a timeout. |
+| `timeout` | `Duration` | 30 s | Real-time timeout for each JDBC attempt. |
 | `retryPolicy` | `RetryPolicy` | `RetryPolicy()` | How failed transactions retry. |
-| `isolationLevel` | `TransactionIsolationLevel` | `READ_COMMITTED` | Concurrency isolation. Applied to the JDBC connection for the transaction. See [TransactionIsolationLevel](#transactionisolationlevel) for how the default interacts with the pool-wide setting. |
+| `isolationLevel` | `TransactionIsolationLevel?` | `null` | Inherits the connection’s isolation by default. An explicit level overrides it for a root transaction. |
 | `expectedBusinessExceptions` | `Set<KClass<out Exception>>` | empty | Treated as expected failures for log-severity purposes only; does not change retry behavior. |
 | `phaseLoggingEnabled` | `Boolean` | `true` | Verbose phase/adapter logging for this transaction. |
 
@@ -83,27 +83,25 @@ suspend fun chargeOnce() = transaction(
 | `initialDelayMs` | `Long` | First backoff delay. |
 | `maxDelayMs` | `Long` | Upper bound on backoff delay. |
 | `jitterFactor` | `Double` | Randomization applied to backoff (0.0–1.0). |
-| `retryableExceptions` | `Set<KClass<…>>` | Exception types that trigger a retry. |
-| `nonRetryableExceptions` | `Set<KClass<…>>` | Exception types that never retry. |
+| `retryableExceptions` | `Set<KClass<…>>` | Additional exception types eligible for retry. |
+| `nonRetryableExceptions` | `Set<KClass<…>>` | Exception types vetoed by the default retry rules. |
+| `retryIf` | `((Throwable) -> Boolean)?` | Optional predicate that opts a failure into retry. Cancellation and the attempt limit still apply. |
 
-The default policy retries with exponential backoff up to 3 retries.
+The default policy uses exponential backoff for up to three retries on confirmed transaction
+aborts and transient connection acquisition failures. SQLState class `23` integrity violations
+are vetoed by default. Use `retryIf` to retry a specific integrity violation. A predicate
+returning `false` leaves the default rules in effect.
 
 ## TransactionIsolationLevel
 
-`READ_UNCOMMITTED`, `READ_COMMITTED` (default), `REPEATABLE_READ`, `SERIALIZABLE`.
+`READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ`, and `SERIALIZABLE` each
+override the JDBC connection’s isolation for a root transaction. With `isolationLevel = null`,
+the transaction inherits the connection’s level, typically set by
+`database.transactionIsolation` in `application.yaml` (HikariCP defaults to
+`TRANSACTION_REPEATABLE_READ`).
 
-A level other than the `READ_COMMITTED` default is applied to the JDBC connection that runs the
-transaction, overriding the pool-wide `database.transactionIsolation` from `application.yaml`
-(HikariCP default: `TRANSACTION_REPEATABLE_READ`).
-
-`READ_COMMITTED` is the default value of the field and there is no separate "unspecified"
-constant, so it means *inherit*: the connection keeps the pool-wide level. Configure
-`database.transactionIsolation` when you want `TRANSACTION_READ_COMMITTED` everywhere.
-
-Isolation is a property of the connection, so it can only be set when a transaction opens. A
-`transaction { … }` nested inside an already-open transaction joins it and keeps that
-transaction's level; if the nested call asked for a different level, the manager logs a warning
-instead of ignoring the request silently.
+A nested `transaction { … }` joins the open transaction and keeps its isolation level. The
+manager logs a warning if the nested call explicitly requests a different level.
 
 ## DatabaseTransactionManager
 

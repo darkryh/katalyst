@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Timeout
 import java.sql.SQLException
 import kotlin.math.pow
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -222,11 +223,7 @@ class TransactionTimeoutRetryTests {
 
     @Test
     @Timeout(5)
-    fun `default isolation level is READ_COMMITTED`() {
-        val config = TransactionConfig()
-        assertEquals(
-            "READ_COMMITTED",
-            config.isolationLevel.toString()
-        )
+    fun `default isolation inherits the connection level`() {
+        assertNull(TransactionConfig().isolationLevel)
     }
 }

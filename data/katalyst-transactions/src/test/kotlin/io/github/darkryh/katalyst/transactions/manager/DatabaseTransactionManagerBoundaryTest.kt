@@ -1,5 +1,9 @@
 package io.github.darkryh.katalyst.transactions.manager
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import io.github.darkryh.katalyst.transactions.adapter.TransactionAdapter
@@ -7,10 +11,12 @@ import io.github.darkryh.katalyst.transactions.config.BackoffStrategy
 import io.github.darkryh.katalyst.transactions.config.RetryPolicy
 import io.github.darkryh.katalyst.transactions.config.TransactionConfig
 import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
+import io.github.darkryh.katalyst.transactions.exception.TransactionTimeoutException
 import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -22,6 +28,7 @@ import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.slf4j.LoggerFactory
 import java.sql.SQLException
 import java.sql.SQLTransientConnectionException
 import java.util.UUID
@@ -30,7 +37,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 class DatabaseTransactionManagerBoundaryTest {
     private val immediate = RetryPolicy(maxRetries = 1, backoffStrategy = BackoffStrategy.IMMEDIATE)
@@ -82,6 +92,63 @@ class DatabaseTransactionManagerBoundaryTest {
                 assertEquals(failure.message, thrown.message)
                 assertEquals(1, bodies)
             }
+        }
+    }
+
+    @Test
+    fun `an integrity violation matched by retryable classes warns once per manager`() = runBlocking {
+        val logger = LoggerFactory.getLogger(DatabaseTransactionManager::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            pool().use { pool ->
+                val manager = DatabaseTransactionManager(Database.connect(pool))
+                val config = TransactionConfig(retryPolicy = explicit)
+                repeat(2) {
+                    assertFailsWith<SQLException> {
+                        manager.transaction(config = config) { throw SQLException("duplicate", "23505") }
+                    }
+                }
+                val warnings = appender.list.filter {
+                    it.level == Level.WARN && it.formattedMessage.contains("RetryPolicy.retryIf")
+                }
+                assertEquals(1, warnings.size)
+            }
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `blocking JDBC work can finish under a virtual time caller`() = runTest {
+        pool().use { pool ->
+            val manager = DatabaseTransactionManager(Database.connect(pool))
+            val result = manager.transaction {
+                Thread.sleep(50)
+                "ok"
+            }
+            assertEquals("ok", result)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `blocking JDBC work uses the real deadline under a virtual time caller`() = runTest {
+        pool().use { pool ->
+            val manager = DatabaseTransactionManager(Database.connect(pool))
+            val timeout = 200.milliseconds
+            val start = TimeSource.Monotonic.markNow()
+            val failure = assertFailsWith<TransactionTimeoutException> {
+                manager.transaction(config = TransactionConfig(timeout = timeout)) {
+                    Thread.sleep(1_000)
+                    "too late"
+                }
+            }
+            val elapsed = start.elapsedNow()
+            assertEquals(timeout, failure.timeout)
+            assertEquals(0L, testScheduler.currentTime)
+            assertTrue(elapsed in timeout..5.seconds, "Transaction timed out after $elapsed of wall time")
         }
     }
 
