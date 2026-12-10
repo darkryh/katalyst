@@ -18,6 +18,7 @@ public abstract class io/github/darkryh/katalyst/gradle/KatalystAotExtension {
 	public abstract fun getScanPackages ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getTestScanPackages ()Lorg/gradle/api/provider/ListProperty;
 	public final fun launches (Lorg/gradle/api/Action;)V
+	public final fun link (Lorg/gradle/api/tasks/TaskProvider;)V
 }
 
 public final class io/github/darkryh/katalyst/gradle/KatalystAotPlugin : org/gradle/api/Plugin {
@@ -38,10 +39,12 @@ public abstract class io/github/darkryh/katalyst/gradle/KatalystAotTask : org/gr
 	public abstract fun getPlanDirectory ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getPlatformHome ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getPlatformImage ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getProjectRuntimeArtifacts ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getRootsMode ()Lorg/gradle/api/provider/Property;
 	public abstract fun getRuntimeArtifacts ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getRuntimeOrder ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getScanPackages ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getTestProjectPath ()Lorg/gradle/api/provider/Property;
 	public final fun link ()V
 }
 

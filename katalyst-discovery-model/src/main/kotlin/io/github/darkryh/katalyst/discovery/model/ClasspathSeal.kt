@@ -156,10 +156,15 @@ data class ClasspathSeal(
                     dependencies = runtime.map(signatures::getValue),
                     applicationEntries = appEntries.map(signatures::getValue).filterNot { it == EMPTY_DIRECTORY },
                     manifestEdges = links.entries.associate { (file, edges) -> signatures.getValue(file) to edges },
-                    dependencyLabels = runtime.map { if (it.isDirectory) it.path else it.name },
+                    dependencyLabels = runtime.map(::dependencyLabel),
                 ),
             )
         }
+
+        /** A short display label for a dependency on the linked classpath, without an absolute path. */
+        fun dependencyLabel(file: File): String = if (file.isDirectory) {
+            file.toPath().normalize().toList().takeLast(4).joinToString("/")
+        } else file.name
 
         /** Parses manifests during linking and package qualification. */
         internal fun manifestLinks(file: File): List<String> = when {

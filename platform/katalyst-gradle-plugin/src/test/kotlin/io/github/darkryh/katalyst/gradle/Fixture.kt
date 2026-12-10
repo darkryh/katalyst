@@ -37,9 +37,15 @@ internal data class Launch(val exitCode: Int, val output: String) {
     val summary: String get() = output.lines().filterNot { " DEBUG " in it }.takeLast(40).joinToString("\n")
 }
 
-/** A throw-away Gradle project built with the plugin under test through TestKit. */
+/** A throw-away Gradle build with the plugin under test, or a project within that build. */
 internal class Fixture(val directory: File, private val buildCache: File? = null) {
     fun file(path: String): File = directory.resolve(path)
+
+    fun includeProjects(vararg names: String): Fixture =
+        write("settings.gradle.kts", Sources.SETTINGS.trimIndent() + "\ninclude(${Runtime.files(names.toList())})")
+
+    fun project(name: String, build: String): Fixture =
+        Fixture(file(name)).write("build.gradle.kts", build)
 
     /** The same project at another location, without build outputs: what a build-cache relocation looks like. */
     fun relocated(name: String): Fixture {
@@ -179,7 +185,9 @@ internal object Sources {
     """
 
     /** A suite booting the test environment through the plan. */
-    fun suiteTest(`package`: String, name: String, scan: String, bean: String = "fixture.app.Greeter") = """
+    fun suiteTest(
+        `package`: String, name: String, scan: String, bean: String = "fixture.app.Greeter", vararg additionalScans: String,
+    ) = """
         package $`package`
 
         import io.github.darkryh.katalyst.testing.core.katalystTestEnvironment
@@ -189,7 +197,7 @@ internal object Sources {
         class $name {
             @Test
             fun `boots through the generated plan`() {
-                katalystTestEnvironment { scan("$scan") }.use { environment ->
+                katalystTestEnvironment { scan(${Runtime.files(listOf(scan) + additionalScans)}) }.use { environment ->
                     assertNotNull(environment.get<$bean>())
                 }
             }

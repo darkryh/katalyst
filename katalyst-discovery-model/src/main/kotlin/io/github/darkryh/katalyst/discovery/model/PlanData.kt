@@ -16,7 +16,7 @@ data class PlanData(
     val routes: List<PlanRoute>,
     /** Per entry of [configs]: index into the generated config-binder table, or [PlanFormat.NO_CALL_SITE] (bind via `ConfigBinder`). */
     val configBinders: List<Int> = configs.map { PlanFormat.NO_CALL_SITE },
-    /** Opaque sections written by build-side contributors, keyed by section id and read by the optional module that owns them. */
+    /** Optional metadata and build-side contributions, keyed by section id. */
     val sections: Map<String, ByteArray> = emptyMap(),
     /** JVM entry-point class for a production launch. */
     val mainClass: String? = null,
@@ -72,6 +72,8 @@ object PlanFormat {
     private const val MAX_ALL_SECTION_BYTES = 4 * 1024 * 1024
     const val NO_CALL_SITE = -1
     const val RESOURCE = "META-INF/katalyst/boot-plan.bin"
+    /** Optional UTF-8 Gradle project path for a test plan. */
+    const val TEST_PROJECT_SECTION = "katalyst.gradle.test-project"
     const val GENERATED_PACKAGE = "io.github.darkryh.katalyst.aot.generated"
     /** The single generated class holding every direct constructor and route call site. */
     const val CALL_SITES = "$GENERATED_PACKAGE.KatalystCallSites"

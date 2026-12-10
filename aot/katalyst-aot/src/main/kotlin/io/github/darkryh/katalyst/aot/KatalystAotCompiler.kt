@@ -29,12 +29,22 @@ object KatalystAotCompiler {
         contributorClasspath: List<File> = emptyList(),
         rootsMode: RootsMode = RootsMode.SINGLE_VIEW, rootsOverride: List<String>? = null, mainClass: String? = null,
         platformHome: File? = null,
+    ): String = generate(
+        application, dependencies, javaVersion, output, graph, contributorClasspath,
+        rootsMode, rootsOverride, mainClass, platformHome, testProjectPath = null,
+    )
+
+    /** Links a plan and records [testProjectPath] for coverage diagnostics in UNION mode when supplied. */
+    fun generate(
+        application: List<File>, dependencies: List<File>, javaVersion: Int, output: File, graph: File,
+        contributorClasspath: List<File>, rootsMode: RootsMode, rootsOverride: List<String>?, mainClass: String?,
+        platformHome: File?, testProjectPath: String?,
     ): String {
         output.absoluteFile.parentFile.mkdirs()
         val staged = Files.createTempDirectory(output.absoluteFile.parentFile.toPath(), ".katalyst-link-").toFile()
         try {
             val result = link(application, dependencies, javaVersion, staged, graph, contributorClasspath, rootsMode,
-                rootsOverride, mainClass, platformHome)
+                rootsOverride, mainClass, platformHome, testProjectPath)
             check(output.deleteRecursively()) { "Cannot replace generated AOT output $output" }
             Files.move(staged.toPath(), output.toPath(), StandardCopyOption.ATOMIC_MOVE)
             return result
@@ -46,7 +56,7 @@ object KatalystAotCompiler {
     private fun link(
         application: List<File>, dependencies: List<File>, javaVersion: Int, output: File, graph: File,
         contributorClasspath: List<File>, rootsMode: RootsMode, rootsOverride: List<String>?, mainClass: String?,
-        platformHome: File?,
+        platformHome: File?, testProjectPath: String?,
     ): String {
         graph.delete()
         val app = application.filter(File::exists)
@@ -105,9 +115,12 @@ object KatalystAotCompiler {
             emitter.finish()
             val (contributedSections, contributed) = contribute(files, roots, categories, contributorClasspath, output)
             val sections = callables.linkedMembers() + contributedSections
+            val projectSection = if (testPlan && !testProjectPath.isNullOrEmpty()) {
+                mapOf(PlanFormat.TEST_PROJECT_SECTION to testProjectPath.encodeToByteArray())
+            } else emptyMap()
             val plan = PlanData(
                 roots, javaVersion, seal(linkedClasspath, javaVersion), categories, linked?.components ?: components,
-                linked?.order.orEmpty(), tables, configs, routes, configBinders, sections, mainClass, testPlan,
+                linked?.order.orEmpty(), tables, configs, routes, configBinders, sections + projectSection, mainClass, testPlan,
             )
             output.resolve(PlanFormat.RESOURCE).apply {
                 parentFile.mkdirs()
@@ -143,6 +156,7 @@ object KatalystAotCompiler {
                     }
                     val classes = contribution.classes.toSortedMap()
                     check(contributor.id !in sections) { "Duplicate contributor section ${contributor.id}" }
+                    check(contributor.id != PlanFormat.TEST_PROJECT_SECTION) { "Reserved contributor section ${contributor.id}" }
                     for ((name, bytes) in classes) {
                         val path = "$name.class"
                         check(name.split('/').all { part ->

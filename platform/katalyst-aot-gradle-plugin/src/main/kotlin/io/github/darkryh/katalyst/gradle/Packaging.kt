@@ -8,7 +8,6 @@ import org.gradle.api.file.FileCollection
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
-import org.gradle.api.tasks.testing.Test
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -121,17 +120,16 @@ internal class RequireLinkedLayout(private val linked: FileCollection, private v
     }
 }
 
-/** Fails a `Test` task whose classpath was changed after its plan was attached: the plan was linked without the change. */
-internal class RequireTestLayout(private val linked: FileCollection) : Action<Task> {
+/** Rejects changes to a test or tool classpath after its plan was attached. */
+internal class RequireClasspathPlanLayout(private val linked: FileCollection) : Action<Task> {
     override fun execute(task: Task) {
         val expected = linked.files.toList()
-        val effective = (task as Test).classpath.files.toList()
+        val effective = task.linkableClasspath.files.toList()
         if (effective == expected) return
         val extra = effective.filter { it !in expected }
         throw GradleException("Katalyst AOT: the classpath of ${task.path} was changed after its plan was linked" +
             (if (extra.isEmpty()) "" else "; extra entries: " + extra.joinToString { it.path }) +
-            ". Change the classpath of the test task through its source set or configuration dependencies " +
-            "(testImplementation / testRuntimeOnly) so the plan is linked against it.")
+            ". Configure the task's classpath during build script evaluation so the plan is linked against it.")
     }
 }
 

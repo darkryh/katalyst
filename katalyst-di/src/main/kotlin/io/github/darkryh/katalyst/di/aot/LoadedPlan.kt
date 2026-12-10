@@ -153,7 +153,11 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
                 val roots = if (testing) {
                     packages?.let(DiscoveryRules::roots)?.also {
                         check(PlanRelink.covers(data.roots, it)) {
-                            "scan packages $it are outside test plan coverage ${data.roots}"
+                            val uncovered = it.filterNot { root -> PlanRelink.covers(data.roots, listOf(root)) }
+                            val project = data.sections[PlanFormat.TEST_PROJECT_SECTION]?.decodeToString().orEmpty()
+                            val owner = if (project.isEmpty()) "the Gradle project that runs this test" else "Gradle project '$project'"
+                            "scan packages $uncovered are outside test plan coverage ${data.roots}. " +
+                                "Add them to `katalyst { testScanPackages }` in $owner, or depend on the project that contains them."
                         }
                     }
                 } else {

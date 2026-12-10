@@ -1,19 +1,22 @@
 package io.github.darkryh.katalyst.gradle
 
-import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.Task
 import org.gradle.api.artifacts.Configuration
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.attributes.Usage
 import org.gradle.api.file.Directory
 import org.gradle.api.file.FileCollection
 import org.gradle.api.plugins.JavaApplication
 import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.plugins.jvm.JvmTestSuite
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.application.CreateStartScripts
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import org.gradle.api.tasks.testing.Test
@@ -21,6 +24,7 @@ import org.gradle.jvm.tasks.Jar
 import org.gradle.jvm.toolchain.JavaLauncher
 import org.gradle.jvm.toolchain.JavaToolchainService
 import org.gradle.process.CommandLineArgumentProvider
+import org.gradle.testing.base.TestingExtension
 import java.io.File
 import java.util.concurrent.Callable
 
@@ -31,7 +35,7 @@ import java.util.concurrent.Callable
  *   `main.output`, so `jar`, `run`, `installDist`/`distZip` and every other consumer of the output see it, and the
  *   thin JAR and any fat archive are qualified as the last action of their archive task.
  * - With only a JVM plugin (library mode) there is no application wiring.
- * - In both modes every `Test` task gets its own plan, linked from that task's effective classpath.
+ * - In both modes each `Test` task and opted-in JavaExec gets a plan linked from its effective classpath.
  */
 class KatalystAotPlugin : Plugin<Project> {
     override fun apply(target: Project) {
@@ -41,8 +45,14 @@ class KatalystAotPlugin : Plugin<Project> {
         extension.testScanPackages.unsetConvention()
         val state = SharedState(target.files())
 
+        registerLinkageAttribute(target)
         target.pluginManager.withPlugin("application") { wireApplication(target, extension, state) }
-        target.afterEvaluate { wireTestPlans(target, extension, state) }
+        target.pluginManager.withPlugin("jvm-test-suite") {
+            target.extensions.getByType(TestingExtension::class.java).suites.withType(JvmTestSuite::class.java).configureEach {
+                requestUnlinkedRuntime(target, state, it.sources)
+            }
+        }
+        target.afterEvaluate { wireClasspathPlans(target, extension, state) }
     }
 }
 
@@ -52,13 +62,16 @@ internal class SharedState(
     val knownPlans: org.gradle.api.file.ConfigurableFileCollection,
 ) {
     var defaultPlan: Provider<Directory>? = null
+    val unlinkedRuntimeConfigurations = mutableSetOf<String>()
 }
 
 /** A configuration resolving the companions of the optional modules found in [classpath]. */
 private fun companionsOf(target: Project, name: String, classpath: FileCollection): Pair<Configuration, Provider<List<String>>> {
     // The descriptors are read from the artifacts present when the dependency graph is calculated (published jars).
     // [classpath] has no producers on purpose: declaring companion dependencies must not wait for the build.
-    val companions: Provider<List<String>> = target.provider { ContributorDescriptors.companions(classpath.files) }
+    val companions = target.providers.of(ContributorDescriptors::class.java) {
+        it.parameters.classpath.from(classpath)
+    }
     val configuration = target.configurations.maybeCreate(name).apply {
         isCanBeConsumed = false
         isCanBeResolved = true
@@ -80,6 +93,7 @@ private fun String.capitalized(): String = replaceFirstChar { it.uppercase() }
 private fun wireApplication(target: Project, extension: KatalystAotExtension, state: SharedState) {
     val sourceSets = target.extensions.getByType(SourceSetContainer::class.java)
     val main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME)
+    exposeUnlinkedRuntime(target, main)
     val runtime = target.configurations.named(main.runtimeClasspathConfigurationName)
     val launcher = launcherOf(target)
     val application = target.extensions.getByType(JavaApplication::class.java)
@@ -93,7 +107,7 @@ private fun wireApplication(target: Project, extension: KatalystAotExtension, st
         generator.description = "Links the Katalyst boot plan of the application launch and emits JVM call sites."
         generator.applicationClasses.from(main.output.classesDirs)
         generator.runtimeArtifacts.from(runtimeFiles)
-        generator.runtimeOrder.set(runtimeFiles.elements.map { it.map { location -> location.asFile.name } })
+        generator.runtimeOrder.set(runtimeFiles.linkedOrder())
         generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
         generator.contributorCoordinates.set(companions)
         generator.useToolchain(launcher)
@@ -182,7 +196,7 @@ private fun wireLaunches(
             generator.description = "Links the Katalyst boot plan of the '${launch.name}' launch."
             generator.applicationClasses.from(main.output.classesDirs)
             generator.runtimeArtifacts.from(runtimeFiles)
-            generator.runtimeOrder.set(runtimeFiles.elements.map { it.map { location -> location.asFile.name } })
+            generator.runtimeOrder.set(runtimeFiles.linkedOrder())
             generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
             generator.contributorCoordinates.set(companions)
             generator.useToolchain(launcher)
@@ -221,95 +235,143 @@ private fun wireLaunches(
     }
 }
 
-/** What the plan task of one `Test` task needs from the task, captured when the task is configured. */
-private class TestWiring {
+/** Captures the classpath once and uses the same partition for linking and launching. */
+private class ClasspathPlan(target: Project, sourceSets: List<SourceSet>, knownPlans: FileCollection) {
     lateinit var original: FileCollection
-}
+    val testClasses = target.files()
+    val projectArtifacts = target.files()
+    private val allClasses = target.files(sourceSets.map { it.output.classesDirs }, testClasses)
+    private val allOutputs = target.files(sourceSets.map { it.output }, testClasses)
+    private val classpath = target.files(Callable { original })
 
-private fun wireTestPlans(target: Project, extension: KatalystAotExtension, state: SharedState) {
-    val sourceSets = target.extensions.findByType(SourceSetContainer::class.java) ?: return
-    val wirings = linkedMapOf<String, TestWiring>()
-    // The plan task of every test task known once the build script is evaluated is registered here (a task cannot
-    // be registered while another is being configured); the classpath is attached when the test task is configured.
-    for (name in target.tasks.withType(Test::class.java).names.toList()) {
-        registerTestPlan(target, extension, state, sourceSets, name, wirings.getOrPut(name, ::TestWiring))
-    }
-    target.tasks.withType(Test::class.java).configureEach { testTask ->
-        val wiring = wirings[testTask.name]
-        if (wiring == null) {
-            testTask.logger.warn("Katalyst AOT: '{}' was registered after the project was evaluated and has no boot plan; " +
-                "register test tasks while the build script is evaluated.", testTask.name)
-            return@configureEach
-        }
-        attachTestPlan(target, state, sourceSets, testTask, wiring)
-    }
-}
-
-private fun registerTestPlan(
-    target: Project, extension: KatalystAotExtension, state: SharedState, sourceSets: SourceSetContainer,
-    name: String, wiring: TestWiring,
-) {
-    val planDir = target.layout.buildDirectory.dir("generated/katalyst/aot/$name")
-    state.knownPlans.from(planDir)
-
-    // The project's own outputs split from the rest of the effective classpath: classes dirs are linked as the
-    // application, resource dirs and plan directories are neither application nor dependencies.
-    val testClasses = target.files(Callable { target.tasks.named(name, Test::class.java).get().testClassesDirs })
-    val ownClasses = Callable<Set<File>> {
-        sourceSets.flatMapTo(linkedSetOf()) { it.output.classesDirs.files } + testClasses.files
-    }
-    val ownOutputs = Callable<Set<File>> {
-        sourceSets.flatMapTo(linkedSetOf()) { it.output.files } + testClasses.files
-    }
-    val planDirectories = Callable<Set<File>> { state.knownPlans.files }
-    val classpath = target.files(Callable { wiring.original })
     val application = target.files(Callable {
-        val own = ownClasses.call()
-        wiring.original.files.filter { it in own }
+        val classes = allClasses.files
+        original.files.filter { it in classes }
     }).builtBy(classpath)
-    val externalFiles = Callable<List<File>> {
-        val own = ownOutputs.call() + planDirectories.call()
-        wiring.original.files.filter { it !in own }
+    val ownEntries = target.files(Callable {
+        val outputs = allOutputs.files - knownPlans.files
+        original.files.filter { it in outputs }
+    }).builtBy(classpath)
+    val externalFiles = Callable {
+        val excluded = allOutputs.files + knownPlans.files
+        original.files.filter { it !in excluded }
     }
     val dependencies = target.files(externalFiles).builtBy(classpath)
+    val projectDependencies = target.files(Callable {
+        val projects = projectArtifacts.files
+        externalFiles.call().filter { it in projects }
+    }).builtBy(classpath)
+}
 
+private fun FileCollection.linkedOrder(): Provider<List<String>> =
+    elements.map { files -> files.map { it.asFile.name } }
+
+private fun requestUnlinkedRuntime(target: Project, state: SharedState, sourceSet: SourceSet) {
+    val name = sourceSet.runtimeClasspathConfigurationName
+    if (sourceSet.name != SourceSet.MAIN_SOURCE_SET_NAME && state.unlinkedRuntimeConfigurations.add(name)) {
+        target.configurations.named(name).configure {
+            it.attributes.attribute(LINKAGE, UNLINKED)
+        }
+    }
+}
+
+private fun wireClasspathPlans(target: Project, extension: KatalystAotExtension, state: SharedState) {
+    // A suite registered with the JVM test suite DSL can still be unrealized at this point.
+    val suiteSources = target.extensions.findByType(TestingExtension::class.java)
+        ?.suites?.withType(JvmTestSuite::class.java)
+        ?.flatMap { suite -> suite.targets.map { it.testTask.name to suite.sources } }
+        ?.toMap().orEmpty()
+    val sourceSets = target.extensions.findByType(SourceSetContainer::class.java)?.toList().orEmpty()
+    val execs = extension.closeLinkRegistration()
+    val plans = linkedMapOf<String, Pair<TaskProvider<KatalystAotTask>, ClasspathPlan>>()
+    // Gradle doesn't allow task registration while configuring a task. Register the plan tasks now and capture
+    // each launch's effective classpath when its own configuration actions have run.
+    for (name in target.tasks.withType(Test::class.java).names.toList()) {
+        val task = target.tasks.named(name, Test::class.java)
+        val wiring = ClasspathPlan(target, sourceSets, state.knownPlans)
+        plans[name] = registerClasspathPlan(target, extension, state, task, wiring, name, name) to wiring
+    }
+    target.tasks.withType(Test::class.java).configureEach { test ->
+        val registration = plans[test.name]
+        if (registration == null) {
+            test.logger.warn("Katalyst AOT: '{}' was registered after the project was evaluated and has no boot plan; " +
+                "register test tasks while the build script is evaluated.", test.name)
+        } else {
+            val (plan, wiring) = registration
+            attachClasspathPlan(target, state, sourceSets, test, plan, wiring, suiteSources[test.name])
+        }
+    }
+    for (task in execs) {
+        val wiring = ClasspathPlan(target, sourceSets, state.knownPlans)
+        val plan = registerClasspathPlan(
+            target, extension, state, task, wiring, "exec/${task.name}", "exec${task.name.capitalized()}",
+        )
+        task.configure { attachClasspathPlan(target, state, sourceSets, it, plan, wiring) }
+    }
+}
+
+private fun registerClasspathPlan(
+    target: Project, extension: KatalystAotExtension, state: SharedState, task: TaskProvider<out Task>,
+    wiring: ClasspathPlan, outputName: String, linkName: String,
+): TaskProvider<KatalystAotTask> {
+    val name = task.name
+    val planDir = target.layout.buildDirectory.dir("generated/katalyst/aot/$outputName")
+    state.knownPlans.from(planDir)
     val (contributors, companions) = companionsOf(
-        target, "katalystAot${name.capitalized()}Contributors", target.files(externalFiles),
+        target, "katalystAot${linkName.capitalized()}Contributors", target.files(wiring.externalFiles),
     )
-    target.tasks.register("katalystAot${name.capitalized()}", KatalystAotTask::class.java) { generator ->
-        // Configuring the test task captures its classpath and launcher.
-        val testTask = target.tasks.named(name, Test::class.java).get()
+    val projectPath = target.path
+    return target.tasks.register("katalystAot${linkName.capitalized()}", KatalystAotTask::class.java) { generator ->
+        // Configuring the launching task captures its classpath and launcher.
+        val launch = task.get()
         generator.group = "verification"
         generator.description = "Links the Katalyst boot plan of the '$name' task's classpath."
-        generator.applicationClasses.from(application)
-        generator.runtimeArtifacts.from(dependencies)
-        generator.runtimeOrder.set(dependencies.elements.map { it.map { location -> location.asFile.name } })
+        generator.applicationClasses.from(wiring.application)
+        generator.runtimeArtifacts.from(wiring.dependencies)
+        generator.runtimeOrder.set(wiring.dependencies.linkedOrder())
+        generator.projectRuntimeArtifacts.from(wiring.projectDependencies)
+        generator.testProjectPath.set(projectPath)
         generator.contributorClasspath.from(contributors.incoming.artifactView { it.isLenient = true }.files)
         generator.contributorCoordinates.set(companions)
-        generator.useToolchain(testTask.javaLauncher)
+        generator.useToolchain(if (launch is Test) launch.javaLauncher else (launch as JavaExec).javaLauncher)
         generator.planDirectory.set(planDir)
-        generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-$name-graph.json"))
+        generator.graphFile.set(target.layout.buildDirectory.file("katalyst/katalyst-${outputName.replace('/', '-')}-graph.json"))
         generator.rootsMode.set("UNION")
         generator.scanPackages.set(extension.testScanPackages)
         generator.scanPackages.unsetConvention()
     }
 }
 
-private fun attachTestPlan(target: Project, state: SharedState, sourceSets: SourceSetContainer, testTask: Test, wiring: TestWiring) {
-    wiring.original = testTask.classpath
-    val plan = target.tasks.named("katalystAot${testTask.name.capitalized()}", KatalystAotTask::class.java)
-    val original = wiring.original
-    val own = Callable<Set<File>> {
-        sourceSets.flatMapTo(linkedSetOf<File>()) { it.output.files } + testTask.testClassesDirs.files
+private fun attachClasspathPlan(
+    target: Project, state: SharedState, sourceSets: List<SourceSet>, task: Task,
+    plan: TaskProvider<KatalystAotTask>, wiring: ClasspathPlan, suiteSource: SourceSet? = null,
+) {
+    val original = task.linkableClasspath
+    wiring.original = original
+    if (task is Test) wiring.testClasses.from(task.testClassesDirs)
+    // Gradle exposes the source set's classpath as a FileCollection. Compare its identity without resolving it.
+    val sourceSet = sourceSets.firstOrNull {
+        it.runtimeClasspath === original || target.configurations.getByName(it.runtimeClasspathConfigurationName) === original
     }
-    // The project's own outputs lead the classpath in their original order, then everything else in its original
-    // order. Only this task's plan is on it: no production plan and no plan of another task that was copied in.
-    val ownEntries = target.files(Callable { val outputs = own.call(); original.files.filter { it in outputs } }).builtBy(original)
-    val others = target.files(Callable {
-        val outputs = own.call() + state.knownPlans.files
-        original.files.filter { it !in outputs }
-    }).builtBy(original)
-    val classpath = target.files(plan.flatMap { it.planDirectory }) + ownEntries + others
-    testTask.classpath = classpath
-    testTask.doFirst(RequireTestLayout(classpath))
+        ?: if (task is Test) {
+            suiteSource ?: sourceSets.firstOrNull { it.output.classesDirs === task.testClassesDirs }
+                ?: sourceSets.firstOrNull { it.name == SourceSet.TEST_SOURCE_SET_NAME }
+        } else null
+    if (sourceSet != null) {
+        requestUnlinkedRuntime(target, state, sourceSet)
+        val runtime = target.configurations.getByName(sourceSet.runtimeClasspathConfigurationName)
+        wiring.projectArtifacts.from(runtime.incoming.artifactView { view ->
+            // This view only classifies files. The actual launch classpath still reports resolution errors.
+            view.isLenient = true
+            view.componentFilter { it is ProjectComponentIdentifier }
+        }.files)
+    }
+
+    // Keep the launch and linker in the same order. The only plan on the launch classpath is this task's plan.
+    val classpath = target.files(plan.flatMap { it.planDirectory }) + wiring.ownEntries + wiring.dependencies
+    if (task is Test) task.classpath = classpath else (task as JavaExec).classpath = classpath
+    task.doFirst(RequireClasspathPlanLayout(classpath))
 }
+
+internal val Task.linkableClasspath: FileCollection
+    get() = if (this is Test) classpath else (this as JavaExec).classpath
