@@ -1,6 +1,7 @@
 package io.github.darkryh.katalyst.di
 
 
+import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.core.config.ConfigProvider
@@ -140,6 +141,7 @@ class KatalystApplicationBuilder(
      * must explicitly choose one, for example through `enableYamlConfiguration()` from
      * `katalyst-config-yaml`, or by passing a custom source here.
      */
+    @OptIn(KatalystInternalApi::class)
     fun configuration(source: ConfigProvider): KatalystApplicationBuilder {
         logger.debug("Configuration source supplied: {}", source::class.qualifiedName)
         // Real `-P:key=value` options sit above the files for the application as they do for the engine.
@@ -152,6 +154,7 @@ class KatalystApplicationBuilder(
      * [source] itself when there are none. [configuration] applies this to every source it receives; a feature
      * that registers the provider as a bean calls it too, so the bean and the bootstrap source are the same.
      */
+    @KatalystInternalApi
     fun withCommandLineOptions(source: ConfigProvider): ConfigProvider =
         CommandLineConfigProvider.overlay(source, bootstrapArgs.ktorArgs)
 
@@ -453,6 +456,7 @@ class KatalystFeaturesBuilder internal constructor(
     }
 
     /** See [KatalystApplicationBuilder.withCommandLineOptions]. */
+    @KatalystInternalApi
     fun withCommandLineOptions(source: ConfigProvider): ConfigProvider = application.withCommandLineOptions(source)
 }
 
