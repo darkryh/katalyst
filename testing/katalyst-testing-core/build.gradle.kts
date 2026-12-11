@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation(project(":database-test-support"))
     api(project(":katalyst-di"))
     api(project(":katalyst-core"))
     api(project(":katalyst-config-provider"))
@@ -33,7 +34,6 @@ dependencies {
     // against the resulting schema.
     testImplementation(libs.exposed.core)
     testImplementation(libs.exposed.jdbc)
-    testRuntimeOnly(libs.postgresql)
     testImplementation(project(":katalyst-migrations"))
     // On the compile classpath (not just runtime) so BeanEngineContractTest can assert the
     // test double and the production Koin engine agree on lookup semantics.
@@ -50,6 +50,10 @@ dependencies {
     // flavour of kotlin.test and the marker types the contract is stated over.
     testFixturesImplementation(libs.kotlin.test.junit5)
     testFixturesImplementation(project(":katalyst-events"))
+}
+
+tasks.test {
+    doNotTrackState("Integration tests depend on live database state")
 }
 
 kotlin.sourceSets.test {

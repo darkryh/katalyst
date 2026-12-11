@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation(project(":database-test-support"))
     // Internal modules
     implementation(projects.katalystEvents)
 
@@ -18,9 +19,10 @@ dependencies {
     testImplementation(libs.h2)
     testImplementation(libs.hikari)
     testImplementation(libs.logback)
-    // Real-DB failure-injection / resilience tests (Phase 2). Docker-gated; skipped when absent.
-    testImplementation(libs.testcontainers.postgresql)
-    testImplementation(libs.postgresql)
+}
+
+tasks.test {
+    doNotTrackState("Integration tests depend on live database state")
 }
 
 // Per-module coverage floor (ratchet — raise as coverage grows; never lower). See TESTING_STRATEGY.md.

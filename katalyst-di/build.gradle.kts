@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation(project(":database-test-support"))
     // Katalyst modules orchestrated by DI
     implementation(projects.katalystConventions)
     implementation(projects.katalystDiscoveryModel)
@@ -49,6 +50,10 @@ dependencies {
     testImplementation(projects.katalystAot)
     testImplementation(projects.katalystConfigYaml)
     testImplementation(libs.logback)
+}
+
+tasks.test {
+    doNotTrackState("Integration tests depend on live database state")
 }
 
 // Per-module coverage floor (ratchet — raise as coverage grows; never lower). See TESTING_STRATEGY.md.

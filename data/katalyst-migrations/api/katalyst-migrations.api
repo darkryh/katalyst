@@ -163,6 +163,7 @@ public abstract class io/github/darkryh/katalyst/migrations/sql/SqlMigration : i
 	public fun getTags ()Ljava/util/Set;
 	public fun getTransactional ()Z
 	public fun getVersion ()J
+	public fun migrationContext ()Lio/github/darkryh/katalyst/migrations/MigrationContext;
 	protected abstract fun statements ()Ljava/util/List;
 	public fun up ()V
 }

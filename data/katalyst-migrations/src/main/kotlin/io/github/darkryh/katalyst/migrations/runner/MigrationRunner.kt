@@ -226,7 +226,7 @@ class MigrationRunner(
 
         var elapsed = 0L
         transaction(databaseFactory.database) {
-            elapsed = measureTimeMillis { migration.up() }
+            elapsed = measureTimeMillis { withMigrationDatabase(databaseFactory.database, migration::up) }
             checkOwnership()
             writeHistoryRow(historyTable, migration, elapsed)
         }

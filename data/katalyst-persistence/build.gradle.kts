@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation(project(":database-test-support"))
 
     // Internal modules
     implementation(projects.katalystCore)
@@ -14,7 +15,10 @@ dependencies {
 
     testImplementation(projects.katalystTestingCore)
     testImplementation(libs.kotlinx.coroutines.test)
-    testRuntimeOnly(libs.postgresql)
+}
+
+tasks.test {
+    doNotTrackState("Integration tests depend on live database state")
 }
 
 // Per-module coverage floor (ratchet — raise as coverage grows; never lower). See TESTING_STRATEGY.md.
