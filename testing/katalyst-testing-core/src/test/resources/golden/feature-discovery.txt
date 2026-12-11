@@ -208,11 +208,37 @@ category services
 category event handlers
 category ktor modules
 category migrations
+  io.github.darkryh.katalyst.testing.core.schemapolicy.BackfillPolicyWidgets
 category startup hooks
 category ready hooks
 category shutdown hooks
 tables
   io.github.darkryh.katalyst.testing.core.schemapolicy.PolicyWidgetsTable
+configs
+routes
+binding nodes
+  io.github.darkryh.katalyst.testing.core.schemapolicy.BackfillPolicyWidgets constructor=()V visibility=PUBLIC instantiable=true propertyCandidate=false
+    aliases=
+    analyzer aliases=io.github.darkryh.katalyst.migrations.KatalystMigration
+    multibindings=io.github.darkryh.katalyst.migrations.KatalystMigration
+    edges=
+analyzer probes
+validation passed
+computed order
+# discovery snapshot v1
+roots io.github.darkryh.katalyst.testing.core.schemafixtures.h2child
+probe container empty
+category repositories
+category components
+category services
+category event handlers
+category ktor modules
+category migrations
+category startup hooks
+category ready hooks
+category shutdown hooks
+tables
+  io.github.darkryh.katalyst.testing.core.schemafixtures.h2child.PolicyChildrenTable (schema-only)
 configs
 routes
 binding nodes

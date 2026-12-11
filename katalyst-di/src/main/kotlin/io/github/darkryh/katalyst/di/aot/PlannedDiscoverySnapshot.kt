@@ -71,7 +71,10 @@ object PlannedDiscoverySnapshot {
                 data.categories[point.id].orEmpty().forEach { appendLine("  $it") }
             }
             appendLine("tables")
-            data.tables.forEach { appendLine("  $it") }
+            for (table in data.tables) {
+                val kind = if (table in data.schemaOnlyTables) " (schema-only)" else ""
+                appendLine("  $table$kind")
+            }
             appendLine("configs")
             data.configs.forEach { appendLine("  $it") }
             appendLine("routes")

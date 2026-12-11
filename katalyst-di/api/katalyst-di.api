@@ -181,19 +181,20 @@ public final class io/github/darkryh/katalyst/di/aot/AotPlanAccess$BootPlan {
 }
 
 public final class io/github/darkryh/katalyst/di/aot/BootstrapInventory$Wiring {
-	public fun <init> (IIIIIILjava/util/List;Ljava/util/List;Ljava/util/Map;I)V
+	public fun <init> (IIIIIIILjava/util/List;Ljava/util/List;Ljava/util/Map;I)V
 	public final fun component1 ()I
-	public final fun component10 ()I
+	public final fun component10 ()Ljava/util/Map;
+	public final fun component11 ()I
 	public final fun component2 ()I
 	public final fun component3 ()I
 	public final fun component4 ()I
 	public final fun component5 ()I
 	public final fun component6 ()I
-	public final fun component7 ()Ljava/util/List;
+	public final fun component7 ()I
 	public final fun component8 ()Ljava/util/List;
-	public final fun component9 ()Ljava/util/Map;
-	public final fun copy (IIIIIILjava/util/List;Ljava/util/List;Ljava/util/Map;I)Lio/github/darkryh/katalyst/di/aot/BootstrapInventory$Wiring;
-	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/di/aot/BootstrapInventory$Wiring;IIIIIILjava/util/List;Ljava/util/List;Ljava/util/Map;IILjava/lang/Object;)Lio/github/darkryh/katalyst/di/aot/BootstrapInventory$Wiring;
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy (IIIIIIILjava/util/List;Ljava/util/List;Ljava/util/Map;I)Lio/github/darkryh/katalyst/di/aot/BootstrapInventory$Wiring;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/di/aot/BootstrapInventory$Wiring;IIIIIIILjava/util/List;Ljava/util/List;Ljava/util/Map;IILjava/lang/Object;)Lio/github/darkryh/katalyst/di/aot/BootstrapInventory$Wiring;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBeanCount ()I
 	public final fun getCategories ()Ljava/util/Map;
@@ -203,6 +204,7 @@ public final class io/github/darkryh/katalyst/di/aot/BootstrapInventory$Wiring {
 	public final fun getInstantiationOrder ()Ljava/util/List;
 	public final fun getNodeCount ()I
 	public final fun getProvidedTypes ()I
+	public final fun getSchemaOnlyTableCount ()I
 	public final fun getSecondaryBindings ()I
 	public final fun getTableCount ()I
 	public fun hashCode ()I
@@ -1110,6 +1112,7 @@ public final class io/github/darkryh/katalyst/di/validation/DependencyValidator 
 
 public abstract interface class io/github/darkryh/katalyst/migrations/KatalystMigration {
 	public fun down ()V
+	public fun ensureSchema ([Lorg/jetbrains/exposed/v1/core/Table;)Ljava/util/List;
 	public fun getBlocking ()Z
 	public fun getChecksum ()Ljava/lang/String;
 	public fun getDescription ()Ljava/lang/String;
@@ -1122,6 +1125,7 @@ public abstract interface class io/github/darkryh/katalyst/migrations/KatalystMi
 
 public final class io/github/darkryh/katalyst/migrations/KatalystMigration$DefaultImpls {
 	public static fun down (Lio/github/darkryh/katalyst/migrations/KatalystMigration;)V
+	public static fun ensureSchema (Lio/github/darkryh/katalyst/migrations/KatalystMigration;[Lorg/jetbrains/exposed/v1/core/Table;)Ljava/util/List;
 	public static fun getBlocking (Lio/github/darkryh/katalyst/migrations/KatalystMigration;)Z
 	public static fun getChecksum (Lio/github/darkryh/katalyst/migrations/KatalystMigration;)Ljava/lang/String;
 	public static fun getDescription (Lio/github/darkryh/katalyst/migrations/KatalystMigration;)Ljava/lang/String;

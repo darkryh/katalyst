@@ -38,6 +38,7 @@ object KatalystConventions {
     const val COMPONENT: String = "io.github.darkryh.katalyst.core.component.Component"
     const val CRUD_REPOSITORY: String = "io.github.darkryh.katalyst.repositories.CrudRepository"
     const val TABLE: String = "io.github.darkryh.katalyst.core.persistence.Table"
+    const val SCHEMA_TABLE: String = "io.github.darkryh.katalyst.core.persistence.SchemaTable"
     const val IDENTIFIABLE: String = "io.github.darkryh.katalyst.repositories.Identifiable"
     const val EVENT_HANDLER: String = "io.github.darkryh.katalyst.events.EventHandler"
     const val KTOR_MODULE: String = "io.github.darkryh.katalyst.ktor.KtorModule"
@@ -91,6 +92,7 @@ object KatalystConventions {
         COMPONENT,
         CRUD_REPOSITORY,
         TABLE,
+        SCHEMA_TABLE,
         EVENT_HANDLER,
         KTOR_MODULE,
         KATALYST_MIGRATION,

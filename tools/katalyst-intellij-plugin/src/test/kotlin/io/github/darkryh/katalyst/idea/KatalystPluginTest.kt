@@ -49,6 +49,29 @@ class KatalystPluginTest : BasePlatformTestCase() {
         assertEquals(EntrypointKind.INITIALIZER, KatalystPsi.classKind(klass))
     }
 
+    fun testSchemaTableObjectsAreRecognizedAndImplicitlyUsed() {
+        myFixture.addFileToProject(
+            "SchemaTable.kt",
+            "package io.github.darkryh.katalyst.core.persistence\n\ninterface SchemaTable",
+        )
+        myFixture.addFileToProject("Table.kt", "package org.jetbrains.exposed.v1.core\n\nopen class Table")
+        val declarations = """
+            import io.github.darkryh.katalyst.core.persistence.SchemaTable
+            import org.jetbrains.exposed.v1.core.Table
+
+            object Managed : Table(), SchemaTable
+            object Unmanaged : Table()
+            object WrongBase : SchemaTable
+            class NotAnObject : Table(), SchemaTable
+        """.trimIndent()
+        val managed = classNamed(declarations, "Managed")
+        assertEquals(EntrypointKind.TABLE, KatalystPsi.classKind(managed))
+        assertTrue(KatalystImplicitUsageProvider().isImplicitUsage(managed))
+        for (name in listOf("Unmanaged", "WrongBase", "NotAnObject")) {
+            assertNull(KatalystPsi.classKind(classNamed(declarations, name)))
+        }
+    }
+
     fun testConfigPrefixAnnotatedClassIsRecognized() {
         myFixture.addFileToProject(
             "ConfigPrefix.kt",

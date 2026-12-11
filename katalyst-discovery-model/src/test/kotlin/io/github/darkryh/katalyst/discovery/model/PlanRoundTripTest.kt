@@ -68,15 +68,26 @@ class PlanRoundTripTest {
     }
 
     @Test
-    fun `dependency labels round trip and version six plans still decode`() {
+    fun `dependency labels and schema-only tables round trip and older plans still decode`() {
         val original = plan(listOf(0, 1, 2), emptyMap())
         val labeled = original.copy(classpath = original.classpath.copy(dependencyLabels = listOf("library.jar")))
         assertEquals(labeled, roundTrip(labeled))
 
-        // The only difference in version six was the absence of the final label list.
-        val legacy = encode { PlanFormat.write(it, original) }.dropLast(Int.SIZE_BYTES).toByteArray()
-        java.nio.ByteBuffer.wrap(legacy).putInt(6)
-        assertEquals(original, read(legacy))
+        val schemaOnly = original.copy(tables = listOf("app.A", "app.B"), schemaOnlyTables = setOf("app.B"))
+        assertEquals(schemaOnly, roundTrip(schemaOnly))
+        val unknown = original.copy(tables = listOf("app.A"), schemaOnlyTables = setOf("app.Missing"))
+        assertContains(assertFailsWith<IllegalArgumentException> { roundTrip(unknown) }.message.orEmpty(), "Schema-only tables")
+
+        // Version seven lacked only the trailing schema-only table list (an empty list is one int).
+        val encoded = encode { PlanFormat.write(it, original) }
+        val versionSeven = encoded.dropLast(Int.SIZE_BYTES).toByteArray()
+        java.nio.ByteBuffer.wrap(versionSeven).putInt(7)
+        assertEquals(original, read(versionSeven))
+
+        // Version six also lacked the dependency label list before it.
+        val versionSix = encoded.dropLast(2 * Int.SIZE_BYTES).toByteArray()
+        java.nio.ByteBuffer.wrap(versionSix).putInt(6)
+        assertEquals(original, read(versionSix))
     }
 
     @Test

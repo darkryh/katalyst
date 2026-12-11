@@ -96,7 +96,8 @@ object PlanRelink {
         val linked = PlanLinking.link(rows, configs)
         return plan.copy(
             roots = roots, categories = categories, components = linked.components, order = linked.order,
-            tables = tables, configs = configs, routes = routes, configBinders = configs.map { binderOf.getValue(it) },
+            tables = tables, schemaOnlyTables = tables.filterTo(linkedSetOf()) { it in plan.schemaOnlyTables },
+            configs = configs, routes = routes, configBinders = configs.map { binderOf.getValue(it) },
         )
     }
 }

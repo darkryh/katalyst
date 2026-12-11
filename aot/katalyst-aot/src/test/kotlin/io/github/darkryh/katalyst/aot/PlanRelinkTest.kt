@@ -13,6 +13,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** A plan re-linked from its view index for narrower scan packages must equal the plan linked for them directly. */
@@ -43,7 +44,7 @@ class PlanRelinkTest {
 
     /** Everything observable from the plan except indexes into the generated call-site tables. */
     private fun shape(plan: PlanData) = listOf(
-        plan.roots, plan.categories, plan.order, plan.tables, plan.configs,
+        plan.roots, plan.categories, plan.order, plan.tables, plan.schemaOnlyTables, plan.configs,
         plan.components.map { it.copy(factory = 0, fallback = it.fallback) },
         plan.routes.map { it.copy(installer = 0) },
     )
@@ -52,6 +53,8 @@ class PlanRelinkTest {
         val wide = generate("wide", application, dependencies, full, testPlan = true)
         val widePlan = plan(wide)
         val index = index(wide)
+        assertEquals(setOf("$base.one.OneSchemaTable"), widePlan.schemaOnlyTables)
+        assertFalse("$base.one.OneUnmanagedTable" in widePlan.tables)
         for ((position, roots) in narrower.withIndex()) {
             val direct = plan(generate("direct$position", application, dependencies, roots))
             val relinked = PlanRelink.relink(widePlan, index, DiscoveryRules.roots(roots))
@@ -69,10 +72,27 @@ class PlanRelinkTest {
     }
 
     @Test
+    fun `schema marker requires an Exposed object in both kinds of plan`() {
+        for (testPlan in listOf(false, true)) {
+            for (fixture in listOf("invalidclass", "invalidtarget")) {
+                val scope = "io.github.darkryh.katalyst.aotschematest.$fixture"
+                val error = assertFailsWith<IllegalArgumentException> {
+                    generate("invalid", listOf(classes()), jars(), listOf(scope), testPlan)
+                }
+                assertEquals(
+                    "Cannot link schema table $scope.InvalidSchemaTable: SchemaTable must be a Kotlin object that extends Exposed Table",
+                    error.message,
+                )
+            }
+        }
+    }
+
+    @Test
     fun `an empty test view discovers nothing`() {
         val output = generate("empty", listOf(classes()), jars(), listOf(base), testPlan = true)
         val empty = PlanRelink.relink(plan(output), index(output), emptyList())
         assertTrue(empty.categories.values.all { it.isEmpty() })
+        assertTrue(empty.schemaOnlyTables.isEmpty())
         assertTrue(empty.components.isEmpty() && empty.configs.isEmpty() && empty.tables.isEmpty() && empty.routes.isEmpty())
     }
 

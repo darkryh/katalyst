@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.aot
 
+import io.github.darkryh.katalyst.aot.spi.KotlinFacts
 import io.github.darkryh.katalyst.conventions.KatalystConventions as Names
 import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
@@ -17,6 +18,9 @@ import java.io.DataOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import kotlin.metadata.ClassKind
+import kotlin.metadata.kind
+import kotlin.metadata.jvm.KotlinClassMetadata
 
 /** Distinguishes an exact production plan from coverage for a test suite. */
 enum class RootsMode { SINGLE_VIEW, UNION }
@@ -67,7 +71,7 @@ object KatalystAotCompiler {
             files.checkReservedPaths()
             val roots = if (testPlan) {
                 rootsOverride?.let(DiscoveryRules::roots) ?: PackageRoots.testCoverage(files)
-                    ?: return "test scanPackages coverage could not be inferred; the runtime scanner will be used"
+                    ?: return "test plan coverage could not be inferred, so no test plan was generated; set `testScanPackages` in the `katalyst { }` Gradle extension"
             } else {
                 val entryPoint = requireNotNull(mainClass) { "Set application.mainClass to the JVM entry point for the Katalyst plan." }
                 productionRoots(files, entryPoint, rootsOverride)
@@ -83,7 +87,19 @@ object KatalystAotCompiler {
             val names = categories.values.flatten().toCollection(linkedSetOf())
             val configs = if (files.facts(Names.CONFIG_BINDING) == null) emptyList() else
                 PlanLinking.configs(view.model(), view::isConcrete)
-            val tables = PlanLinking.tables(view.model()) { view.isConcrete(it) && Names.TABLE in files.ancestors(it) }
+            val markedTables = view.model().subtypesOf(Names.SCHEMA_TABLE).filterTo(hashSetOf()) { name ->
+                val node = checkNotNull(files.facts(name))
+                if (node.access and Opcodes.ACC_INTERFACE != 0) return@filterTo false
+                val kind = (KotlinFacts.readMetadata(node) as? KotlinClassMetadata.Class)?.kmClass?.kind
+                require(Names.EXPOSED_TABLE in files.ancestors(name) &&
+                    (kind == ClassKind.OBJECT || kind == ClassKind.COMPANION_OBJECT)
+                ) { "Cannot link schema table $name: SchemaTable must be a Kotlin object that extends Exposed Table" }
+                true
+            }
+            val tables = PlanLinking.tables(view.model()) {
+                it in markedTables || (view.isConcrete(it) && Names.TABLE in files.ancestors(it))
+            }
+            val schemaOnlyTables = tables.filterTo(linkedSetOf()) { it in markedTables && Names.TABLE !in files.ancestors(it) }
             val binders = ConfigBinders(files)
             val binderEmitter = ConfigBinderEmitter(output)
             val configBinders = configs.map { name ->
@@ -121,6 +137,7 @@ object KatalystAotCompiler {
             val plan = PlanData(
                 roots, javaVersion, seal(linkedClasspath, javaVersion), categories, linked?.components ?: components,
                 linked?.order.orEmpty(), tables, configs, routes, configBinders, sections + projectSection, mainClass, testPlan,
+                schemaOnlyTables = schemaOnlyTables,
             )
             output.resolve(PlanFormat.RESOURCE).apply {
                 parentFile.mkdirs()
@@ -132,7 +149,7 @@ object KatalystAotCompiler {
             }
             GenerationManifest.write(output)
             GraphExport.write(graph, plan, files::artifact)
-            return "${components.size} components, ${routes.size} routes, ${tables.size} tables, ${configs.size} configs " +
+            return "${components.size} components, ${routes.size} routes, ${tables.size} tables (${schemaOnlyTables.size} schema-only), ${configs.size} configs " +
                 "(${configBinders.count { it != PlanFormat.NO_CALL_SITE }} generated binders)" +
                 if (contributed.isEmpty()) "" else "; contributors: ${contributed.joinToString()}"
         }
