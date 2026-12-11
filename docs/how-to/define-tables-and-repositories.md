@@ -169,9 +169,9 @@ class SchemaBootstrap(private val sqlExecutor: SqlExecutor) : Service {
 }
 ```
 
-`SqlExecutor` reuses the active transaction's connection when called inside one, and uses a
-pooled connection otherwise. Its full surface (`executeUpdate`, `query`, `queryOne`,
-`executeBatch`) is in the [persistence reference](../reference/persistence.md#sqlexecutor).
+`SqlExecutor` joins the current transaction when it belongs to the executor's database.
+Otherwise it borrows a connection from its own pool and handles commit and rollback independently.
+See the [persistence reference](../reference/persistence.md#sqlexecutor) for the full API.
 
 ## Related
 

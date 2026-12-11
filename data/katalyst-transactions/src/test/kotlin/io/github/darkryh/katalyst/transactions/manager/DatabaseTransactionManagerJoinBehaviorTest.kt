@@ -23,6 +23,8 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager as ExposedTransactionManager
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.sql.SQLException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -124,6 +126,76 @@ class DatabaseTransactionManagerJoinBehaviorTest {
             }
 
             assertEquals(outerIdentity, nestedIdentity)
+        }
+    }
+
+    @Test
+    fun `nested manager on a different database runs its own transaction and adapters`() = runBlocking {
+        val databaseA = testDatabase("manager_ownership_a")
+        val databaseB = testDatabase("manager_ownership_b")
+        val managerA = DatabaseTransactionManager(databaseA)
+        val managerB = DatabaseTransactionManager(databaseB)
+        val phasesA = mutableListOf<TransactionPhase>()
+        val phasesB = mutableListOf<TransactionPhase>()
+        fun observe(manager: DatabaseTransactionManager, database: Database, phases: MutableList<TransactionPhase>) {
+            manager.addAdapter(object : TransactionAdapter {
+                override fun name() = "database ownership observer"
+                override suspend fun onPhase(phase: TransactionPhase, context: TransactionEventContext) {
+                    phases.add(phase)
+                    if (phase == TransactionPhase.AFTER_BEGIN || phase == TransactionPhase.BEFORE_COMMIT) {
+                        assertSame(database, ExposedTransactionManager.current().db)
+                    }
+                }
+            })
+        }
+        try {
+            observe(managerA, databaseA, phasesA)
+            observe(managerB, databaseB, phasesB)
+            for (database in listOf(databaseA, databaseB)) {
+                transaction(database) { exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)") }
+            }
+
+            val rollback = IllegalStateException("rollback A")
+            val thrown = assertFailsWith<IllegalStateException> {
+                managerA.transaction {
+                    val outer = this as JdbcTransaction
+                    outer.exec("INSERT INTO orders VALUES (1)")
+                    managerB.transaction {
+                        assertSame(databaseB, db)
+                        (this as JdbcTransaction).exec("INSERT INTO orders VALUES (2)")
+                    }
+                    assertSame(outer, ExposedTransactionManager.current())
+                    throw rollback
+                }
+            }
+            assertEquals(rollback.message, thrown.message)
+
+            assertEquals(
+                listOf(
+                    TransactionPhase.BEFORE_BEGIN, TransactionPhase.AFTER_BEGIN,
+                    TransactionPhase.ON_ROLLBACK, TransactionPhase.AFTER_ROLLBACK,
+                ),
+                phasesA,
+            )
+            assertEquals(
+                listOf(
+                    TransactionPhase.BEFORE_BEGIN, TransactionPhase.AFTER_BEGIN,
+                    TransactionPhase.BEFORE_COMMIT_VALIDATION, TransactionPhase.BEFORE_COMMIT, TransactionPhase.AFTER_COMMIT,
+                ),
+                phasesB,
+            )
+            fun orderIds(database: Database) = transaction(database) {
+                exec("SELECT id FROM orders ORDER BY id") { rows ->
+                    buildList { while (rows.next()) add(rows.getInt(1)) }
+                }
+            }
+            assertEquals(emptyList(), orderIds(databaseA))
+            assertEquals(listOf(2), orderIds(databaseB))
+        } finally {
+            for (database in listOf(databaseA, databaseB)) {
+                transaction(database) { exec("DROP TABLE IF EXISTS orders") }
+                ExposedTransactionManager.closeAndUnregister(database)
+            }
         }
     }
 

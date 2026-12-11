@@ -6,15 +6,19 @@ import java.sql.ResultSet
 /**
  * Managed SQL execution API for bootstrap and custom JDBC scenarios.
  *
- * Implementations must use Katalyst-managed datasource/transaction lifecycles.
+ * An executor uses its own database and joins the current Exposed transaction only when that
+ * transaction belongs to the same Exposed database instance.
  */
 interface SqlExecutor {
 
     /**
      * Executes [block] with a managed JDBC [Connection].
      *
-     * If an Exposed transaction is active, the same transaction-bound connection is reused.
-     * Otherwise, a pooled datasource connection is opened for this block and closed automatically.
+     * When the current transaction belongs to this executor's database, the block shares its
+     * connection and commit or rollback. Otherwise the block uses a connection from the executor's
+     * own pool, including when the current transaction belongs to a different database.
+     * For a pooled connection, the executor commits on success or rolls back on failure when
+     * JDBC auto-commit is off, then returns the connection to the pool.
      */
     suspend fun <T> withConnection(block: (Connection) -> T): T
 

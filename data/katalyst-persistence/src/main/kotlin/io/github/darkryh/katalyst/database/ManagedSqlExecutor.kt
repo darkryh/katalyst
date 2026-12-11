@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.database
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager as ExposedTransactionManager
 import org.slf4j.LoggerFactory
 import java.sql.Connection
@@ -9,11 +10,18 @@ import java.sql.SQLException
 import javax.sql.DataSource
 
 /**
- * [SqlExecutor] implementation that uses Katalyst-managed datasource/transactions.
+ * Executes SQL with a pooled [dataSource], optionally joining the current transaction for [database].
+ *
+ * When [database] is supplied, it must have been connected using [dataSource].
+ * Prefer [DatabaseFactory.createSqlExecutor] for a Katalyst-managed pool.
  */
 class ManagedSqlExecutor(
-    private val dataSource: DataSource
+    private val dataSource: DataSource,
+    private val database: Database?,
 ) : SqlExecutor {
+
+    /** Creates an executor that always acquires its own connection from [dataSource]. */
+    constructor(dataSource: DataSource) : this(dataSource, null)
 
     companion object {
         private val logger = LoggerFactory.getLogger(ManagedSqlExecutor::class.java)
@@ -121,7 +129,7 @@ class ManagedSqlExecutor(
     }
 
     private fun currentTransactionConnectionOrNull(): Connection? {
-        val transaction = ExposedTransactionManager.currentOrNull() ?: return null
+        val transaction = ExposedTransactionManager.currentOrNull()?.takeIf { it.db === database } ?: return null
         val rawConnection = transaction.connection.connection
         return rawConnection as? Connection
             ?: throw SqlExecutionException(

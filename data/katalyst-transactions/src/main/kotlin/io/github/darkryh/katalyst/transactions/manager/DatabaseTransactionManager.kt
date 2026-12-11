@@ -172,6 +172,9 @@ class DatabaseTransactionManager(
     /**
      * Executes a block of code within a database transaction with timeout and retry support.
      *
+     * Joins an active Katalyst transaction for this manager's database. Calls inside another
+     * database's transaction start an independent transaction with this manager's adapters.
+     *
      * **Timeout & Retry Behavior:**
      * - Each attempt has a configurable timeout (default 30 seconds)
      * - Failed attempts are retried with exponential backoff (default 1s, 2s, 4s, 8s...)
@@ -201,7 +204,7 @@ class DatabaseTransactionManager(
         val activeConfig = config ?: defaultTransactionConfig
         val currentScope = currentCoroutineContext()[TransactionScopeContext]
 
-        val existingTransaction = ExposedTransactionManager.currentOrNull()
+        val existingTransaction = ExposedTransactionManager.currentOrNull()?.takeIf { it.db === database }
         if (existingTransaction != null && currentScope?.transaction === existingTransaction &&
             currentScope.state == TransactionScopeState.ACTIVE
         ) {

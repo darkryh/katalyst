@@ -1,8 +1,11 @@
 package io.github.darkryh.katalyst.database
 
 import io.github.darkryh.katalyst.config.DatabaseConfig
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import org.h2.jdbcx.JdbcDataSource
 import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.sql.Connection
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -80,6 +83,30 @@ class ManagedSqlExecutorTest {
             val txConnection = connection.connection as Connection
             val actual = sqlExecutor.withConnection { connection -> connection }
             assertSame(txConnection, actual)
+        }
+    }
+
+    @Test
+    fun `datasource-only constructor uses its own datasource under an Exposed transaction`() {
+        val factory = createFactory()
+        val sql = ManagedSqlExecutor(JdbcDataSource().apply {
+            setURL("jdbc:h2:mem:executor_datasource_${System.nanoTime()}")
+            user = "sa"
+        })
+        transaction(factory.database) {
+            exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)")
+            runBlocking {
+                sql.withConnection { jdbc ->
+                    jdbc.createStatement().use { statement ->
+                        statement.executeUpdate("CREATE TABLE orders (id INTEGER PRIMARY KEY)")
+                        statement.executeUpdate("INSERT INTO orders VALUES (1)")
+                    }
+                }
+            }
+            assertEquals(0, exec("SELECT COUNT(*) FROM orders") {
+                it.next()
+                it.getInt(1)
+            })
         }
     }
 
