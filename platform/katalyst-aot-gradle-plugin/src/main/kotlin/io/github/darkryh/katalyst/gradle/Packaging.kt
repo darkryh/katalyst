@@ -111,13 +111,7 @@ internal class RequireLinkedLayout(private val linked: FileCollection, private v
         val effective = (task as JavaExec).classpath.files.toList()
         val retained = effective.filter { it in expected }
         val missing = expected - retained.toSet()
-        val violations = effective.filterNot { it in expected }.mapNotNull { extra ->
-            if (!extra.exists()) {
-                return@mapNotNull "$extra does not exist".takeIf { extra.name.endsWith(".jar", ignoreCase = true) }
-            }
-            val forbidden = ResourceOverlay.offendingPath(extra) ?: return@mapNotNull null
-            if (forbidden == extra) "$extra is not a directory" else "$extra contains $forbidden"
-        }
+        val violations = effective.filterNot { it in expected }.mapNotNull(ResourceOverlay::rejection)
         val reordered = missing.isEmpty() && retained != expected.toList()
         if (missing.isEmpty() && !reordered && violations.isEmpty()) return
         throw GradleException("Katalyst AOT: the classpath of $owner differs from the layout the plan was linked against" +

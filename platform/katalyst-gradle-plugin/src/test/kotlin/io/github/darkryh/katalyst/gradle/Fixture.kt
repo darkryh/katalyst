@@ -26,7 +26,10 @@ internal object Runtime {
         )
         root
     }
-    val gradleUserHome = File(checkNotNull(System.getProperty("katalyst.fixture.gradleUserHome")))
+    val testKitDir = File(checkNotNull(System.getProperty("katalyst.fixture.testKitDir")))
+    val shadowVersion = checkNotNull(System.getProperty("katalyst.fixture.shadowVersion"))
+    val junitVersion = checkNotNull(System.getProperty("katalyst.fixture.junitVersion"))
+    val readOnlyDependencyCache = checkNotNull(System.getProperty("katalyst.fixture.readOnlyDependencyCache"))
 
     fun files(paths: List<String>): String = paths.joinToString(", ") { "\"${it.replace("\\", "\\\\")}\"" }
 }
@@ -63,17 +66,24 @@ internal class Fixture(val directory: File, private val buildCache: File? = null
     private fun runner(arguments: Array<out String>): GradleRunner = GradleRunner.create()
         .withProjectDir(directory)
         .withPluginClasspath()
-        .withTestKitDir(Runtime.gradleUserHome)
+        .withTestKitDir(Runtime.testKitDir)
+        .withEnvironment(System.getenv() + ("GRADLE_RO_DEP_CACHE" to Runtime.readOnlyDependencyCache))
         .withArguments(buildList {
             addAll(arguments)
+            add("--console=plain")
+            // Nested builds read dependencies from the outer build's read-only cache and never use the network.
+            add("--offline")
             add("--stacktrace")
             add("--warning-mode=fail")
+            // TestKit's nested build has its own worker pool alongside the outer build.
+            add("--max-workers=3")
             System.getenv("KATALYST_FIXTURE_DEBUG_CACHE")?.let { add("-Dorg.gradle.caching.debug=true") }
             add("-Dorg.gradle.jvmargs=-Xmx1g")
             buildCache?.let { add("--build-cache"); add("-Dkatalyst.fixture.buildCache=${it.absolutePath}") }
         })
         .forwardOutput()
 
+    /** TestKit includes the fixture path, arguments, and captured output in unexpected build failures. */
     fun build(vararg arguments: String): BuildResult = runner(arguments).build()
 
     /** Lists the tasks that exist for [name]; the build fails when the task is absent. */
@@ -87,7 +97,17 @@ internal class Fixture(val directory: File, private val buildCache: File? = null
         return line.split(':').map { file("build/install/fixture-app/" + it.removePrefix("\$APP_HOME/")) }
     }
 
-    fun fail(vararg arguments: String): BuildResult = runner(arguments).buildAndFail()
+    /** Requires the task to fail for the expected reason and reports all output if it fails differently. */
+    fun fail(task: String, expectedOutput: String, vararg additionalOutput: String): BuildResult {
+        val result = runner(arrayOf(task)).buildAndFail()
+        val output = result.output
+        for (expected in listOf(expectedOutput, *additionalOutput)) {
+            if (expected !in output) {
+                throw AssertionError("Gradle fixture '$directory' failed running '$task' without the expected text '$expected'.\n\n$output")
+            }
+        }
+        return result
+    }
 
     /** Runs an installed or packaged application to completion; the fixture application exits after its boot. */
     fun launch(vararg command: String, environment: Map<String, String> = emptyMap()): Launch {

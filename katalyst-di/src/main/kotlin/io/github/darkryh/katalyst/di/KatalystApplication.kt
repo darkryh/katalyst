@@ -7,6 +7,7 @@ import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.core.di.getAll
 import io.github.darkryh.katalyst.core.dsl.KatalystDslMarker
+import io.github.darkryh.katalyst.di.config.CommandLineConfigProvider
 import io.github.darkryh.katalyst.di.config.BootstrapArgs
 import io.github.darkryh.katalyst.di.config.BootstrapArgsHolder
 import io.github.darkryh.katalyst.di.config.DatabaseConfigurationBuilder
@@ -84,7 +85,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 @KatalystDslMarker
 class KatalystApplicationBuilder(
-    bootstrapArgs: BootstrapArgs = BootstrapArgs.EMPTY
+    private val bootstrapArgs: BootstrapArgs = BootstrapArgs.EMPTY
 ) {
     private val logger = LoggerFactory.getLogger("KatalystApplication")
     private val serverConfigurationResolver = ServerConfigurationResolver(
@@ -140,9 +141,18 @@ class KatalystApplicationBuilder(
      */
     fun configuration(source: ConfigProvider): KatalystApplicationBuilder {
         logger.debug("Configuration source supplied: {}", source::class.qualifiedName)
-        this.configurationSource = source
+        // Real `-P:key=value` options sit above the files for the application as they do for the engine.
+        this.configurationSource = withCommandLineOptions(source)
         return this
     }
+
+    /**
+     * Returns [source] with the real `-P:key=value` command-line options of this launch layered above it, or
+     * [source] itself when there are none. [configuration] applies this to every source it receives; a feature
+     * that registers the provider as a bean calls it too, so the bean and the bootstrap source are the same.
+     */
+    fun withCommandLineOptions(source: ConfigProvider): ConfigProvider =
+        CommandLineConfigProvider.overlay(source, bootstrapArgs.ktorArgs)
 
     /**
      * Select the bean/injection engine used by Katalyst bootstrap.
@@ -439,6 +449,9 @@ class KatalystFeaturesBuilder internal constructor(
         application.configuration(source)
         return this
     }
+
+    /** See [KatalystApplicationBuilder.withCommandLineOptions]. */
+    fun withCommandLineOptions(source: ConfigProvider): ConfigProvider = application.withCommandLineOptions(source)
 }
 
 /**

@@ -35,9 +35,12 @@ object ConfigLoaderResolver {
         return profileAwareLoader(format)?.resolveProfiledPaths(baseName) ?: listOf("$baseName.${format.id}")
     }
 
-    /** Resolves external configuration values for a format, defaulting to YAML. */
-    fun externalOverrides(baseName: String = "application", formatHint: ConfigFormat? = null): Map<String, String> =
-        profileAwareLoader(formatHint ?: ConfigFormat.YAML)?.externalOverrides(baseName).orEmpty()
+    /**
+     * Resolves the layered configuration of the profile-aware loader for a format, defaulting to YAML.
+     * Returns `null` when no loader supplies one.
+     */
+    fun layeredConfig(baseName: String = "application", formatHint: ConfigFormat? = null): ApplicationConfig? =
+        profileAwareLoader(formatHint ?: ConfigFormat.YAML)?.layeredConfig(baseName)
 
     private fun profileAwareLoader(format: ConfigFormat): ProfileAwareConfigLoader? =
         loaders.filterIsInstance<ProfileAwareConfigLoader>().firstOrNull { it.supports(format) }

@@ -58,6 +58,15 @@ data class ClasspathSeal(
         val thin = inputs.firstOrNull() == origin && prepared.signatures.getValue(origin).startsWith(JAR_PREFIX) &&
             applicationEntries.none { it.startsWith(JAR_PREFIX) }
         val packageEdges = if (thin) ArchiveSeal.thinEdges(origin, application, javaVersion) else emptyList()
+        if (thin) {
+            // A thin package links only archives, so a directory is an unlinked overlay. It has no classes, which
+            // is all its signature records, but it must still obey the overlay rules the other launches apply.
+            inputs.filter { it.isDirectory && prepared.signatures.getValue(it) == EMPTY_DIRECTORY }.forEach { overlay ->
+                ResourceOverlay.rejection(overlay)?.let { reason ->
+                    error("Thin package classpath extras must be resource-only directories: $reason")
+                }
+            }
+        }
         val expanded = if (manifestEdges.isNotEmpty() || packageEdges.isNotEmpty()) prepared.signatures.toMutableMap() else null
         val signatures = expanded ?: prepared.signatures
         val effective = if (expanded == null) {

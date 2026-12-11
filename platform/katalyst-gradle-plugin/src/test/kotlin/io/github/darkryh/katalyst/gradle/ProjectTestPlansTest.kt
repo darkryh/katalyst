@@ -35,9 +35,11 @@ class ProjectTestPlansTest {
         fixture.project("feature", testBuild("core") + """
             katalyst { testScanPackages = listOf("fixture.feature") }
         """)
-        val excluded = fixture.fail(":feature:test").output
-        assertContains(excluded, "scan packages [fixture.core] are outside test plan coverage [fixture.feature]")
-        assertContains(excluded, "Add them to `katalyst { testScanPackages }` in Gradle project ':feature'")
+        fixture.fail(
+            ":feature:test",
+            "scan packages [fixture.core] are outside test plan coverage [fixture.feature]",
+            "Add them to `katalyst { testScanPackages }` in Gradle project ':feature'",
+        )
     }
 
     @Test
@@ -65,7 +67,7 @@ class ProjectTestPlansTest {
                 }
             }
             testing.suites.register<JvmTestSuite>("integrationTest") {
-                useJUnitJupiter()
+                useJUnitJupiter("${Runtime.junitVersion}")
                 dependencies {
                     implementation(project(":app"))
                     implementation(files($runtime))
@@ -240,9 +242,7 @@ class ProjectTestPlansTest {
         assertEquals(2, cached.output.lineSequence().count { it == "FIXTURE_SEED_BOOTED" })
 
         val extraClass = fixture.file("feature/late-config/Unexpected.class").apply { writeText("class bytes") }
-        val failed = fixture.fail(":feature:seedWithConfig")
-        assertContains(failed.output, "differs from the layout the plan was linked against")
-        assertContains(failed.output, extraClass.path)
+        fixture.fail(":feature:seedWithConfig", "differs from the layout the plan was linked against", extraClass.path)
     }
 
     private fun testBuild(dependency: String): String = """

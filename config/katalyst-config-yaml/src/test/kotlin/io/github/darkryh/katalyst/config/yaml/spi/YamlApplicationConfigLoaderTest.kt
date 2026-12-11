@@ -23,6 +23,16 @@ class YamlApplicationConfigLoaderTest {
         assertEquals(listOf("https://base.example.com"), origins)
     }
 
+    // Pins that a shorter list in a later file replaces the earlier list: the earlier file's extra elements used to stay behind.
+    @Test
+    fun `a shorter list in a later file replaces the earlier list completely`() {
+        val config = YamlApplicationConfigLoader().load(listOf("application-lists-long.yaml", "application-lists-short.yaml"))
+
+        assertEquals(listOf("host-x"), config.property("server.hosts").getList())
+        assertEquals(listOf("only"), config.configList("server.routes").map { it.property("name").getString() })
+        assertEquals(null, config.propertyOrNull("server.routes.0.path"))
+    }
+
     @Test
     fun `profile property adds profile-specific path`() {
         val previous = System.getProperty("katalyst.profile")
