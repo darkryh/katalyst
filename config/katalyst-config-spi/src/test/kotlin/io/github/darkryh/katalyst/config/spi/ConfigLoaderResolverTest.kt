@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.config.spi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -47,7 +48,7 @@ class ConfigLoaderResolverTest {
     }
 
     @Test
-    fun `existing profile-aware loaders can omit external overrides`() {
-        assertEquals(emptyMap(), ConfigLoaderResolver.externalOverrides())
+    fun `profile-aware loaders can omit a layered configuration`() {
+        assertNull(ConfigLoaderResolver.layeredConfig())
     }
 }

@@ -74,16 +74,16 @@ class YamlExternalConfigurationTest {
                         listOf("application.yaml", "application-four-layers.yaml"),
                         applicationLoader.resolveProfiledPaths(),
                     )
-                    assertEquals(
-                        mapOf(
-                            "database.retries" to "11",
-                            "database.url" to "disk-base",
-                            "database.username" to "packaged-profile",
-                            "database.driver" to "org.h2.Driver",
-                            "database.pool.max" to "8",
-                        ),
-                        applicationLoader.externalOverrides(),
-                    )
+                    val layered = checkNotNull(applicationLoader.layeredConfig())
+                    for ((key, value) in mapOf(
+                        "database.retries" to "11",
+                        "database.url" to "disk-base",
+                        "database.username" to "packaged-profile",
+                        "database.driver" to "org.h2.Driver",
+                        "database.pool.max" to "8",
+                    )) {
+                        assertEquals(value, layered.property(key).getString(), key)
+                    }
                 }
                 loader().loadRawWithOrigins("four-layers")
             } finally {
@@ -209,20 +209,13 @@ class YamlExternalConfigurationTest {
               greeting: disk-profile
         """.trimIndent())
         withExternalProfile("local") {
-            val paths = ConfigLoaderResolver.resolveProfiledPaths()
-            assertEquals(listOf("application.yaml"), paths)
-            val classpath = ConfigLoaderResolver.load(paths)
-            assertEquals("8080", classpath.property("ktor.deployment.port").getString())
-
-            val overrides = ConfigLoaderResolver.externalOverrides()
-            assertEquals("8412", overrides["ktor.deployment.port"])
-            assertEquals("org.h2.Driver", overrides["database.driver"])
-            assertEquals("disk-base", overrides["app.inherited"])
-            assertEquals("disk-profile", overrides["app.greeting"])
-            assertEquals("jdbc:h2:mem:external", overrides["database.url"])
-            assertEquals("first", overrides["ktor.deployment.watch.0"])
-            assertEquals("second", overrides["ktor.deployment.watch.1"])
-            assertEquals("2", overrides["ktor.deployment.watch.size"])
+            val layered = checkNotNull(ConfigLoaderResolver.layeredConfig())
+            assertEquals("8412", layered.property("ktor.deployment.port").getString())
+            assertEquals("org.h2.Driver", layered.property("database.driver").getString())
+            assertEquals("disk-base", layered.property("app.inherited").getString())
+            assertEquals("disk-profile", layered.property("app.greeting").getString())
+            assertEquals("jdbc:h2:mem:external", layered.property("database.url").getString())
+            assertEquals(listOf("first", "second"), layered.property("ktor.deployment.watch").getList())
 
             for (force in listOf(false, true)) {
                 val automatic = KatalystCommandLineConfig.prepare(emptyArray(), force)

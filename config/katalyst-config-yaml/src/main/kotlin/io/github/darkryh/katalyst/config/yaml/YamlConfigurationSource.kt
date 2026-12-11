@@ -33,7 +33,9 @@ import org.slf4j.LoggerFactory
  *   username: ${DB_USERNAME:postgres}
  *   password: ${DB_PASSWORD:}
  * ```
- * Resolution order per placeholder: environment variable → inline default → empty string.
+ * Resolution order per placeholder: JVM system property or environment variable → inline default → empty string.
+ * A value that is exactly `${VAR}` with no default is required and fails startup when unset. A placeholder that
+ * resolves to an empty string (`${VAR:}`) means unset: the key is absent, so Kotlin defaults apply.
  * Substitution runs **exactly once**, after the base and profile documents have been merged.
  * A resolved value that itself contains a literal `${...}` sequence (a password such as
  * `abc${d}ef`, for example) is therefore preserved verbatim and never re-expanded.
@@ -85,17 +87,11 @@ class YamlConfigurationSource(
     init {
         try {
             log.info("Loading YAML configuration...")
-            // Load the documents raw and substitute exactly once. Using loadConfiguration()
-            // here would substitute during parsing and then again below: a value resolved on
-            // the first pass that contains a literal `${...}` (e.g. a password `abc${d}ef`)
-            // would be re-expanded on the second pass into `abcef` — silent corruption.
-            val loaded = profileLoader.loadRawWithOrigins()
-            val placeholders = mutableListOf<ConfigSourceDiagnostics.Placeholder>()
-            val unset = linkedSetOf<String>()
-            data = substitutor.substituteConfig(loaded.data, placeholders, unset)
-            diagnostics = ConfigSourceDiagnostics.Snapshot(
-                loaded.profile, loaded.profileSource, loaded.files, loaded.origins, unset.toSet(), placeholders.toList(),
-            )
+            // Documents are merged raw and placeholders expanded once, so a resolved value that
+            // contains a literal `${...}` (e.g. a password `abc${d}ef`) is never expanded again.
+            val resolved = profileLoader.loadResolved(substitutor)
+            data = resolved.data
+            diagnostics = resolved.diagnostics
             log.info("✓ Configuration loaded successfully (${data.size} keys)")
         } catch (e: InvalidYamlConfigDirectoryException) {
             throw e

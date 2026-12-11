@@ -12,6 +12,7 @@ public final class io/github/darkryh/katalyst/di/KatalystApplicationBuilder {
 	public final fun features (Lkotlin/jvm/functions/Function1;)Lio/github/darkryh/katalyst/di/KatalystApplicationBuilder;
 	public final fun scanPackages ([Ljava/lang/String;)Lio/github/darkryh/katalyst/di/KatalystApplicationBuilder;
 	public final fun schema (Lkotlin/jvm/functions/Function1;)Lio/github/darkryh/katalyst/di/KatalystApplicationBuilder;
+	public final fun withCommandLineOptions (Lio/github/darkryh/katalyst/core/config/ConfigProvider;)Lio/github/darkryh/katalyst/core/config/ConfigProvider;
 }
 
 public final class io/github/darkryh/katalyst/di/KatalystApplicationKt {
@@ -22,6 +23,7 @@ public final class io/github/darkryh/katalyst/di/KatalystApplicationKt {
 public final class io/github/darkryh/katalyst/di/KatalystFeaturesBuilder {
 	public final fun configuration (Lio/github/darkryh/katalyst/core/config/ConfigProvider;)Lio/github/darkryh/katalyst/di/KatalystFeaturesBuilder;
 	public final fun feature (Lio/github/darkryh/katalyst/di/feature/KatalystFeature;)Lio/github/darkryh/katalyst/di/KatalystFeaturesBuilder;
+	public final fun withCommandLineOptions (Lio/github/darkryh/katalyst/core/config/ConfigProvider;)Lio/github/darkryh/katalyst/core/config/ConfigProvider;
 }
 
 public final class io/github/darkryh/katalyst/di/KtorInstallationReport$BoundAddresses {

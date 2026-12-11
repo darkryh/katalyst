@@ -2,6 +2,8 @@ package io.github.darkryh.katalyst.config.yaml.spi
 
 import io.github.darkryh.katalyst.config.spi.ConfigFormat
 import io.github.darkryh.katalyst.config.spi.ProfileAwareConfigLoader
+import io.github.darkryh.katalyst.config.spi.applicationConfigOf
+import io.github.darkryh.katalyst.config.yaml.EnvironmentVariableSubstitutor
 import io.github.darkryh.katalyst.config.yaml.YamlProfileLoader
 import io.ktor.server.config.*
 import io.ktor.server.config.yaml.*
@@ -16,56 +18,38 @@ class YamlApplicationConfigLoader : ProfileAwareConfigLoader {
         }
         if (configs.size == 1) return configs.first()
 
-        // Last wins merge using flattened maps
-        val merged = mutableMapOf<String, String>()
-        configs.forEach { cfg ->
-            flatten(cfg.toMap()).forEach { (k, v) -> merged[k] = v }
-        }
-        val pairs: Array<Pair<String, String>> = merged.map { it.key to it.value }.toTypedArray()
-        return MapApplicationConfig(*pairs)
+        // Last wins. The documents are merged as trees before they are flattened, so a list in a later
+        // file replaces the whole list of an earlier one instead of leaving its extra elements behind.
+        return applicationConfigOf(configs.map { it.toMap() }.reduce(::mergeTrees))
     }
 
-    override fun resolveProfiledPaths(baseName: String): List<String> {
-        val profile = System.getProperty("katalyst.profile")
-            ?.ifBlank { null }
-            ?: System.getenv("KATALYST_PROFILE")
-                ?.ifBlank { null }
+    override fun resolveProfiledPaths(baseName: String): List<String> = YamlProfileLoader().profiledFileNames(baseName)
 
-        val paths = if (profile.isNullOrBlank()) {
-            listOf("$baseName.yaml")
-        } else {
-            listOf("$baseName.yaml", "$baseName-$profile.yaml")
-        }
-        if (!YamlProfileLoader().hasConfigDirectory()) return paths
-        val classLoader = Thread.currentThread().contextClassLoader
-        return paths.filter { classLoader?.getResource(it) != null }
-    }
-
-    override fun externalOverrides(baseName: String): Map<String, String> {
-        val loader = YamlProfileLoader()
-        if (baseName != defaultBaseName() || !loader.hasConfigDirectory()) return emptyMap()
-        return flatten(loader.loadConfiguration()).toMap()
+    /**
+     * Merges the packaged and external YAML layers once, with the same profile selection as
+     * [io.github.darkryh.katalyst.config.yaml.YamlConfigurationSource], and returns them as the file layer
+     * of the Ktor configuration. Packaged files keep what Ktor did with them itself: `$VAR` and
+     * `"$VAR:default"` references, system properties before the environment, and a file in the working
+     * directory when the classpath has none. Only the default base name is layered; another base name is
+     * left to Ktor.
+     */
+    override fun layeredConfig(baseName: String): ApplicationConfig? {
+        if (baseName != defaultBaseName()) return null
+        return applicationConfigOf(YamlProfileLoader().loadResolved(EnvironmentVariableSubstitutor(), resolution = YamlProfileLoader.Resolution.Engine).data)
     }
 }
 
-private fun flatten(data: Map<String, Any?>): List<Pair<String, String>> = buildList {
-    fun recurse(prefix: String, value: Any) {
-        when (value) {
-            is Map<*, *> -> value.forEach { (k, v) ->
-                if (k == null || v == null) return@forEach
-                val key = if (prefix.isEmpty()) "$k" else "$prefix.$k"
-                recurse(key, v)
-            }
-            is Iterable<*> -> {
-                val elements = value.filterNotNull()
-                elements.forEachIndexed { index, element ->
-                    recurse("$prefix.$index", element)
-                }
-                add("$prefix.size" to elements.size.toString())
-            }
-            else -> add(prefix to value.toString())
+/** Deep merge: maps merge key by key, every other value, lists included, is replaced by [other]. */
+private fun mergeTrees(base: Map<String, Any?>, other: Map<String, Any?>): Map<String, Any?> {
+    val merged = base.toMutableMap()
+    for ((key, value) in other) {
+        val existing = merged[key]
+        @Suppress("UNCHECKED_CAST")
+        merged[key] = if (existing is Map<*, *> && value is Map<*, *>) {
+            mergeTrees(existing as Map<String, Any?>, value as Map<String, Any?>)
+        } else {
+            value
         }
     }
-
-    recurse("", data)
+    return merged
 }

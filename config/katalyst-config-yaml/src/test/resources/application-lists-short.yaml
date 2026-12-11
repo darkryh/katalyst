@@ -1,0 +1,4 @@
+server:
+  hosts: [host-x]
+  routes:
+    - {name: only}

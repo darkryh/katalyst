@@ -1,6 +1,11 @@
 package io.github.darkryh.katalyst.config.yaml
 
+import io.github.darkryh.katalyst.core.config.ConfigException
+import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics
 import org.slf4j.LoggerFactory
+import java.io.IOException
+import java.io.InputStream
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.NoSuchFileException
@@ -10,8 +15,12 @@ import java.nio.file.Path
  * Loads YAML configuration from the classpath and an optional external directory.
  *
  * In increasing order of precedence, deep merges the classpath base, classpath profile,
- * directory base, and directory profile. At least one profile document must be non-empty
- * when a profile is active. The profile can be selected by `katalyst.profile` or `KATALYST_PROFILE`.
+ * directory base, and directory profile. Documents are UTF-8, may start with a BOM, and are
+ * limited to [YamlParser.MAX_DOCUMENT_SIZE] bytes. Empty documents contribute no settings.
+ * At least one profile document must be non-empty when a profile is active. The profile is
+ * selected by the first non-blank of an explicit override, `katalyst.profile` and `KATALYST_PROFILE`.
+ * Every consumer of YAML configuration (the DI provider and the Ktor engine) resolves it here, so
+ * they always agree on the profile, the layers and the placeholder values.
  *
  * Set `katalyst.config.dir` or `KATALYST_CONFIG_DIR` to read UTF-8 YAML files from one directory.
  * The system property takes precedence over the environment variable and blank values are ignored.
@@ -41,29 +50,69 @@ class YamlProfileLoader(
     /**
      * Loads and merges YAML configuration files with environment placeholders resolved.
      *
+     * The documents are merged first and placeholders are expanded once afterwards, exactly as
+     * [YamlConfigurationSource] does. A placeholder that resolves to an empty string yields an empty value.
+     *
      * @return Merged configuration map
      */
     fun loadConfiguration(profileOverride: String? = null): Map<String, Any> =
-        loadMerged(profileOverride, substituteEnvironment = true).data
+        loadResolved(EnvironmentVariableSubstitutor(), profileOverride, Resolution.Plain).data
 
     /**
      * Load and merge YAML configuration files **without** resolving `${VAR}` placeholders.
-     *
-     * Used by [YamlConfigurationSource], which owns the single substitution pass itself.
-     * Substituting here as well would run two passes over the same values and corrupt any
-     * resolved value that legitimately contains a literal `${...}` sequence.
      *
      * @return Merged configuration map with placeholders left verbatim
      */
     internal fun loadRawConfiguration(profileOverride: String? = null): Map<String, Any> =
         loadRawWithOrigins(profileOverride).data
 
+    /** Loads the raw merged documents and their origins; placeholders stay unexpanded. */
+    internal fun loadRawWithOrigins(profileOverride: String? = null): Loaded = loadMerged(profileOverride)
+
     /**
-     * Loads the raw merged documents and their origins for [YamlConfigurationSource].
-     * That source expands placeholders once after merging the documents.
+     * Loads the merged documents and expands placeholders exactly once, after merging, so a value
+     * that legitimately contains a literal `${...}` sequence is never expanded a second time.
      */
-    internal fun loadRawWithOrigins(profileOverride: String? = null): Loaded =
-        loadMerged(profileOverride, substituteEnvironment = false)
+    internal fun loadResolved(
+        substitutor: EnvironmentVariableSubstitutor,
+        profileOverride: String? = null,
+        resolution: Resolution = Resolution.Application,
+    ): Resolved {
+        val launch = resolution != Resolution.Plain
+        val omitEmpty = resolution == Resolution.Application
+        val ktor = if (launch) KtorReferences() else null
+        val loaded = loadMerged(profileOverride, ktor, workingDirectory = launch)
+        val placeholders = mutableListOf<ConfigSourceDiagnostics.Placeholder>()
+        val unset = linkedSetOf<String>()
+        val substituted = try {
+            substitutor.substituteConfig(
+                loaded.data, placeholders, unset, omitEmptySubstitutions = omitEmpty, requireWholeValues = launch,
+            )
+        } catch (error: EnvironmentVariableSubstitutor.MissingPlaceholderException) {
+            val origin = loaded.origins[error.path]?.let { " (from $it)" }.orEmpty()
+            throw ConfigException(
+                "Required environment variable \"${error.variable}\" not found for configuration key '${error.path}'$origin. " +
+                    "Set the variable or give the placeholder a default, for example \${${error.variable}:default}.",
+            )
+        }
+        val data = ktor?.unmark(substituted, omitEmpty) ?: substituted
+        return Resolved(
+            data,
+            ConfigSourceDiagnostics.Snapshot(
+                loaded.profile, loaded.profileSource, loaded.files, loaded.origins, unset.toSet(), placeholders.toList(),
+            ),
+        )
+    }
+
+    /**
+     * How the merged documents are resolved. [Application] and [Engine] are what the application's configuration
+     * provider and the Ktor engine read: placeholders expand once after the merge, a whole-value `${NAME}` without
+     * a default must be set so a missing secret fails the boot, and the packaged files also keep Ktor's own `$VAR`
+     * references and its working-directory fallback. They differ only in an empty result. For the application an
+     * empty placeholder (`${VAR:}`, `$VAR:`) means unset: the key is absent, so Kotlin defaults apply. The engine
+     * keeps the empty string, as Ktor did, and only reads `ktor.*` keys. [Plain] only expands placeholders.
+     */
+    internal enum class Resolution { Plain, Application, Engine }
 
     /** Merged data, profile selection, attempted files, and winning document per dotted path. */
     internal data class Loaded(
@@ -74,16 +123,27 @@ class YamlProfileLoader(
         val origins: Map<String, String>,
     )
 
-    private fun loadMerged(profileOverride: String?, substituteEnvironment: Boolean): Loaded {
+    /** Placeholder-resolved data with the diagnostics that explain where each value came from. */
+    internal data class Resolved(val data: Map<String, Any>, val diagnostics: ConfigSourceDiagnostics.Snapshot)
+
+    /** The profile file names this loader would read for [baseName], without reading any of them. */
+    internal fun profiledFileNames(baseName: String = baseConfigFile): List<String> =
+        listOf("$baseName.yaml") + listOfNotNull(selectProfile(null)?.first?.let { "$baseName-$it.yaml" })
+
+    private fun loadMerged(
+        profileOverride: String?,
+        ktor: KtorReferences? = null,
+        workingDirectory: Boolean = false,
+    ): Loaded {
         log.debug("Loading YAML configuration...")
         val directory = resolveConfigDirectory()
         if (directory != null) log.info("Using external YAML configuration directory: {}", directory)
-        val baseFile = loadYamlFile(baseConfigFile, substituteEnvironment)
+        // Ktor read a packaged file from the working directory when the classpath had none, unless an
+        // external directory was configured. Only the engine's configuration ever included it.
+        val packaged = PackagedYaml(ktor, workingDirectory && directory == null)
+        val baseFile = packaged.load(baseConfigFile)
         val base = baseFile.orEmpty()
-        val selection = profileOverride?.let { it to "explicit" }
-            ?: propertyReader("katalyst.profile")?.let { it to "system-property:katalyst.profile" }
-            ?: environmentReader(profileEnvVar)?.let { it to "env:$profileEnvVar" }
-        val (profile, source) = selection?.takeIf { it.first.isNotBlank() } ?: (null to null)
+        val (profile, source) = selectProfile(profileOverride) ?: (null to null)
         val files = linkedMapOf(baseConfigFile to (baseFile != null))
         val origins = flattenKeys(base).associateWithTo(linkedMapOf()) { baseConfigFile }
         var merged = base
@@ -99,13 +159,13 @@ class YamlProfileLoader(
         val profileFile = profile?.let { "application-$it.yaml" }
         val classpathProfile = profileFile?.let {
             log.info("Loading profile-specific configuration: {}", it)
-            loadYamlFile(it, substituteEnvironment).also { data -> layer(it, data) }
+            packaged.load(it).also { data -> layer(it, data) }
         }
 
         fun loadDirectoryFile(directory: Path, filename: String): Map<String, Any>? {
             val path = directory.resolve(filename).normalize()
             check(path.startsWith(directory)) { "Configuration file '$filename' must be within '$directory'." }
-            val data = loadYamlPath(path, substituteEnvironment)
+            val data = loadYamlPath(path)
             layer("file:$path", data)
             if (data != null) log.info("Loaded external YAML configuration file: {}", path)
             return data
@@ -128,7 +188,11 @@ class YamlProfileLoader(
         return Loaded(merged, profile, source, files, flattenKeys(merged).associateWith(origins::getValue))
     }
 
-    internal fun hasConfigDirectory(): Boolean = configDirectorySelection() != null
+    /** The first non-blank profile among the explicit override, the system property and the environment. */
+    private fun selectProfile(profileOverride: String?): Pair<String, String>? =
+        profileOverride?.takeIf { it.isNotBlank() }?.let { it to "explicit" }
+            ?: propertyReader("katalyst.profile")?.takeIf { it.isNotBlank() }?.let { it to "system-property:katalyst.profile" }
+            ?: environmentReader(profileEnvVar)?.takeIf { it.isNotBlank() }?.let { it to "env:$profileEnvVar" }
 
     private fun configDirectorySelection(): Pair<String, String>? =
         propertyReader(CONFIG_DIR_PROPERTY)?.takeIf { it.isNotBlank() }?.let { it to "system-property:$CONFIG_DIR_PROPERTY" }
@@ -149,36 +213,59 @@ class YamlProfileLoader(
         return directory
     }
 
-    /**
-     * Load YAML file from classpath.
-     *
-     * **Behavior:**
-     * - Returns null if the file is absent, so the loader can record that outcome
-     * - Parses YAML content using YamlParser
-     *
-     * @param filename Filename to load from classpath
-     * @param substituteEnvironment Whether to resolve `${VAR}` placeholders while parsing
-     * @return Parsed YAML as map, or null if not found
-     */
-    private fun loadYamlFile(filename: String, substituteEnvironment: Boolean): Map<String, Any>? {
-        val resource = Thread.currentThread().contextClassLoader?.getResource(filename)
-            ?: this::class.java.classLoader.getResource(filename)
-            ?: return null
-
-        return parse(resource.readText(), substituteEnvironment)
-    }
-
-    private fun loadYamlPath(path: Path, substituteEnvironment: Boolean): Map<String, Any>? {
-        val content = try {
-            Files.readString(path, Charsets.UTF_8)
-        } catch (_: NoSuchFileException) {
-            return null
+    /** Reads packaged documents, and distinguishes a missing resource from an empty document. */
+    private inner class PackagedYaml(private val ktor: KtorReferences?, private val workingDirectory: Boolean) {
+        fun load(filename: String): Map<String, Any>? {
+            val resource = Thread.currentThread().contextClassLoader?.getResource(filename)
+                ?: this@YamlProfileLoader::class.java.classLoader.getResource(filename)
+            val document = when {
+                resource != null -> readYaml("classpath:$filename", resource::openStream)
+                workingDirectory -> {
+                    val path = Path.of(filename).toAbsolutePath().normalize()
+                    if (Files.isRegularFile(path)) loadYamlPath(path) else null
+                }
+                else -> null
+            }
+            return if (document == null || ktor == null) document else ktor.mark(document)
         }
-        return parse(content, substituteEnvironment)
     }
 
-    private fun parse(content: String, substituteEnvironment: Boolean): Map<String, Any> =
-        if (substituteEnvironment) YamlParser.parse(content) else YamlParser.parseRaw(content)
+    private fun loadYamlPath(path: Path): Map<String, Any>? =
+        readYaml("file:$path") {
+            try {
+                Files.newInputStream(path)
+            } catch (_: NoSuchFileException) {
+                null
+            }
+        }
+
+    /**
+     * Reads at most [YamlParser.MAX_DOCUMENT_SIZE] bytes, so an oversized file is rejected without
+     * being loaded into memory, and parses them as strict UTF-8. Failures name [source].
+     */
+    private fun readYaml(source: String, openStream: () -> InputStream?): Map<String, Any>? {
+        val content = try {
+            val bytes = (openStream() ?: return null).use { it.readNBytes(YamlParser.MAX_DOCUMENT_SIZE + 1) }
+            if (bytes.size > YamlParser.MAX_DOCUMENT_SIZE) {
+                throw ConfigException(
+                    "YAML configuration '$source' is larger than the ${YamlParser.MAX_DOCUMENT_SIZE} byte limit. " +
+                        "Split it into profile files or remove content that does not belong in configuration."
+                )
+            }
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
+        } catch (error: IOException) {
+            throw ConfigException("Could not read YAML configuration '$source' as UTF-8: ${error.message}", error)
+        }
+
+        // SnakeYAML rejects a tab on an otherwise blank line, but such a file holds no settings.
+        if (content.lineSequence().all { it.isBlank() || it.trimStart().startsWith('#') }) return emptyMap()
+
+        return try {
+            YamlParser.parseRaw(content)
+        } catch (error: ConfigException) {
+            throw ConfigException("Invalid YAML configuration '$source': ${error.message}")
+        }
+    }
 
     /**
      * Recursively merge profile configuration into base configuration.

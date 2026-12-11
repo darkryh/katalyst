@@ -47,7 +47,7 @@ class InternalApiOptInTest {
             }
         """)
 
-        val output = fixture.build("compileKotlin", "--console=plain").output
+        val output = fixture.build("compileKotlin").output
         val sourceWarnings = output.lineSequence()
             .mapNotNull { Regex("^w: .*?([^/\\\\]+\\.kt):(\\d+):\\d+ (.*)$").matchEntire(it) }
             .map { it.destructured.toList() }

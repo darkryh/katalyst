@@ -63,7 +63,6 @@ class TestPlansConventionPlugin : Plugin<Project> {
             target.configurations.create(name).also { configuration ->
                 configuration.isCanBeConsumed = false
                 configuration.isCanBeResolved = true
-                configuration.isVisible = false
                 configuration.description = description
                 configuration.attributes.attribute(Usage.USAGE_ATTRIBUTE, target.objects.named(Usage::class.java, Usage.JAVA_RUNTIME))
                 projects.forEach { path -> configuration.dependencies.add(target.dependencies.project(mapOf("path" to path))) }

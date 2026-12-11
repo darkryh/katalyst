@@ -35,7 +35,7 @@ import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics.Placeholde
  * In production, set environment variables. In development, YAML defaults are used.
  */
 open class EnvironmentVariableSubstitutor(
-    private val envProvider: (String) -> String? = { name -> System.getenv(name) },
+    private val envProvider: (String) -> String? = { name -> System.getProperty(name) ?: System.getenv(name) },
     private val normalizeEnvironmentValues: Boolean = false
 ) {
     companion object
@@ -60,7 +60,16 @@ open class EnvironmentVariableSubstitutor(
         map: Map<String, Any>,
         placeholders: MutableList<Placeholder>,
         unset: MutableSet<String>,
-    ): Map<String, Any> = substituteMap(map, omitEmptySubstitutions = true, placeholders = placeholders, unset = unset)
+        omitEmptySubstitutions: Boolean = true,
+        requireWholeValues: Boolean = false,
+    ): Map<String, Any> = substituteMap(
+        map, omitEmptySubstitutions = omitEmptySubstitutions, placeholders = placeholders, unset = unset,
+        requireWholeValues = requireWholeValues,
+    )
+
+    /** A required `${NAME}` placeholder, the whole value of [path], that has no value and no default. */
+    internal class MissingPlaceholderException(val variable: String, val path: String) :
+        RuntimeException("Required environment variable \"$variable\" not found for configuration key '$path' and no default value is present")
 
     @Suppress("UNCHECKED_CAST")
     private fun substituteMap(
@@ -69,13 +78,14 @@ open class EnvironmentVariableSubstitutor(
         prefix: String = "",
         placeholders: MutableList<Placeholder>? = null,
         unset: MutableSet<String>? = null,
+        requireWholeValues: Boolean = false,
     ): Map<String, Any> = buildMap<Any?, Any?> {
         for ((key, value) in map) {
             val path = if (prefix.isEmpty()) key.toString() else "$prefix.$key"
-            val resolved = substituteValue(value, omitEmptySubstitutions, path, placeholders, unset)
-            if (omitEmptySubstitutions && resolved == "" && value is String && "\${" in value) {
+            val resolved = substituteValue(value, omitEmptySubstitutions, path, placeholders, unset, requireWholeValues)
+            if (resolved == "" && value is String && "\${" in value) {
                 unset?.add(path)
-                continue
+                if (omitEmptySubstitutions) continue
             }
             put(key, resolved)
         }
@@ -87,13 +97,33 @@ open class EnvironmentVariableSubstitutor(
         path: String,
         placeholders: MutableList<Placeholder>?,
         unset: MutableSet<String>?,
+        requireWholeValues: Boolean,
     ): Any? = when (value) {
-        is String -> substitute(value) { variable, outcome ->
-            placeholders?.add(Placeholder(path, variable, outcome))
+        is String -> {
+            if (requireWholeValues) wholeValuePlaceholder(value)?.let { name ->
+                if (envProvider(name) == null) throw MissingPlaceholderException(name, path)
+            }
+            substitute(value) { variable, outcome -> placeholders?.add(Placeholder(path, variable, outcome)) }
         }
-        is Map<*, *> -> substituteMap(value, omitEmptySubstitutions, path, placeholders, unset)
-        is List<*> -> value.map { substituteValue(it, omitEmptySubstitutions, path, placeholders, unset = null) }
+        is Map<*, *> -> substituteMap(value, omitEmptySubstitutions, path, placeholders, unset, requireWholeValues)
+        is List<*> -> value.map {
+            substituteValue(it, omitEmptySubstitutions, path, placeholders, unset = null, requireWholeValues = requireWholeValues)
+        }
         else -> value
+    }
+
+    /** The variable of a value that is exactly one `${NAME}` placeholder without a default, else `null`. */
+    private fun wholeValuePlaceholder(value: String): String? {
+        if (!value.startsWith("\${") || !value.endsWith("}")) return null
+        var depth = 0
+        for ((index, char) in value.withIndex()) {
+            when (char) {
+                '{' -> depth++
+                '}' -> if (--depth == 0 && index != value.lastIndex) return null
+            }
+        }
+        val expression = value.substring(2, value.length - 1)
+        return expression.takeIf { depth == 0 && it.isNotEmpty() && ':' !in it && '{' !in it }
     }
 
     /**

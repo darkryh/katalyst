@@ -1,0 +1,5 @@
+server:
+  hosts: [host-a, host-b, host-c]
+  routes:
+    - {name: first, path: /a}
+    - {name: second, path: /b}

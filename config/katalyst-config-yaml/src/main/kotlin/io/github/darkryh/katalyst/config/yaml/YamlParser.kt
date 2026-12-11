@@ -3,6 +3,8 @@ package io.github.darkryh.katalyst.config.yaml
 import io.github.darkryh.katalyst.core.config.ConfigException
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.error.MarkedYAMLException
+import org.yaml.snakeyaml.error.YAMLException
 
 /**
  * Parses YAML content and applies environment variable substitution.
@@ -20,6 +22,11 @@ import org.yaml.snakeyaml.Yaml
  *   ("billion laughs") fails fast instead of exhausting memory.
  * - Nesting depth is capped ([NESTING_DEPTH_LIMIT]) so a pathologically deep document cannot
  *   blow the composer's stack.
+ * - Document size is capped ([MAX_DOCUMENT_SIZE]).
+ *
+ * **Diagnostics never echo document content.** SnakeYAML's own messages quote the offending
+ * source line, which for a configuration file may be a password or token. A [ConfigException]
+ * from this parser reports the kind of problem plus line and column and has no cause.
  *
  * These limits are set explicitly rather than relying on the SnakeYAML defaults so that a
  * dependency upgrade cannot silently remove them.
@@ -40,6 +47,12 @@ object YamlParser {
 
     /** Maximum nesting depth allowed in one document. */
     private const val NESTING_DEPTH_LIMIT = 50
+
+    /**
+     * Maximum document size: code points for the parser, and bytes when a file or classpath resource
+     * is read. Every UTF-8 code point takes at least one byte, so the byte limit is the stricter one.
+     */
+    internal const val MAX_DOCUMENT_SIZE = 3 * 1024 * 1024
 
     /**
      * Parse YAML content and apply environment variable substitution.
@@ -84,6 +97,7 @@ object YamlParser {
                 isAllowDuplicateKeys = false
                 maxAliasesForCollections = MAX_ALIASES_FOR_COLLECTIONS
                 nestingDepthLimit = NESTING_DEPTH_LIMIT
+                codePointLimit = MAX_DOCUMENT_SIZE
             }
             val yaml = Yaml(options)
             val parsed = yaml.load<Any>(content) ?: return emptyMap()
@@ -96,8 +110,18 @@ object YamlParser {
             parsed as Map<String, Any>
         } catch (e: ConfigException) {
             throw e
-        } catch (e: Exception) {
-            throw ConfigException("Failed to parse YAML: ${e.message}", e)
+        } catch (e: YAMLException) {
+            throw ConfigException("Failed to parse YAML: ${describe(e)}")
+        } catch (e: RuntimeException) {
+            throw ConfigException("Failed to parse YAML: unexpected ${e::class.simpleName}")
         }
+    }
+
+    /** Describes a parser failure by kind and 1-based position, omitting the quoted source line. */
+    private fun describe(error: YAMLException): String {
+        if (error !is MarkedYAMLException) return error.message ?: "invalid document"
+        val detail = listOfNotNull(error.context, error.problem).joinToString(": ").ifBlank { "invalid document" }
+        val mark = error.problemMark ?: error.contextMark ?: return detail
+        return "$detail at line ${mark.line + 1}, column ${mark.column + 1}"
     }
 }

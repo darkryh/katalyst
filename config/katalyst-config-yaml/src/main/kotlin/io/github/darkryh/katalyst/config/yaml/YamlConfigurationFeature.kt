@@ -143,5 +143,8 @@ class YamlConfigurationFeature(
  */
 fun KatalystFeaturesBuilder.enableYamlConfiguration(
     source: ConfigProvider = YamlConfigurationSource()
-): KatalystFeaturesBuilder =
-    configuration(source).feature(YamlConfigurationFeature(source))
+): KatalystFeaturesBuilder {
+    // The registered bean carries the real `-P:` options above the YAML files, like the bootstrap source.
+    val effective = withCommandLineOptions(source)
+    return configuration(effective).feature(YamlConfigurationFeature(effective))
+}

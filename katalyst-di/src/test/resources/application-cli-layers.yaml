@@ -1,0 +1,4 @@
+app:
+  greeting: packaged
+  name: packaged
+  retries: 3
