@@ -39,12 +39,15 @@ class PluginDiscoveryConventionsTest {
     private fun collection(getter: String): Set<String> =
         (conventions.getMethod(getter).invoke(instance) as Collection<String>).toSet()
 
+    private fun hasConstant(name: String): Boolean = conventions.fields.any { it.name == name }
+
     @Test
     fun `marker interfaces match the canonical conventions`() {
-        val canonical = collection("getMarkerInterfaces")
-        // The pinned published contract predates SchemaTable. A composite build uses the current contract.
-        val expected = if (conventions.fields.any { it.name == "SCHEMA_TABLE" }) canonical
-            else canonical + PluginConventions.SCHEMA_TABLE
+        // The standalone build pins a published contract that predates these additions.
+        val expected = collection("getMarkerInterfaces") + buildSet {
+            if (!hasConstant("SCHEMA_TABLE")) add(PluginConventions.SCHEMA_TABLE)
+            if (!hasConstant("READINESS_CHECK")) add(PluginConventions.READINESS_CHECK)
+        }
         assertEquals(expected, PluginConventions.markerInterfaces.toSet())
     }
 
@@ -55,12 +58,16 @@ class PluginDiscoveryConventionsTest {
 
     @Test
     fun `dsl method names match the canonical conventions`() {
-        assertEquals(collection("getDslMethodNames"), PluginConventions.dslMethodNames)
+        val expected = collection("getDslMethodNames") +
+            if (hasConstant("DSL_READINESS")) emptySet() else setOf(PluginConventions.DSL_READINESS)
+        assertEquals(expected, PluginConventions.dslMethodNames)
     }
 
     @Test
     fun `dsl owner qualified names match the canonical conventions`() {
-        assertEquals(collection("getDslOwnerQualifiedNames"), PluginConventions.dslOwnerQualifiedNames)
+        val expected = collection("getDslOwnerQualifiedNames") +
+            if (hasConstant("DSL_READINESS")) emptySet() else setOf("io.github.darkryh.katalyst.ktor.builder.ReadinessBuilderKt")
+        assertEquals(expected, PluginConventions.dslOwnerQualifiedNames)
     }
 
     @Test
@@ -82,6 +89,8 @@ class PluginDiscoveryConventionsTest {
         assertEquals(const("CONFIG_PREFIX"), PluginConventions.CONFIG_PREFIX)
         assertEquals(const("SCHEDULER_JOB_HANDLE"), PluginConventions.SCHEDULER_JOB_HANDLE)
         assertEquals(const("DSL_ROUTING"), PluginConventions.DSL_ROUTING)
+        if (hasConstant("READINESS_CHECK")) assertEquals(const("READINESS_CHECK"), PluginConventions.READINESS_CHECK)
+        if (hasConstant("DSL_READINESS")) assertEquals(const("DSL_READINESS"), PluginConventions.DSL_READINESS)
         assertEquals(const("DSL_WEBSOCKETS"), PluginConventions.DSL_WEBSOCKETS)
         assertEquals(const("DSL_EXCEPTION_HANDLER"), PluginConventions.DSL_EXCEPTION_HANDLER)
         assertEquals(const("DSL_MIDDLEWARE"), PluginConventions.DSL_MIDDLEWARE)

@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.aot
 
+import io.github.darkryh.katalyst.conventions.KatalystConventions
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.discovery.model.PlanData
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
@@ -11,6 +12,7 @@ import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
@@ -84,6 +86,65 @@ class PlanRelinkTest {
                     error.message,
                 )
             }
+        }
+    }
+
+    @Test
+    fun `a class carrying both mapped Table and SchemaTable fails linking`() {
+        // Pins audit finding 16: the IntelliJ plugin must reject this same fixture (KatalystPluginTest).
+        val scope = "io.github.darkryh.katalyst.aotschematest.invaliddual"
+        for (testPlan in listOf(false, true)) {
+            val error = assertFailsWith<IllegalArgumentException> {
+                generate("invalid-dual", listOf(classes()), jars(), listOf(scope), testPlan)
+            }
+            assertEquals(
+                "Cannot link schema table $scope.DualMarkedTable: SchemaTable must be a Kotlin object that extends Exposed Table",
+                error.message,
+            )
+        }
+    }
+
+    @Test
+    fun `a production plan links checks and both readiness route call shapes`() {
+        val scope = "io.github.darkryh.katalyst.aotreadinesstest.valid"
+        val output = generate("readiness", listOf(classes()), jars(), listOf(scope))
+        val plan = plan(output)
+        val check = "$scope.InjectedCheck"
+        val dependency = "$scope.Dependency"
+        assertEquals(setOf(check, "$scope.ObjectCheck"), plan.categories.getValue("readiness checks").toSet())
+        val row = plan.components.single { it.name == check }
+        assertEquals(listOf(KatalystConventions.READINESS_CHECK), row.multiBindings)
+        assertEquals(dependency, row.dependencies.single().type)
+        assertTrue(plan.order.indexOf(dependency) in 0 until plan.order.indexOf(check))
+        assertEquals(setOf("defaultProbe", "customProbe"), plan.routes.map { it.name }.toSet())
+        assertTrue(plan.routes.all { it.installer != PlanFormat.NO_CALL_SITE })
+        val graph = work.resolve("readiness.json").readText()
+        assertContains(graph, """"fqName": "$check"""")
+        assertContains(graph, """"discoveryExplanation": "${KatalystConventions.READINESS_CHECK}"""")
+    }
+
+    @Test
+    fun `a route calling a DSL through Kotlin's default-argument bridge is discovered`() {
+        // Pins the missed `katalystReadiness$default` call: `fun Route.defaultProbe() = katalystReadiness()`
+        // compiles to the synthetic bridge, which route discovery used to ignore.
+        val scope = "io.github.darkryh.katalyst.aotreadinesstest.valid"
+        val plan = plan(generate("default-bridge", listOf(classes()), jars(), listOf(scope)))
+        val route = plan.routes.single { it.name == "defaultProbe" }
+        assertTrue(route.installer != PlanFormat.NO_CALL_SITE)
+    }
+
+    @Test
+    fun `an inner readiness check fails linking with the marker name and a remedy`() {
+        val scope = "io.github.darkryh.katalyst.aotreadinesstest.invalid"
+        for (testPlan in listOf(false, true)) {
+            val failure = assertFailsWith<IllegalStateException> {
+                generate("invalid-readiness", listOf(classes()), jars(), listOf(scope), testPlan)
+            }
+            val message = failure.message.orEmpty()
+            assertContains(message, "Cannot link readiness check $scope.Outer\$InvalidCheck")
+            assertContains(message, "ReadinessCheck must be an instantiable component")
+            assertContains(message, "Use a top-level class or a Kotlin object")
+            assertContains(message, "inner class requires an outer receiver")
         }
     }
 

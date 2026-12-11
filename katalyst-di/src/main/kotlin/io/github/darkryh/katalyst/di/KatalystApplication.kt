@@ -28,6 +28,7 @@ import io.github.darkryh.katalyst.di.internal.KtorModuleRegistry
 import io.github.darkryh.katalyst.ktor.KtorModule
 import io.github.darkryh.katalyst.di.feature.KatalystBeanEngine
 import io.github.darkryh.katalyst.di.feature.KatalystFeature
+import io.github.darkryh.katalyst.di.lifecycle.lifecycleReadiness
 import io.github.darkryh.katalyst.di.lifecycle.BootstrapLifecycle
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
 import io.github.darkryh.katalyst.di.lifecycle.LifecycleStatusReport
@@ -347,6 +348,7 @@ class KatalystApplicationBuilder(
             features = registeredFeatures(),
             schemaManagement = schemaManagement,
             serverConfig = resolvedServerConfig,
+            configurationSource = configurationSource,
         )
         runPreStartInitializers(container)
 
@@ -510,6 +512,8 @@ fun katalystApplication(
         builder.initializeDI()
         BootstrapProgress.displayProgressSummary(includePending = false)
         StartupWarnings.display()
+        val container = KatalystContainerProvider.current()
+        val readiness = checkNotNull(container.lifecycleReadiness())
         val serverConfig = builder.resolveServerConfiguration()
         val embeddedServer = serverConfig.engine ?: throw IllegalStateException("There is not specified embeddedServer")
 
@@ -526,6 +530,7 @@ fun katalystApplication(
         val serverStopping = AtomicBoolean(false)
 
         embeddedServer.monitor.subscribe(ApplicationStopPreparing) {
+            readiness.markStopping()
             serverStopping.set(true)
             if (liveApplications.get() == 0) {
                 runCatching { stopKatalystStandalone() }
@@ -534,6 +539,7 @@ fun katalystApplication(
         }
 
         val configurationFailure = AtomicReference<Throwable>()
+        val runtimeReadyFailure = AtomicReference<Throwable>()
 
         embeddedServer.monitor.subscribe(ApplicationStarting) { application ->
             configurationFailure.set(null)
@@ -579,13 +585,16 @@ fun katalystApplication(
             BootstrapProgress.completeLifecycle(BootstrapLifecycle.HTTP_SERVER_STARTUP, "HTTP server is listening")
 
             val runtimeReadyResult = runCatching {
-                runRuntimeReadyInitializers()
+                runRuntimeReadyInitializers(container)
+                readiness.markReady(container)
             }
             runtimeReadyResult.onFailure { error ->
+                runtimeReadyFailure.set(error)
+                readiness.markStopping()
                 logger.error("Runtime-ready initialization failed after ServerReady", error)
                 runCatching { embeddedServer.stop(500, 2_000) }
                     .onFailure { stopError -> logger.warn("Failed to stop server after runtime-ready failure", stopError) }
-                throw error
+                return@subscribe
             }
 
             val elapsedNanos = System.nanoTime() - bootStart
@@ -649,10 +658,20 @@ fun katalystApplication(
         // through the finally. That is the exact path SIGINT takes, so a requested shutdown and
         // Ctrl+C are the same shutdown.
         ApplicationShutdown.install(description = "embedded server stop") {
+            readiness.markStopping()
             embeddedServer.stop()
         }
 
-        embeddedServer.start(wait = true)
+        // Ktor dispatches ServerReady through the monitor. Once that callback stops the engine,
+        // start() can return or throw an engine error that would otherwise hide the failed hook.
+        try {
+            embeddedServer.start(wait = true)
+        } catch (error: Throwable) {
+            val hookFailure = runtimeReadyFailure.get() ?: throw error
+            if (hookFailure !== error) hookFailure.addSuppressed(error)
+            throw hookFailure
+        }
+        runtimeReadyFailure.get()?.let { throw it }
 
     } catch (e: KatalystDIException) {
         logger.debug("Katalyst DI startup failed", e)
@@ -665,6 +684,7 @@ fun katalystApplication(
         // start(wait = true) until the server stops, but engine(...) takes any EmbeddedServer and
         // an engine that ignores `wait` returns straight away — stopping first keeps the teardown
         // ordered (drain, then drop the DI) instead of pulling the DI out from under a live server.
+        KatalystContainerProvider.currentOrNull()?.lifecycleReadiness()?.markStopping()
         ApplicationShutdown.uninstall()
         startedServer?.let { server ->
             runCatching { server.stop() }

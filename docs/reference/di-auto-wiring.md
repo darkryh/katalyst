@@ -15,9 +15,10 @@ Constructor parameters are resolved by type at instantiation.
 | An `object`/class implementing `Table<Id, Entity>` | A table | `katalyst-persistence` |
 | A class implementing `EventHandler<T>` | An event handler | `katalyst-events` |
 | A class implementing `StartupHook`, `ReadyHook` or `ShutdownHook` | A lifecycle hook (runs at startup, once the server is ready, or during shutdown) | `katalyst-di` |
+| A concrete class or object implementing `ReadinessCheck` | A constructor-injected traffic prerequisite evaluated on probe requests | `katalyst-core` |
 | A class implementing `KatalystMigration` | A migration | `katalyst-migrations` |
 | A class annotated `@ConfigPrefix`, or a class implementing `ConfigBinding` | A typed config binding | `katalyst-config-provider` |
-| `fun Route.xxx() = katalystRouting { … }` | A route module | `katalyst-ktor` |
+| `fun Route.xxx() = katalystRouting { … }` or `fun Route.xxx() = katalystReadiness()` | A route module | `katalyst-ktor` |
 | `fun Application.xxx() = katalystMiddleware { … }` | Middleware | `katalyst-ktor` |
 | `fun Route.xxx() = katalystWebSockets { … }` | A WebSocket route | `katalyst-ktor` |
 | `fun Application.xxx() = katalystExceptionHandler { … }` | Exception handlers | `katalyst-ktor` |

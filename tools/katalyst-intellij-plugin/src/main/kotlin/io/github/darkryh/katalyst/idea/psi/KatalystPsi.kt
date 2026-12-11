@@ -46,12 +46,11 @@ internal object KatalystPsi {
     fun classKind(klass: KtClassOrObject): EntrypointKind? {
         if (klass.isAbstractOrInterface()) return null
         val light: PsiClass = runCatching { klass.toLightClass() }.getOrNull() ?: return null
+        // The linker rejects any SchemaTable subtype that is not an Exposed object, so an invalid one is not
+        // an entrypoint, whatever other marker it also carries.
+        if (isInvalidSchemaTable(klass, light)) return null
         PluginConventions.markerInterfaces.firstOrNull { fqn ->
-            runCatching {
-                InheritanceUtil.isInheritor(light, fqn) && (fqn != PluginConventions.SCHEMA_TABLE ||
-                    (klass is KtObjectDeclaration && !klass.isObjectLiteral() &&
-                        InheritanceUtil.isInheritor(light, PluginConventions.EXPOSED_TABLE)))
-            }.getOrDefault(false)
+            runCatching { InheritanceUtil.isInheritor(light, fqn) }.getOrDefault(false)
         }?.let { return markerKind(it) }
         // Annotation-driven entrypoints (e.g. an @ConfigPrefix config class with no marker interface).
         PluginConventions.markerAnnotations.firstOrNull { fqn ->
@@ -59,6 +58,12 @@ internal object KatalystPsi {
         }?.let { return annotationKind(it) }
         return null
     }
+
+    private fun isInvalidSchemaTable(klass: KtClassOrObject, light: PsiClass): Boolean = runCatching {
+        InheritanceUtil.isInheritor(light, PluginConventions.SCHEMA_TABLE) &&
+            !(klass is KtObjectDeclaration && !klass.isObjectLiteral() &&
+                InheritanceUtil.isInheritor(light, PluginConventions.EXPOSED_TABLE))
+    }.getOrDefault(false)
 
     /** The entrypoint kind for a top-level function, or null if it is not a Katalyst entrypoint. */
     fun functionKind(function: KtNamedFunction): EntrypointKind? {
@@ -91,7 +96,7 @@ internal object KatalystPsi {
             PluginConventions.DSL_EXCEPTION_HANDLER in calls -> EntrypointKind.EXCEPTION_HANDLER
             PluginConventions.DSL_MIDDLEWARE in calls -> EntrypointKind.MIDDLEWARE
             PluginConventions.DSL_WEBSOCKETS in calls -> EntrypointKind.WEBSOCKET
-            PluginConventions.DSL_ROUTING in calls -> EntrypointKind.ROUTE
+            PluginConventions.DSL_ROUTING in calls || PluginConventions.DSL_READINESS in calls -> EntrypointKind.ROUTE
             else -> null
         }
     }

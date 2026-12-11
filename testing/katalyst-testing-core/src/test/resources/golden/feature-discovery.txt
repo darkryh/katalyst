@@ -19,6 +19,7 @@ category ready hooks
   io.github.darkryh.katalyst.testing.core.lifecyclehooks.InjectingReadyHook
   io.github.darkryh.katalyst.testing.core.lifecyclehooks.BareReadyHook
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes
@@ -93,6 +94,7 @@ category startup hooks
   io.github.darkryh.katalyst.testing.core.brokenhook.UnsatisfiableStartupHook
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes
@@ -125,6 +127,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes
@@ -160,6 +163,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes
@@ -186,6 +190,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes
@@ -212,6 +217,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
   io.github.darkryh.katalyst.testing.core.schemapolicy.PolicyWidgetsTable
 configs
@@ -237,6 +243,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
   io.github.darkryh.katalyst.testing.core.schemafixtures.h2child.PolicyChildrenTable (schema-only)
 configs
@@ -258,6 +265,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes
@@ -287,6 +295,7 @@ category startup hooks
 category ready hooks
   io.github.darkryh.katalyst.testing.core.schedulerboot.BootApplicationReadyHook
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes
@@ -320,6 +329,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
   io.github.darkryh.katalyst.testing.core.configfixtures.AppConfig
@@ -348,6 +358,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes

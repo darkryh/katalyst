@@ -13,6 +13,7 @@ dependencies {
 
     testImplementation(projects.katalystDi)
     testImplementation(projects.katalystCore)
+    testImplementation(projects.katalystKtor)
     testImplementation(projects.katalystPersistence)
     testImplementation(projects.katalystTransactions)
     testImplementation(projects.katalystConfigProvider)
