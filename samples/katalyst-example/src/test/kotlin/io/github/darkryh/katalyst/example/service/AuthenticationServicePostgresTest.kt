@@ -6,29 +6,28 @@ import io.github.darkryh.katalyst.example.api.dto.RegisterRequest
 import io.github.darkryh.katalyst.example.sampleJwtTestConfig
 import io.github.darkryh.katalyst.testing.core.KatalystTestEnvironment
 import io.github.darkryh.katalyst.testing.core.katalystTestEnvironment
+import io.github.darkryh.katalyst.testing.database.TestDatabase
+import io.github.darkryh.katalyst.testing.database.TestDialect
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import org.testcontainers.postgresql.PostgreSQLContainer
-import org.junit.jupiter.api.Assumptions.assumeTrue
 
 class AuthenticationServicePostgresTest {
 
-    private val container = PostgreSQLContainer("postgres:16-alpine")
+    private lateinit var postgres: TestDatabase
     private lateinit var environment: KatalystTestEnvironment
 
     @BeforeTest
     fun setUp() {
-        val startResult = runCatching { container.start() }
-        assumeTrue(startResult.isSuccess, "Docker not available: ${startResult.exceptionOrNull()?.message}")
+        postgres = TestDatabase.open(TestDialect.POSTGRES)
         val config = DatabaseConfig(
-            url = container.jdbcUrl,
-            driver = container.driverClassName,
-            username = container.username,
-            password = container.password
+            url = postgres.url,
+            driver = postgres.dialect.driver,
+            username = postgres.user,
+            password = postgres.password
         )
 
         environment = katalystTestEnvironment {
@@ -40,10 +39,8 @@ class AuthenticationServicePostgresTest {
 
     @AfterTest
     fun tearDown() {
-        runCatching { environment.close() }
-        if (container.isRunning) {
-            runCatching { container.stop() }
-        }
+        if (!::postgres.isInitialized) return
+        postgres.use { if (::environment.isInitialized) environment.close() }
     }
 
     @Test

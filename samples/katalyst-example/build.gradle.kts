@@ -24,11 +24,13 @@ dependencies {
     // windows) -> falls back to plain logs. Opt out with -Dkatalyst.telemetry.enabled=false /
     // -Dkatalyst.tui.enabled=false.
     implementation("io.github.darkryh.katalyst:katalyst-starter-observability")
+    testImplementation(project(":database-test-support"))
     testImplementation(platform("io.github.darkryh.katalyst:katalyst-bom:$katalyst"))
     testImplementation("io.github.darkryh.katalyst:katalyst-starter-test")
 }
 
 tasks.test {
+    doNotTrackState("Integration tests depend on live database state")
     useJUnitPlatform()
 }
 
