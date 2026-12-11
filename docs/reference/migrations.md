@@ -15,6 +15,7 @@ interface KatalystMigration {
     val version: Long                        // ordering; defaults to numeric prefix of id
     val tags: Set<String> get() = emptySet() // for include/exclude filtering
     fun up()                                 // perform the change (required)
+    fun ensureSchema(vararg tables: Table): List<String> // default additive helper
     fun down() {}                            // present, but rollback is not orchestrated
 }
 ```
@@ -25,7 +26,7 @@ class CreateUsersTable : KatalystMigration {
     override val description = "Create users table"
     override val checksum = "create-users-v1"
     override val tags = setOf("prod")
-    override fun up() { SchemaUtils.create(UsersTable) }
+    override fun up() { ensureSchema(UsersTable) }
 }
 ```
 
@@ -38,22 +39,75 @@ class CreateUsersTable : KatalystMigration {
 - `down()` exists on the interface, but the current runtime runner does not orchestrate
   rollbacks.
 
+### Database prerequisites (extensions, types)
+
+With startup migrations enabled, Katalyst runs migrations first, applies the schema policy
+second, and runs `StartupHook`s third. Install extensions and custom types in a migration so
+they exist when the schema policy creates tables that use them.
+
+```kotlin
+import io.github.darkryh.katalyst.migrations.KatalystMigration
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
+
+class EnableVector : KatalystMigration {
+    override val id = "2024060101_enable_vector"
+
+    override fun up() {
+        TransactionManager.current().exec("CREATE EXTENSION IF NOT EXISTS vector")
+    }
+}
+```
+
+Declare the dependent Exposed table as a [`SchemaTable`](persistence.md#schema-only-tables)
+and put both declarations in your scan packages. For example, once your Exposed
+`vector` column type is defined:
+
+```kotlin
+object DocumentEmbeddings : UUIDTable("document_embeddings"), SchemaTable {
+    val embedding = vector("embedding", 1536)
+}
+```
+
+With `schema { createMissing() }`, a fresh database gets the extension from the migration and
+the table from the schema policy. A `StartupHook` can use the table after both steps finish.
+
+### When a migration needs a new table
+
+Startup runs migrations before the boot schema policy. If a backfill needs a table or column
+introduced in the same release, call `ensureSchema` before writing the data.
+
+```kotlin
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
+
+class BackfillUserProfiles : KatalystMigration {
+    override val id = "2024060102_backfill_user_profiles"
+
+    override fun up() {
+        ensureSchema(UserProfilesTable)
+        TransactionManager.current().exec(
+            "INSERT INTO user_profiles (user_id, display_name) SELECT id, name FROM users"
+        )
+    }
+}
+```
+
+`ensureSchema` uses the current Exposed `Table` definitions. It creates missing schemas and
+tables with their indexes and constraints, and adds missing columns and indexes that use those
+columns. Existing columns retain their definitions. The result is the SQL executed, or an empty
+list when everything is present. Use versioned SQL for migrations that need to reproduce the
+exact schema of an earlier release.
+
 ### Atomicity
 
-A `transactional` migration (the default) commits its body **and** its history row in a single
-transaction, so a crash between the two cannot leave a change applied with nothing recording it.
-The next boot either sees the migration applied or re-runs it cleanly.
+A transactional migration uses one Exposed transaction for its body, including `ensureSchema`,
+and its migration history row. On PostgreSQL, a failure rolls back the DDL, the backfill, and
+the history write. H2, MySQL, and MariaDB implicitly commit DDL, so a failed migration may leave
+a table behind. The `ensureSchema` call is safe to rerun because it skips objects already
+present. Keep data changes retryable if the migration itself spans implicit commits.
 
-Two limits are worth knowing. First, this covers whatever the database can actually roll back:
-PostgreSQL has transactional DDL, while H2 and MySQL implicitly commit around `CREATE`/`ALTER`, so
-a schema statement on those engines is not undone regardless of how the runner is written. Second,
-`transactional = false` opts out entirely — the body and the record are then separate, and the
-runner warns when a migration declares it.
-
-Because the history row and the body share a transaction, the primary key on `migration_id` also
-serialises concurrent instances: if two application instances start together and both apply the
-same migration, one commits and the other is rejected and rolled back whole, leaving exactly one
-history row and one set of effects.
+With `transactional = false`, `ensureSchema` opens and commits a transaction on the migration
+database for the call unless one is already active there. The runner records success after
+`up()` returns.
 
 ## Enabling at startup
 

@@ -156,6 +156,7 @@ public abstract class io/github/darkryh/katalyst/migrations/sql/SqlMigration : i
 	public fun <init> ()V
 	protected fun additionalLegacyChecksums ()Ljava/util/Set;
 	public fun down ()V
+	public fun ensureSchema ([Lorg/jetbrains/exposed/v1/core/Table;)Ljava/util/List;
 	public fun getBlocking ()Z
 	public fun getChecksum ()Ljava/lang/String;
 	public fun getDescription ()Ljava/lang/String;

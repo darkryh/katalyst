@@ -36,7 +36,6 @@ Implement `KatalystMigration`. The `up()` method performs the change; `id` must 
 
 ```kotlin
 import io.github.darkryh.katalyst.migrations.KatalystMigration
-import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 
 class CreateUsersTable : KatalystMigration {
     override val id = "2024060101_create_users"
@@ -45,7 +44,7 @@ class CreateUsersTable : KatalystMigration {
     override val tags = setOf("prod")
 
     override fun up() {
-        SchemaUtils.create(UsersTable)
+        ensureSchema(UsersTable)
     }
 }
 ```
@@ -74,6 +73,32 @@ Rules to know:
   runtime runner.
 
 See the [migrations reference](../reference/migrations.md) for the full contract.
+
+## Backfill into a new table
+
+If a migration needs a table or column from the same release, call `ensureSchema` at the start
+of `up()`. The boot schema policy runs after migrations.
+
+```kotlin
+import io.github.darkryh.katalyst.migrations.KatalystMigration
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
+
+class BackfillUserProfiles : KatalystMigration {
+    override val id = "2024060103_backfill_user_profiles"
+
+    override fun up() {
+        ensureSchema(UserProfilesTable)
+        TransactionManager.current().exec(
+            "INSERT INTO user_profiles (user_id, display_name) SELECT id, name FROM users"
+        )
+    }
+}
+```
+
+The helper applies additive DDL from the current `UserProfilesTable` definition in the
+migration's transaction. With `transactional = false`, the helper opens its own transaction for
+the call if needed. MySQL, MariaDB, and H2 implicitly commit DDL, so a failed backfill may leave
+the table in place. A rerun skips its creation.
 
 ## Filter and target migrations
 
