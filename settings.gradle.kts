@@ -110,6 +110,9 @@ includeIn(
     "katalyst-testing-ktor",
 )
 
+// Repository-only JDBC test fixtures, also used by the standalone sample build.
+includeIn("testing", "database-test-support")
+
 // ── Starters: dependency bundles that give an application a capability in one coordinate ──────
 includeIn(
     "starter",

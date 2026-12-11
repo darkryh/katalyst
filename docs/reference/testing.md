@@ -190,3 +190,38 @@ Kover is applied at the root. Generate an HTML report per module:
 - [Test your application](../how-to/test-applications.md)
 - [DI & auto-wiring](di-auto-wiring.md) — what the test container wires.
 
+
+
+## Running Katalyst's database tests
+
+The repository tests PostgreSQL 16, MySQL 8.4, and MariaDB 11. Use JDK 25 and run the database
+test modules from the repository root.
+
+```bash
+export KATALYST_TEST_REQUIRE_DATABASES=true
+./gradlew :katalyst-di:test :katalyst-testing-core:test :katalyst-persistence:test \
+  :katalyst-migrations:test :katalyst-transactions:test
+```
+
+Docker users can run this command as shown. The test fixture starts a matching Testcontainers
+image when an external URL is absent. To use existing servers, set the URL and credentials for
+each engine you want to supply.
+
+| Server | URL variable | Credential variables |
+| --- | --- | --- |
+| PostgreSQL | `KATALYST_TEST_POSTGRES_URL` | `KATALYST_TEST_POSTGRES_USER`, `KATALYST_TEST_POSTGRES_PASSWORD` |
+| MySQL | `KATALYST_TEST_MYSQL_URL` | `KATALYST_TEST_MYSQL_USER`, `KATALYST_TEST_MYSQL_PASSWORD` |
+| MariaDB | `KATALYST_TEST_MARIADB_URL` | `KATALYST_TEST_MARIADB_USER`, `KATALYST_TEST_MARIADB_PASSWORD` |
+
+Use disposable development credentials. Include a database path in each JDBC URL, for example
+`jdbc:postgresql://127.0.0.1:5432/verify`. PostgreSQL tests create and drop isolated schemas,
+need `TEMP` for CHECK probes, and use `CREATEDB` and `CREATEROLE` for the resilience and CHECK
+permission tests. MySQL and MariaDB tests create and drop isolated databases, so their users
+need the corresponding privileges. The fixture cleans up the namespaces it creates.
+
+With neither an external URL nor Docker, JUnit skips the affected tests with a message naming
+the missing configuration. `KATALYST_TEST_REQUIRE_DATABASES=true` turns those skips into
+failures. A supplied database that cannot be reached also fails the test. The CI and release
+verification gates run in required mode against three health-checked services shared by their
+test tasks. The `database-test-support` project supplies fixtures to repository and sample tests
+through test dependencies and is unpublished.

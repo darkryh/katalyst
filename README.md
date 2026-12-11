@@ -88,7 +88,9 @@ A complete example app lives in [`samples/katalyst-example`](samples/katalyst-ex
 ## Contributing
 
 Run `./gradlew build` to compile and test everything. See the
-[contributing guidelines](AGENTS.md) for repository conventions.
+[contributing guidelines](AGENTS.md) for repository conventions and the
+[database test matrix](docs/reference/testing.md#running-katalysts-database-tests)
+for local PostgreSQL, MySQL, and MariaDB setup.
 
 ## License
 

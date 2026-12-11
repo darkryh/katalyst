@@ -2,11 +2,15 @@
 
 package io.github.darkryh.katalyst.di.config
 
+import io.github.darkryh.katalyst.database.storedIdentifier
+import org.jetbrains.exposed.v1.core.CheckConstraint
 import org.jetbrains.exposed.v1.core.ReferenceOption
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.vendors.H2Dialect
+import org.jetbrains.exposed.v1.core.vendors.MariaDBDialect
 import org.jetbrains.exposed.v1.core.vendors.MysqlDialect
 import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
+import org.jetbrains.exposed.v1.core.vendors.PrimaryKeyMetadata
 import org.jetbrains.exposed.v1.core.vendors.currentDialect
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.vendors.currentDialectMetadata
@@ -32,6 +36,8 @@ internal data class LiveIndex(
     val functional: Boolean,
     val type: String? = null,
     val constraint: String? = null,
+    val predicate: String? = null,
+    val expressions: String? = null,
 )
 
 internal data class LiveForeignKey(
@@ -42,6 +48,8 @@ internal data class LiveForeignKey(
     val updateRule: ReferenceOption?,
     val deleteRule: ReferenceOption?,
 )
+
+internal data class PostgresCheck(val name: String, val definition: String, val validated: Boolean)
 
 internal class SchemaDriftMetadata(
     private val transaction: JdbcTransaction,
@@ -63,11 +71,7 @@ internal class SchemaDriftMetadata(
         return DatabaseObjectName(parts.dropLast(1).lastOrNull() ?: defaultSchema, parts.last())
     }
 
-    fun storedIdentifier(name: String): String {
-        val quote = identifiers.quoteString
-        val folded = identifiers.inProperCase(name)
-        return folded.removeSurrounding(quote).replace(quote + quote, quote)
-    }
+    fun storedIdentifier(name: String): String = transaction.storedIdentifier(name)
 
     fun sqlName(name: DatabaseObjectName): String =
         listOfNotNull(name.schema, name.name).joinToString(".", transform = ::quoteIdentifier)
@@ -75,6 +79,90 @@ internal class SchemaDriftMetadata(
     fun quoteIdentifier(name: String): String {
         val quote = identifiers.quoteString
         return if (quote.isBlank()) name else "$quote${name.replace(quote, quote + quote)}$quote"
+    }
+
+    fun postgresChecks(relation: String): List<PostgresCheck> = query(
+        """
+        SELECT conname, pg_catalog.pg_get_constraintdef(oid), convalidated
+        FROM pg_catalog.pg_constraint
+        WHERE conrelid = pg_catalog.to_regclass(?) AND contype = 'c'
+        ORDER BY conname
+        """.trimIndent(),
+        listOf(relation),
+    ) {
+        PostgresCheck(getString(1), getString(2).removeSuffix(" NOT VALID").removeSuffix(" NO INHERIT"), getBoolean(3))
+    }
+
+    fun postgresIndexDefinitions(relation: String): Map<String, PostgresExpressionProbe.IndexDefinition> = query(
+        """
+        SELECT idx.relname, pg_catalog.pg_get_expr(i.indpred, i.indrelid), pg_catalog.pg_get_expr(i.indexprs, i.indrelid)
+        FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+        WHERE i.indrelid = pg_catalog.to_regclass(?)
+        """.trimIndent(),
+        listOf(relation),
+    ) { getString(1) to PostgresExpressionProbe.IndexDefinition(getString(2), getString(3)) }.toMap()
+
+    fun postgresCheckNames(sqlNames: List<String>): List<String> {
+        if (sqlNames.isEmpty()) return emptyList()
+        // parse_ident folds unquoted names and unescapes quoted ones; PostgreSQL's name type
+        // clips to the server's identifier byte limit without splitting a multibyte character.
+        val parameters = sqlNames.joinToString { "?" }
+        return query(
+            """
+            SELECT (pg_catalog.parse_ident(token))[1]::pg_catalog.name::text
+            FROM unnest(ARRAY[$parameters]::text[]) WITH ORDINALITY AS names(token, position)
+            ORDER BY position
+            """.trimIndent(),
+            sqlNames,
+        ) { getString(1) }
+    }
+
+    fun mysqlChecks(tables: List<Table>): Map<Table, List<CheckConstraint>> {
+        // MySQL CHECK names are unique per catalog. MariaDB can reuse a name across tables.
+        val tableJoin = if (dialect is MariaDBDialect) "AND cc.TABLE_NAME = tc.TABLE_NAME" else ""
+        return tables.associateWith { table ->
+            val name = nameOf(table)
+            val tableSql = transaction.identity(table)
+            query(
+                """
+                SELECT tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
+                FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+                JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+                    AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME $tableJoin
+                WHERE tc.CONSTRAINT_TYPE = 'CHECK' AND tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ?
+                """.trimIndent(),
+                listOf(checkNotNull(name.schema), name.name),
+            ) { CheckConstraint(tableSql, getString(1), getString(2)) }
+        }
+    }
+
+    /**
+     * Each table's primary key with its columns in key order. JDBC lists primary-key columns by
+     * name, so the key position (`KEY_SEQ`) is what tells `(a, b)` from `(b, a)`.
+     */
+    fun primaryKeys(tables: List<Table>): Map<Table, PrimaryKeyMetadata?> = tables.associateWith { table ->
+        val name = nameOf(table)
+        val catalog = if (mysql) name.schema else jdbc.catalog
+        val schema = if (mysql) null else name.schema
+        val rows = jdbc.metaData.getPrimaryKeys(catalog, schema, name.name).use { rows ->
+            rows.readRows { Triple(getInt("KEY_SEQ"), getString("COLUMN_NAME"), getString("PK_NAME").orEmpty()) }
+        }
+        rows.takeIf { it.isNotEmpty() }
+            ?.sortedBy { it.first }
+            ?.let { ordered -> PrimaryKeyMetadata(ordered.first().third, ordered.map { it.second }) }
+    }
+
+    /** The foreign keys of other tables that reference [table], as `constraint on table`. */
+    fun referencingKeys(table: Table): List<String> {
+        val name = nameOf(table)
+        val catalog = if (mysql) name.schema else jdbc.catalog
+        val schema = if (mysql) null else name.schema
+        return jdbc.metaData.getExportedKeys(catalog, schema, name.name).use { rows ->
+            rows.readRows {
+                val child = DatabaseObjectName(getString(if (mysql) "FKTABLE_CAT" else "FKTABLE_SCHEM"), getString("FKTABLE_NAME"))
+                "${quoteIdentifier(getString("FK_NAME").orEmpty())} on ${sqlName(child)}"
+            }
+        }.distinct()
     }
 
     fun foreignKeys(table: Table): List<LiveForeignKey> {
@@ -134,6 +222,32 @@ internal class SchemaDriftMetadata(
         }
     }
 
+    /**
+     * The sequence each PostgreSQL column's default draws from, whether or not the sequence is
+     * owned by that column. Ownership only decides what is dropped with the column, not what the
+     * default calls.
+     */
+    fun sequenceDefaults(): Map<Pair<DatabaseObjectName, String>, DatabaseObjectName> {
+        if (dialect !is PostgreSQLDialect || schemas.isEmpty()) return emptyMap()
+        return query(
+            """
+            SELECT tns.nspname, tbl.relname, att.attname, sns.nspname, seq.relname
+            FROM pg_catalog.pg_attrdef d
+            JOIN pg_catalog.pg_class tbl ON tbl.oid = d.adrelid
+            JOIN pg_catalog.pg_namespace tns ON tns.oid = tbl.relnamespace
+            JOIN pg_catalog.pg_attribute att ON att.attrelid = d.adrelid AND att.attnum = d.adnum
+            JOIN pg_catalog.pg_depend dep ON dep.classid = 'pg_catalog.pg_attrdef'::regclass AND dep.objid = d.oid
+                AND dep.refclassid = 'pg_catalog.pg_class'::regclass AND dep.deptype = 'n'
+            JOIN pg_catalog.pg_class seq ON seq.oid = dep.refobjid AND seq.relkind = 'S'
+            JOIN pg_catalog.pg_namespace sns ON sns.oid = seq.relnamespace
+            WHERE tns.nspname IN ($schemaParameters)
+            """.trimIndent(),
+            schemas,
+        ) {
+            (DatabaseObjectName(getString(1), getString(2)) to getString(3)) to DatabaseObjectName(getString(4), getString(5))
+        }.toMap()
+    }
+
     fun indexes(tables: List<Table>): Map<Table, List<LiveIndex>> {
         if (tables.isEmpty()) return emptyMap()
         if (dialect is PostgreSQLDialect) {
@@ -143,6 +257,7 @@ internal class SchemaDriftMetadata(
                 """
                 SELECT ns.nspname, tbl.relname, idx.relname, i.indisunique,
                     i.indpred IS NOT NULL, i.indexprs IS NOT NULL, am.amname, c.conname,
+                    pg_catalog.pg_get_expr(i.indpred, i.indrelid), pg_catalog.pg_get_expr(i.indexprs, i.indrelid),
                     ARRAY(SELECT a.attname FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, pos)
                           JOIN pg_catalog.pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = k.attnum
                           WHERE k.pos <= i.indnkeyatts ORDER BY k.pos)
@@ -157,8 +272,9 @@ internal class SchemaDriftMetadata(
                 schemas,
             ) {
                 val index = LiveIndex(
-                    getString(3), (getArray(9).array as Array<*>).map { it as String },
+                    getString(3), (getArray(11).array as Array<*>).map { it as String },
                     getBoolean(4), getBoolean(5), getBoolean(6), getString(7), getString(8),
+                    getString(9), getString(10),
                 )
                 DatabaseObjectName(getString(1), getString(2)) to index
             }.groupBy({ it.first }, { it.second })

@@ -16,6 +16,7 @@ interface KatalystMigration {
     val tags: Set<String> get() = emptySet() // for include/exclude filtering
     fun up()                                 // perform the change (required)
     fun ensureSchema(vararg tables: Table): List<String> // default additive helper
+    fun migrationContext(): MigrationContext // carries the migration database to other threads
     fun down() {}                            // present, but rollback is not orchestrated
 }
 ```
@@ -108,6 +109,24 @@ present. Keep data changes retryable if the migration itself spans implicit comm
 With `transactional = false`, `ensureSchema` opens and commits a transaction on the migration
 database for the call unless one is already active there. The runner records success after
 `up()` returns.
+
+`ensureSchema` acts on the database of the runner that started the migration, in both modes, even
+when a migration starts another runner on a different database. It finds that database from the
+calling thread. To use it from another thread or dispatcher, capture the context in `up()` first:
+
+```kotlin
+override fun up() {
+    val schema = migrationContext()
+    runBlocking(Dispatchers.IO) { schema.ensureSchema(UserProfilesTable) }
+}
+```
+
+Work on another thread cannot join the migration's transaction, so a context call there commits on
+its own. Call `ensureSchema` on the migration thread when the DDL must roll back with the
+migration. `ensureSchema` also builds indexes, unique constraints, foreign keys and (where the
+engine can add them) CHECK constraints that are missing from tables that already exist, so
+rerunning a migration that failed between adding a column and its constraint completes the work
+instead of recording success. A constraint the existing rows violate fails the call.
 
 ## Enabling at startup
 

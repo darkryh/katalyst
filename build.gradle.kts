@@ -20,10 +20,11 @@ apiValidation {
 
     // Exclude aggregator / test-helper / sample modules from public API tracking — most of these
     // ARE published to Maven Central (starters, testing-core/ktor, the BOM);
-    // they're just thin dependency bundles or non-library artifacts with no meaningful API surface
-    // to snapshot. katalyst-tui and memory-profile are the only modules NOT published at all.
+    // they're thin dependency bundles or non-library artifacts with no meaningful API surface
+    // to snapshot. The TUI and repository-only verification projects are unpublished.
     ignoredProjects += listOf(
         "memory-profile",
+        "database-test-support",
         // The terminal-UI inspector is a runnable application, not a published library.
         "katalyst-tui",
         "katalyst-testing-core",

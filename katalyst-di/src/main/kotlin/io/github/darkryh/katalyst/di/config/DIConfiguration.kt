@@ -39,7 +39,7 @@ import io.github.darkryh.katalyst.events.bus.adapter.EventsTransactionAdapter
 import io.github.darkryh.katalyst.transactions.config.TransactionConfig
 import io.github.darkryh.katalyst.transactions.config.TransactionIsolationLevel
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.slf4j.LoggerFactory
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
@@ -360,7 +360,7 @@ internal fun bootstrapKatalystContainerInternal(
                     SchemaPolicy.CREATE_MISSING,
                     SchemaPolicy.CREATE_MISSING_AND_VALIDATE -> {
                         transactionManager.transaction {
-                            TransactionManager.current().ensureAdditiveSchema(
+                            (this as JdbcTransaction).ensureAdditiveSchema(
                                 exposedTables,
                                 createMissingColumns = schemaManagement.createMissingColumns,
                                 startupLogger = logger,
@@ -380,11 +380,11 @@ internal fun bootstrapKatalystContainerInternal(
                             isolationLevel = TransactionIsolationLevel.READ_COMMITTED
                         )
                     ) {
-                        TransactionManager.current().inspectSchema(exposedTables)
+                        (this as JdbcTransaction).inspectSchema(exposedTables)
                     }
-                    BootstrapInventory.recordSchemaDrift(drift.statements.size)
+                    BootstrapInventory.recordSchemaDrift(drift.statements.size + drift.unresolvedReferences.size)
                     reportSchemaDrift(drift, schemaManagement.failOnPendingStatements)
-                    if (drift.statements.isEmpty()) {
+                    if (drift.statements.isEmpty() && drift.unresolvedReferences.isEmpty()) {
                         logger.info("Database schema validated - no pending migration statements")
                     }
                 }
