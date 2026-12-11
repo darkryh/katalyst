@@ -6,6 +6,7 @@ import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.exception.DependencyInjectionException
+import io.github.darkryh.katalyst.core.persistence.SchemaTable
 import io.github.darkryh.katalyst.core.persistence.Table
 import io.github.darkryh.katalyst.di.extension.ExtensionPoints
 import io.github.darkryh.katalyst.di.feature.KatalystBeanEngine
@@ -21,7 +22,9 @@ import io.github.darkryh.katalyst.migrations.KatalystMigration
 import io.github.darkryh.katalyst.repositories.CrudRepository
 import io.ktor.server.application.*
 import io.ktor.server.routing.*
+import org.jetbrains.exposed.v1.core.Table as ExposedTable
 import org.slf4j.LoggerFactory
+import java.lang.reflect.Modifier
 import kotlin.reflect.KClass
 
 private val logger = LoggerFactory.getLogger("AutoBindingRegistrar")
@@ -85,33 +88,23 @@ class AutoBindingRegistrar(
     /**
      * Instantiates and registers the Exposed table definitions the plan selected.
      *
-     * Tables are registered in the active container and later used to initialize the database schema.
+     * Mapped tables are also registered under their concrete type in the active container.
      */
     internal fun registerPlannedTables(plan: LoadedPlan) {
-        registerDiscoveredTables(instantiateTables(plan.data.tables.map { plan.type(it).java }))
+        val tables = instantiateTables(plan.data.tables.map { plan.type(it).java })
+        registerDiscoveredTables(tables, plan.data.schemaOnlyTables)
     }
 
-    private fun registerDiscoveredTables(tables: Map<KClass<*>, Any>) {
+    private fun registerDiscoveredTables(tables: Map<KClass<*>, ExposedTable>, schemaOnlyTables: Set<String>) {
         tables.forEach { (tableClass, instance) ->
             try {
-                // Tables are registered only under their primary type (concrete class)
-                // Secondary types (Table, org.jetbrains.exposed.Table) are NOT registered
-                // because multiple tables implementing these interfaces is expected
-                registerInstance(
-                    instance = instance,
-                    primaryType = tableClass,
-                    secondaryTypes = emptyList()
-                )
-                // Also register with TableRegistry for reliable access by StartupValidator
-                @Suppress("UNCHECKED_CAST")
-                val exposedTable = instance as? org.jetbrains.exposed.v1.core.Table
-                if (exposedTable != null) {
-                    TableRegistry.register(exposedTable)
+                val schemaOnly = tableClass.java.name in schemaOnlyTables
+                if (!schemaOnly) {
+                    registerInstance(instance, primaryType = tableClass, secondaryTypes = emptyList())
                 }
-                logger.info(
-                    "Registered Exposed table {} with Table marker interface",
-                    tableClass.qualifiedName
-                )
+                TableRegistry.register(instance)
+                val marker = if (schemaOnly) "SchemaTable" else "Table"
+                logger.info("Registered Exposed table {} with {} marker interface", tableClass.qualifiedName, marker)
             } catch (e: Exception) {
                 logger.error(
                     "Failed to register Exposed table {}: {}",
@@ -123,18 +116,20 @@ class AutoBindingRegistrar(
         }
     }
 
-    private fun instantiateTables(candidates: List<Class<*>>): Map<KClass<*>, Any> {
-        val results = mutableMapOf<KClass<*>, Any>()
+    private fun instantiateTables(candidates: List<Class<*>>): Map<KClass<*>, ExposedTable> {
+        val results = mutableMapOf<KClass<*>, ExposedTable>()
         return try {
             candidates.forEach { candidate ->
                 runCatching {
                     val kClass = candidate.kotlin
-                    val instance = candidate.instantiateTable()
+                    val instance = if (SchemaTable::class.java.isAssignableFrom(candidate)) {
+                        candidate.schemaTableInstance()
+                    } else {
+                        candidate.instantiateTable()
+                    }
 
-                    // Validate that the table's generic Entity type implements Identifiable
-                    validateTableEntityIsIdentifiable(kClass)
-
-                    results[kClass] = instance
+                    if (instance is Table<*, *>) validateTableEntityIsIdentifiable(kClass)
+                    results[kClass] = instance as ExposedTable
                 }.onFailure { error ->
                     logger.warn("Could not instantiate table {}; its schema cannot be initialized", candidate.name, error)
                     throw IllegalStateException("Could not instantiate table ${candidate.name}: ${error.message}", error)
@@ -239,6 +234,16 @@ class AutoBindingRegistrar(
      * @return Instance of the class
      * @throws Throwable whatever the object initialiser or the no-arg constructor raised
      */
+    private fun Class<*>.schemaTableInstance(): ExposedTable {
+        // A companion object's singleton field is declared on the enclosing class.
+        val field = if (isKotlinObject()) getDeclaredField("INSTANCE") else
+            declaringClass?.declaredFields?.singleOrNull { it.name == simpleName && it.type == this }
+        require(ExposedTable::class.java.isAssignableFrom(this) &&
+            field != null && Modifier.isStatic(field.modifiers) && field.type == this
+        ) { "$name implements SchemaTable and must be a Kotlin object that extends Exposed Table" }
+        return field.apply { isAccessible = true }.get(null) as ExposedTable
+    }
+
     private fun Class<*>.instantiateTable(): Any =
         when {
             isKotlinObject() -> getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)

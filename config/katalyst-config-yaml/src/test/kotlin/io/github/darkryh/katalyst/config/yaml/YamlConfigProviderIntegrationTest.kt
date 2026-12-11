@@ -12,7 +12,7 @@ class YamlConfigurationSourceIntegrationTest {
             profileLoader = YamlProfileLoader(
                 profileEnvVar = "KTL_PROFILE_TEST",
                 baseConfigFile = "application.yaml",
-                environmentReader = { "test" }
+                environmentReader = { name -> "test".takeIf { name == "KTL_PROFILE_TEST" } }
             )
         )
 

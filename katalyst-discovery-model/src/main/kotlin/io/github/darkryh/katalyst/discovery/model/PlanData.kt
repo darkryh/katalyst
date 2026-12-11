@@ -22,6 +22,8 @@ data class PlanData(
     val mainClass: String? = null,
     /** A test plan carries coverage facts and must be linked for the selected test roots. */
     val testPlan: Boolean = false,
+    /** Entries in [tables] that carry only the schema marker. */
+    val schemaOnlyTables: Set<String> = emptySet(),
 )
 
 data class PlanComponent(
@@ -62,7 +64,8 @@ data class PlanRoute(
 
 /** Compact startup descriptor. The human/IDE-readable graph is generated separately. */
 object PlanFormat {
-    const val VERSION = 7
+    const val VERSION = 8
+    private const val VERSION_WITHOUT_SCHEMA_ONLY_TABLES = 7
     private const val VERSION_WITHOUT_DEPENDENCY_LABELS = 6
     /** Version of the generated dispatch, helper and contributor contract consumed by this runtime. */
     const val GENERATED_ABI = 1
@@ -142,6 +145,7 @@ object PlanFormat {
             write(value)
         }
         writeStrings(plan.classpath.dependencyLabels)
+        writeStrings(plan.schemaOnlyTables.sorted())
     }
 
     /** Decodes and validates a complete plan within fixed aggregate byte and record budgets. */
@@ -193,9 +197,11 @@ object PlanFormat {
             )
             val labeledPlan = if (version == VERSION_WITHOUT_DEPENDENCY_LABELS) plan else
                 plan.copy(classpath = classpath.copy(dependencyLabels = strings()))
+            val completePlan = if (version <= VERSION_WITHOUT_SCHEMA_ONLY_TABLES) labeledPlan else
+                labeledPlan.copy(schemaOnlyTables = strings().requireUnique("schema-only table"))
             bounded.complete()
-            validate(labeledPlan)
-            return labeledPlan
+            validate(completePlan)
+            return completePlan
         }
     }
 
@@ -224,7 +230,8 @@ object PlanFormat {
         require(if (plan.testPlan) order.isEmpty() else order == plan.components.filter { it.graph }.map { it.name }.toSet()) {
             "Plan registration order references different eager components"
         }
-        plan.tables.requireUnique("plan table")
+        val tables = plan.tables.requireUnique("plan table")
+        require(tables.containsAll(plan.schemaOnlyTables)) { "Schema-only tables must be present in the plan tables" }
         plan.configs.requireUnique("plan configuration")
         require(plan.configs.size == plan.configBinders.size) { "Plan configuration and binder counts differ" }
         plan.routes.map { Triple(it.owner, it.name, it.descriptor) }.requireUnique("plan route")

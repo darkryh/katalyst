@@ -19,6 +19,8 @@ internal object PluginConventions {
     const val COMPONENT = "io.github.darkryh.katalyst.core.component.Component"
     const val CRUD_REPOSITORY = "io.github.darkryh.katalyst.repositories.CrudRepository"
     const val TABLE = "io.github.darkryh.katalyst.core.persistence.Table"
+    const val SCHEMA_TABLE = "io.github.darkryh.katalyst.core.persistence.SchemaTable"
+    const val EXPOSED_TABLE = "org.jetbrains.exposed.v1.core.Table"
     const val EVENT_HANDLER = "io.github.darkryh.katalyst.events.EventHandler"
     const val KTOR_MODULE = "io.github.darkryh.katalyst.ktor.KtorModule"
     const val KATALYST_MIGRATION = "io.github.darkryh.katalyst.migrations.KatalystMigration"
@@ -36,6 +38,7 @@ internal object PluginConventions {
         COMPONENT,
         CRUD_REPOSITORY,
         TABLE,
+        SCHEMA_TABLE,
         EVENT_HANDLER,
         KTOR_MODULE,
         KATALYST_MIGRATION,

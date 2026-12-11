@@ -15,7 +15,8 @@ class PersistenceConventionPlugin : Plugin<Project> {
                 implementation(libs.library("hikari"))
                 implementation(libs.library("exposed-core"))
                 implementation(libs.library("exposed-dao"))
-                implementation(libs.library("exposed-jdbc"))
+                // DatabaseFactory exposes Exposed's Database as part of its public API.
+                add("api", libs.library("exposed-jdbc"))
                 implementation(libs.library("koin-core"))
                 implementation(libs.library("slf4j-api"))
 

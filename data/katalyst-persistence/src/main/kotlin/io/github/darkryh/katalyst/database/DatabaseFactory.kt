@@ -4,18 +4,12 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
-import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.database.DatabaseFactory.Companion.create
 import org.jetbrains.annotations.TestOnly
 import org.jetbrains.exposed.v1.core.DatabaseConfig as ExposedDatabaseConfig
 import org.jetbrains.exposed.v1.core.Schema
 import org.jetbrains.exposed.v1.core.Table
-import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
-import org.jetbrains.exposed.v1.core.vendors.currentDialect
-import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.Database
-import org.jetbrains.exposed.v1.jdbc.SchemaUtils
-import org.jetbrains.exposed.v1.jdbc.exists
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.vendors.currentDialectMetadata
@@ -28,45 +22,14 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Database factory for managing database connections with HikariCP connection pooling.
+ * An owned connection pool for standalone tests and tools.
  *
- * This factory creates and manages the database connection using HikariCP for
- * efficient connection pooling. It also handles schema initialization.
+ * Open a pool with [create] and close it when finished, typically with `use`.
+ * Inject [SqlExecutor] for raw SQL in application code. Katalyst owns the pool
+ * it creates during application startup and closes it during shutdown.
  *
- * **Features:**
- * - HikariCP connection pooling for optimal performance
- * - Automatic schema creation on startup
- * - Configurable connection pool settings
- * - Thread-safe connection management
- * - Proper resource cleanup via AutoCloseable
- *
- * **Example Usage:**
- * ```kotlin
- * val config = DatabaseConfig(
- *     url = "jdbc:postgresql://localhost:5432/katalyst",
- *     driver = "org.postgresql.Driver",
- *     username = "user",
- *     password = "pass"
- * )
- *
- * val factory = DatabaseFactory.create(
- *     config = config,
- *     tables = listOf(UsersTable, ProductsTable)
- * )
- *
- * // Use factory.database for queries
- * // Don't forget to close:
- * factory.close()
- * ```
- *
- * @property database The Exposed Database instance for running queries
- * @constructor Private constructor - use factory method [create] instead
- *
- * Framework-internal: applications inject [SqlExecutor] for raw SQL rather than this
- * pool/lifecycle/schema infrastructure. The Exposed [database] handle remains reachable
- * for advanced migration use. See [KatalystInternalApi].
+ * @property database The Exposed handle for explicit transactions such as `transaction(factory.database) { … }`.
  */
-@KatalystInternalApi
 class DatabaseFactory private constructor(
     val database: Database,
     private val dataSource: HikariDataSource,
@@ -101,23 +64,20 @@ class DatabaseFactory private constructor(
     }
 
     /** Checkout timeouts observed by this datasource. */
+    @KatalystInternalApi
     fun connectionTimeoutCount(): Long = connectionTimeouts.sum()
 
     companion object {
         private val liveFactories = java.util.concurrent.atomic.AtomicInteger()
 
         /** Number of open datasources created by DatabaseFactory in this process. */
+        @KatalystInternalApi
         fun liveDataSourceCount(): Int = liveFactories.get()
 
         private val logger = LoggerFactory.getLogger(DatabaseFactory::class.java)
 
         /**
-         * Creates a new DatabaseFactory with the given configuration.
-         *
-         * @param config The database configuration
-         * @return DatabaseFactory instance
-         * @throws IllegalArgumentException if config is invalid
-         * @throws Exception if database connection fails
+         * Opens a standalone pool with [config]. The caller owns the factory and must close it.
          */
         fun create(config: DatabaseConfig): DatabaseFactory {
             // Never log the raw JDBC URL: it can carry credentials (userinfo or
@@ -179,116 +139,45 @@ class DatabaseFactory private constructor(
         }
     }
 
+    /** Creates schemas for framework test fixtures. */
+    @KatalystInternalApi
     @TestOnly
-    fun createSchema(vararg schema : Schema, inBatch: Boolean = false) {
+    fun createSchema(vararg schema: Schema, inBatch: Boolean = false) {
         transaction(database) {
-            SchemaUtils.createSchema(*schema, inBatch = inBatch)
+            if (schema.isEmpty()) return@transaction
+            createMissingSchemas(schema.toSet(), inBatch)
+            commit()
+            currentDialectMetadata.resetSchemaCaches()
         }
     }
 
+    /** Creates tables for framework test fixtures. */
+    @KatalystInternalApi
     @TestOnly
-    fun createTable(vararg table : Table, inBatch: Boolean = false) {
+    fun createTable(vararg table: Table, inBatch: Boolean = false) {
         transaction(database) {
-            SchemaUtils.create(*table, inBatch = inBatch)
+            createMissingTables(table, inBatch)
+            commit()
+            currentDialectMetadata.resetCaches()
         }
     }
 
     /**
-     * Adds every column a [table] declares that the live table does not have yet, together with the
-     * indices those new columns are part of.
+     * Adds missing columns and their indexes to existing tables and commits the changes.
      *
-     * This is what makes "create what is missing" mean the same thing for a column as it does for a
-     * table. [SchemaUtils.create] only ever issues `CREATE TABLE IF NOT EXISTS`, so a table that
-     * already exists is skipped whole — a column added to the Kotlin [Table] afterwards never
-     * reaches the database, and the first query that selects it fails at runtime instead of at boot.
-     *
-     * **Additive by construction, not by filtering.** The diff is computed here — live column names
-     * from [currentDialectMetadata] against the ones the [Table] declares — and only genuinely
-     * absent columns are turned into DDL. A [Column]'s own `ddl` is always the `ALTER TABLE ... ADD`
-     * form, so nothing else can come out of this. That is deliberately NARROWER than Exposed's
-     * [SchemaUtils.addMissingColumnsStatements], which despite the name also emits `ALTER COLUMN`
-     * for an existing column whose type, nullability or default drifted, and drop/recreate pairs for
-     * foreign keys whose rules changed. Those are not "missing" anything: they rewrite a column that
-     * already holds data, they routinely fail outright (`ALTER COLUMN ... NOT NULL` against rows
-     * that are null), and deciding them is a migration's job. Katalyst reports them instead — that
-     * is what `CREATE_MISSING_AND_VALIDATE` is for — and never executes them at boot.
-     *
-     * The one failure this CAN produce is `ADD COLUMN x NOT NULL` with no default against a table
-     * that already has rows, which every database rejects. That is a genuine "your schema and your
-     * code disagree in a way only you can settle" and is surfaced as such by the caller.
-     *
-     * Tables that do not exist are filtered out first. Creating them is [createTable]'s job, and
-     * Exposed's metadata reader throws a bare `IllegalStateException` rather than returning nothing
-     * when asked for the columns of a table that is not there.
-     *
-     * Runs in its own transaction and commits, so callers see the new columns immediately (the
-     * dialect metadata cache is reset for the same reason). Statements are executed one at a time
-     * rather than as a JDBC batch: this only runs when something is genuinely missing, so the volume
-     * is tiny, and a failure then names the exact statement the database rejected.
-     *
-     * @return the statements that were executed; empty when the live schema already had every column.
+     * @return The executed SQL statements, or an empty list if no columns were added.
      */
     @KatalystInternalApi
     fun addMissingColumns(vararg table: Table): List<String> {
         if (table.isEmpty()) return emptyList()
         return transaction(database) {
-            // SQLite (and anything else without ALTER TABLE ADD COLUMN) cannot do this at all;
-            // emitting the DDL anyway would just trade a missing column for a boot failure.
-            if (!db.supportsAlterTableWithAddColumn) return@transaction emptyList()
-
-            val existingTables = StartupPhaseTimer.measure("schema-table-exists") { table.filter { it.exists() } }
-            if (existingTables.isEmpty()) return@transaction emptyList()
-
-            val liveColumns = StartupPhaseTimer.measure("schema-column-read") { liveColumnNames(existingTables) }
-            val statements = buildList {
-                existingTables.forEach { target ->
-                    val live = liveColumns[target].orEmpty()
-                    if (live.isEmpty()) return@forEach
-
-                    val missing = target.columns.filter { column ->
-                        live.none { it.equals(column.nameUnquoted(), ignoreCase = true) }
-                    }
-                    if (missing.isEmpty()) return@forEach
-
-                    missing.forEach { column -> addAll(column.ddl) }
-                    target.indices
-                        .filter { index -> index.columns.any { it in missing } }
-                        .forEach { index -> addAll(index.createStatement()) }
+            addMissingTableColumns(table).also { statements ->
+                if (statements.isNotEmpty()) {
+                    commit()
+                    currentDialectMetadata.resetCaches()
                 }
             }
-
-            if (statements.isNotEmpty()) {
-                statements.forEach { statement -> exec(statement) }
-                commit()
-                currentDialectMetadata.resetCaches()
-            }
-            statements
         }
-    }
-
-    /**
-     * The live column names of each of [tables], which must all exist.
-     *
-     * Exposed's `tableColumns` asks the driver for each table separately, one catalog round trip per
-     * table. On PostgreSQL a schema's columns are read with a single `getColumns` call instead, which
-     * returns exactly the same names for the tables that matter: the result is matched to each table
-     * by its exact name, and only the names are used. Every other database keeps Exposed's own
-     * per-table reader, and a schema holding a single table of ours is not worth a bulk read.
-     */
-    private fun JdbcTransaction.liveColumnNames(tables: List<Table>): Map<Table, List<String>> {
-        if (currentDialect !is PostgreSQLDialect) {
-            return currentDialectMetadata.tableColumns(*tables.toTypedArray())
-                .mapValues { (_, columns) -> columns.map { it.name } }
-        }
-        val jdbc = connection.connection as Connection
-        val identifiers = db.identifierManager
-        val schemaOf = { table: Table -> identifiers.inProperCase(table.schemaName ?: jdbc.schema.orEmpty()) }
-        val names = readPostgresColumnNames(jdbc, tables.mapTo(linkedSetOf(), schemaOf))
-        val result = HashMap<Table, List<String>>()
-        for (table in tables) {
-            result[table] = names[schemaOf(table) to table.nameInDatabaseCaseUnquoted()].orEmpty()
-        }
-        return result
     }
 
     /**
@@ -357,7 +246,7 @@ class DatabaseFactory private constructor(
     /**
      * Closes the database connection and shuts down the connection pool.
      *
-     * Should be called when the application shuts down to properly clean up resources.
+     * Call this when you finish using a pool you opened with [create].
      *
      * Two things are released, in this order:
      * 1. The Exposed registration. `Database.connect(dataSource)` put [database] into Exposed's
@@ -413,6 +302,7 @@ private val DEFAULT_QUIESCE_TIMEOUT: Duration = 2.seconds
 private val QUIESCE_POLL_INTERVAL: Duration = 25.milliseconds
 
 /** What [DatabaseFactory.quiesce] observed. */
+@KatalystInternalApi
 data class DatabaseQuiesceResult(
     val activeAtStart: Int,
     val activeAtEnd: Int,
@@ -420,6 +310,7 @@ data class DatabaseQuiesceResult(
     val drained: Boolean,
 )
 
+/** Point-in-time connection counts and the pool's closed state. */
 data class DatabasePoolSnapshot(
     val active: Int,
     val idle: Int,

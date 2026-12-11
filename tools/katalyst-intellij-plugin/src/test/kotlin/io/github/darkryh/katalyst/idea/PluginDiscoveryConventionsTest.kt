@@ -41,7 +41,11 @@ class PluginDiscoveryConventionsTest {
 
     @Test
     fun `marker interfaces match the canonical conventions`() {
-        assertEquals(collection("getMarkerInterfaces"), PluginConventions.markerInterfaces.toSet())
+        val canonical = collection("getMarkerInterfaces")
+        // The pinned published contract predates SchemaTable. A composite build uses the current contract.
+        val expected = if (conventions.fields.any { it.name == "SCHEMA_TABLE" }) canonical
+            else canonical + PluginConventions.SCHEMA_TABLE
+        assertEquals(expected, PluginConventions.markerInterfaces.toSet())
     }
 
     @Test
@@ -65,6 +69,10 @@ class PluginDiscoveryConventionsTest {
         assertEquals(const("COMPONENT"), PluginConventions.COMPONENT)
         assertEquals(const("CRUD_REPOSITORY"), PluginConventions.CRUD_REPOSITORY)
         assertEquals(const("TABLE"), PluginConventions.TABLE)
+        conventions.fields.firstOrNull { it.name == "SCHEMA_TABLE" }?.let {
+            assertEquals(it.get(null), PluginConventions.SCHEMA_TABLE)
+        }
+        assertEquals(const("EXPOSED_TABLE"), PluginConventions.EXPOSED_TABLE)
         assertEquals(const("EVENT_HANDLER"), PluginConventions.EVENT_HANDLER)
         assertEquals(const("KTOR_MODULE"), PluginConventions.KTOR_MODULE)
         assertEquals(const("KATALYST_MIGRATION"), PluginConventions.KATALYST_MIGRATION)

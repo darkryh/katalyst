@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
 
 /** The kind of Katalyst entrypoint a PSI declaration represents. Drives gutter icons + tooltips. */
 internal enum class EntrypointKind(val label: String) {
@@ -46,7 +47,11 @@ internal object KatalystPsi {
         if (klass.isAbstractOrInterface()) return null
         val light: PsiClass = runCatching { klass.toLightClass() }.getOrNull() ?: return null
         PluginConventions.markerInterfaces.firstOrNull { fqn ->
-            runCatching { InheritanceUtil.isInheritor(light, fqn) }.getOrDefault(false)
+            runCatching {
+                InheritanceUtil.isInheritor(light, fqn) && (fqn != PluginConventions.SCHEMA_TABLE ||
+                    (klass is KtObjectDeclaration && !klass.isObjectLiteral() &&
+                        InheritanceUtil.isInheritor(light, PluginConventions.EXPOSED_TABLE)))
+            }.getOrDefault(false)
         }?.let { return markerKind(it) }
         // Annotation-driven entrypoints (e.g. an @ConfigPrefix config class with no marker interface).
         PluginConventions.markerAnnotations.firstOrNull { fqn ->
@@ -104,7 +109,7 @@ internal object KatalystPsi {
     private fun markerKind(markerFqn: String): EntrypointKind = when (markerFqn) {
         PluginConventions.SERVICE -> EntrypointKind.SERVICE
         PluginConventions.CRUD_REPOSITORY -> EntrypointKind.REPOSITORY
-        PluginConventions.TABLE -> EntrypointKind.TABLE
+        PluginConventions.TABLE, PluginConventions.SCHEMA_TABLE -> EntrypointKind.TABLE
         PluginConventions.EVENT_HANDLER -> EntrypointKind.EVENT_HANDLER
         PluginConventions.KATALYST_MIGRATION -> EntrypointKind.MIGRATION
         PluginConventions.APPLICATION_INITIALIZER,

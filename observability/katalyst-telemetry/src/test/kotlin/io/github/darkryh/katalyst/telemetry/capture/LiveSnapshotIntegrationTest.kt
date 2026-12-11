@@ -260,7 +260,7 @@ class LiveSnapshotIntegrationTest {
 internal fun inventoryConfiguration() = YamlConfigurationSource(
     YamlProfileLoader(
         baseConfigFile = "telemetry-test.yaml",
-        environmentReader = { "telemetry-test" },
+        environmentReader = { name -> "telemetry-test".takeIf { name == "KATALYST_PROFILE" } },
         propertyReader = { null },
     ),
     EnvironmentVariableSubstitutor(envProvider = { key ->

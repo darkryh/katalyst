@@ -1,6 +1,6 @@
 # Persistence
 
-Katalyst's persistence layer (`katalyst-persistence`) wraps Exposed 1.3.x and HikariCP. You
+Katalyst's persistence layer (`katalyst-persistence`) wraps Exposed 1.6.1 and HikariCP. You
 define tables and repositories; Katalyst manages the connection pool, discovers your types,
 and injects repositories. This page documents the public surface. For a task walkthrough, see
 [Define tables and repositories](../how-to/define-tables-and-repositories.md).
@@ -170,21 +170,102 @@ Behavior:
 - Outside a transaction, runs with pooled connections and commit/rollback handling.
 - Wraps low-level failures in `SqlExecutionException`.
 
-## DatabaseFactory
+## Startup schema policies
 
-Manages the Exposed `Database` instance, the HikariCP pool, lifecycle, and the schema policy.
-Injected automatically; accessible in migrations and advanced scenarios.
+Katalyst applies the schema policy after startup migrations to discovered mapped tables and
+[schema-only tables](#schema-only-tables).
+
+- `schema { createMissing() }` creates missing schemas, tables, and columns. It also creates
+  indexes for new tables and indexes that cover newly added columns. Use this for local tests
+  and disposable databases. Pass `createMissingColumns = false` for table-only creation.
+- `schema { createMissingAndValidate(failOnPendingStatements = false) }` applies the same
+  additive DDL and warns about remaining drift. Use it for long-lived development databases.
+- `schema { validateOnStartup() }` reports missing and changed objects and fails startup when
+  either requires migration SQL. This is the default and is recommended for CI and production
+  after applying migrations.
+- `schema { none() }` skips startup schema management for all tables.
+
+Validation classifies differences using the model and the metadata available from the dialect
+and its driver.
+
+- **Missing** includes mapped tables, columns, indexes, foreign keys, primary keys, named
+  CHECK constraints, and sequences the database lacks. PostgreSQL serial and identity columns
+  are matched to the sequence owned by the column when available.
+- **Changed** includes supported differences in column type, size or scale, nullability,
+  database default, auto-increment, casing, and comments. Defaults on columns marked
+  `databaseGenerated()` are ignored. Validation also compares foreign-key targets and rules,
+  and supported differences in the keys and uniqueness of a named index.
+- **Extra** includes database columns, indexes, and constraints on managed tables that the model
+  does not describe, plus unmapped sequences in their schemas. PostgreSQL sequences owned by
+  tables outside the model are excluded. Extras are ignored for drift and are never emitted as
+  migration SQL. Katalyst logs one INFO line with their count and their qualified names at DEBUG.
+
+The startup warning or failure lists up to 50 SQL statements for missing and changed objects
+and qualifies the SQL for schema-qualified tables. Enable DEBUG for
+`io.github.darkryh.katalyst.di.config.SchemaDrift` to see the full list. Named CHECK constraints
+are compared by name, so changing a CHECK expression while keeping its name is undetected.
+Validation also skips unmapped tables, changes to existing primary keys or sequence settings,
+name-only changes to equivalent ordinary indexes, and the contents of index predicates and
+expressions.
+
+### Schema-only tables
+
+Implement `SchemaTable` on an Exposed table object when you use the Exposed DSL directly.
 
 ```kotlin
-class MyMigration(private val databaseFactory: DatabaseFactory) : KatalystMigration {
-    override val id = "001_fix"
-    override fun up() {
-        transaction(databaseFactory.database) { exec("SELECT 1") }
-    }
+import io.github.darkryh.katalyst.core.persistence.SchemaTable
+import org.jetbrains.exposed.v1.core.dao.id.UUIDTable
+
+object PublicationTable : UUIDTable("publishing_service.publication"), SchemaTable {
+    val title = varchar("title", 200)
 }
 ```
 
-`DatabasePoolSnapshot` exposes pool metrics for monitoring.
+Put the object under a package passed to `scanPackages` in the application or `scan` in
+`katalystTestEnvironment`. The AOT linker discovers it with the mapped tables, and the selected
+schema policy creates or validates both kinds together. Foreign keys between them are created
+in dependency order. `none()` skips schema management for both. Schema-only tables have no entity
+mapping or repository. Plain Exposed tables without either Katalyst table marker stay outside
+discovery.
+
+Before marking a table that already exists in a database, make its Kotlin definition match the
+live table (types, nullability, defaults); otherwise the validating schema policies report it as
+changed on first boot.
+
+Tables that depend on an optional database capability (for example an extension that may be
+missing) should not be marked; create their prerequisites in a migration, which runs before the
+schema policy.
+
+Keep SQL-only objects such as partial indexes, `DESC` indexes, and triggers in raw SQL. Use a
+migration if it also owns the table, or an idempotent `StartupHook` for SQL objects that depend on
+a table created by the schema policy. Drift validation ignores these unmanaged objects and
+reports unmapped indexes as extras. For SQL objects a table needs before it can be created,
+see [Database prerequisites](migrations.md#database-prerequisites-extensions-types).
+
+## DatabaseFactory
+
+`DatabaseFactory` owns a connection pool. Use `DatabaseFactory.create(config)` for standalone
+tests and tools, and inject `SqlExecutor` for raw SQL in application code. The container also
+provides the framework-owned factory when a migration needs its Exposed handle.
+
+```kotlin
+DatabaseFactory.create(config).use { factory ->
+    transaction(factory.database) { exec("SELECT 1") }
+}
+```
+
+| Public member | Purpose |
+|---------------|---------|
+| `create(config: DatabaseConfig)` | Open a standalone pool that the caller owns. |
+| `database` | Get the Exposed handle for explicit transactions. |
+| `createSqlExecutor()` | Get a managed `SqlExecutor` backed by this factory's pool. |
+| `poolSnapshot()` | Read the current connection counts and closed state as a `DatabasePoolSnapshot`. |
+| `close()` | Release the caller-owned pool and its Exposed registration. |
+
+`@KatalystInternalApi` marks the framework's dedicated connection (`openDedicatedConnection`),
+schema helpers (`createSchema`, `createTable`, `addMissingColumns`), shutdown drain (`quiesce`
+and `DatabaseQuiesceResult`), and counters (`connectionTimeoutCount`, `liveDataSourceCount`).
+For schema changes in a standalone fixture, use Exposed `SchemaUtils` inside a transaction.
 
 ## DatabaseConfig
 

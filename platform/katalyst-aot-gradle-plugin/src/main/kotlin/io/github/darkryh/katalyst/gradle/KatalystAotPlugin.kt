@@ -76,7 +76,6 @@ private fun companionsOf(target: Project, name: String, classpath: FileCollectio
     val configuration = target.configurations.maybeCreate(name).apply {
         isCanBeConsumed = false
         isCanBeResolved = true
-        isVisible = false
         description = "Build-side AOT companions of the optional modules on the linked classpath."
         attributes.attribute(Usage.USAGE_ATTRIBUTE, target.objects.named(Usage::class.java, Usage.JAVA_RUNTIME))
         dependencies.addAllLater(companions.map { coordinates -> coordinates.map { target.dependencies.create(it) } })
@@ -134,7 +133,7 @@ private fun wireApplication(target: Project, extension: KatalystAotExtension, st
         jar.doLast(QualifyThinArchive(runtimeFiles, planFile, target.layout.buildDirectory.dir("katalyst/qualify/main").get().asFile))
     }
 
-    // `run` keeps whatever classpath it has; it must be exactly the layout the plan was linked against.
+    // The linked entries must remain in order; optional resource directories can be added anywhere.
     target.tasks.named("run", JavaExec::class.java).configure { run ->
         run.jvmArgumentProviders.add(LaunchJvmArguments(launchJvmOptions(extension, run.javaLauncher)))
         run.doFirst(RequireLinkedJvm(link.flatMap { it.javaVersion }, "run"))
@@ -378,8 +377,14 @@ private fun attachClasspathPlan(
 
     // Keep the launch and linker in the same order. The only plan on the launch classpath is this task's plan.
     val classpath = target.files(plan.flatMap { it.planDirectory }) + wiring.ownEntries + wiring.dependencies
-    if (task is Test) task.classpath = classpath else (task as JavaExec).classpath = classpath
-    task.doFirst(RequireClasspathPlanLayout(classpath))
+    if (task is Test) {
+        task.classpath = classpath
+        task.doFirst(RequireClasspathPlanLayout(classpath))
+    } else {
+        (task as JavaExec).classpath = classpath
+        task.doFirst(RequireLinkedLayout(classpath, task.path))
+        task.doFirst(RejectAmbiguousPlans(state.knownPlans, task.path))
+    }
 }
 
 internal val Task.linkableClasspath: FileCollection

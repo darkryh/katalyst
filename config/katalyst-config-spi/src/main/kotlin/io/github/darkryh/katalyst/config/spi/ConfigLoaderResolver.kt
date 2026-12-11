@@ -32,7 +32,13 @@ object ConfigLoaderResolver {
         formatHint: ConfigFormat? = null
     ): List<String> {
         val format = formatHint ?: ConfigFormat.YAML
-        val profileAware = loaders.firstOrNull { it is ProfileAwareConfigLoader && it.supports(format) } as? ProfileAwareConfigLoader
-        return profileAware?.resolveProfiledPaths(baseName) ?: listOf("$baseName.${format.id}")
+        return profileAwareLoader(format)?.resolveProfiledPaths(baseName) ?: listOf("$baseName.${format.id}")
     }
+
+    /** Resolves external configuration values for a format, defaulting to YAML. */
+    fun externalOverrides(baseName: String = "application", formatHint: ConfigFormat? = null): Map<String, String> =
+        profileAwareLoader(formatHint ?: ConfigFormat.YAML)?.externalOverrides(baseName).orEmpty()
+
+    private fun profileAwareLoader(format: ConfigFormat): ProfileAwareConfigLoader? =
+        loaders.filterIsInstance<ProfileAwareConfigLoader>().firstOrNull { it.supports(format) }
 }

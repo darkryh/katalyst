@@ -62,11 +62,11 @@ internal class ServerConfigurationResolver(
     }
 
     private fun buildCliProvider(): ConfigProvider? {
+        val args = bootstrapArgs.ktorArgs
+        if (args.isEmpty() && !bootstrapArgs.forceCliConfig) return null
+        val augmented = KatalystCommandLineConfig.augmentWithProfile(args)
         return runCatching {
-            if (bootstrapArgs.ktorArgs.isEmpty()) {
-                return@runCatching null
-            }
-            val cliConfig = CommandLineConfig(bootstrapArgs.ktorArgs)
+            val cliConfig = CommandLineConfig(augmented)
             ApplicationConfigProvider(cliConfig.rootConfig.environment.config)
         }.onFailure { error ->
             logger.debug("Could not parse CLI args for server configuration: {}", error.message)

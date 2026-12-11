@@ -110,7 +110,10 @@ links plans for the modules' own `Test` tasks with `KatalystAotCli`.
 | Member | Purpose |
 |--------|---------|
 | `get<T>()` | Resolve a bean by type. |
+| `database` | Get the environment-owned Exposed `Database` for `transaction(env.database) { … }`. |
 | `close()` | Tear down the container (call in `@AfterTest`). |
+
+Use `env.get<SqlExecutor>()` for raw SQL. See [Reaching the database in tests](../how-to/test-applications.md#reaching-the-database-in-tests).
 
 `close()` closes every `AutoCloseable` bean in the container, override modules included — the same
 contract production has (see [Bean lifecycle at shutdown](di-auto-wiring.md#bean-lifecycle-at-shutdown)).

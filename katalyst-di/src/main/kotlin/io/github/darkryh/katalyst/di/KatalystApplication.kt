@@ -175,11 +175,10 @@ class KatalystApplicationBuilder(
     }
 
     /**
-     * Configure how Katalyst handles discovered database tables during boot.
+     * Configure how Katalyst handles discovered and explicitly included database tables during boot.
      *
-     * Reflection-based table discovery still happens through [scanPackages].
-     * This block controls whether boot creates missing tables, validates the
-     * schema, or leaves schema management entirely to migrations/operations.
+     * [scanPackages] selects Katalyst tables and Exposed objects that implement
+     * [io.github.darkryh.katalyst.core.persistence.SchemaTable].
      */
     fun schema(configure: SchemaManagementBuilder.() -> Unit): KatalystApplicationBuilder {
         schemaManagement = SchemaManagementBuilder().apply(configure).build()

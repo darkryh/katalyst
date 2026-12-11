@@ -42,7 +42,13 @@ internal object GraphExport {
                 for (type in plan.configs) {
                     add(node(type, "CONFIG_LOADER", "ANNOTATED_MARKER", "Automatic config binding", source(type)))
                 }
-                for (type in plan.tables) add(node(type, "TABLE", "DUAL_BOUND_TABLE", Names.EXPOSED_TABLE, source(type)))
+                for (type in plan.tables) {
+                    add(if (type in plan.schemaOnlyTables) {
+                        node(type, "TABLE", "IMPLEMENTS_MARKER", Names.SCHEMA_TABLE, source(type))
+                    } else {
+                        node(type, "TABLE", "DUAL_BOUND_TABLE", Names.EXPOSED_TABLE, source(type))
+                    })
+                }
                 for (route in plan.routes) add(node(
                     route.owner + "#" + route.name, "ROUTE", "CALLS_ROUTING_DSL", "Calls Katalyst routing DSL",
                     source(route.owner) + mapOf("owner" to route.owner, "descriptor" to route.descriptor, "installOrder" to route.order.toString(),

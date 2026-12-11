@@ -12,6 +12,8 @@ dependencies {
 
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.h2)
+    testImplementation(libs.testcontainers.postgresql)
+    testRuntimeOnly(libs.postgresql)
     // Captures log output so tests can assert the migrations feature never fails silently.
     testImplementation(libs.logback)
 }

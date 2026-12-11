@@ -15,6 +15,7 @@ object BootstrapInventory {
         val providedTypes: Int,
         val beanCount: Int,
         val tableCount: Int,
+        val schemaOnlyTableCount: Int,
         val instantiationOrder: List<String>,
         val features: List<String>,
         val categories: Map<String, Int>,
@@ -65,9 +66,13 @@ object BootstrapInventory {
             ?.takeIf(String::isNotBlank)
     }
 
-    internal fun record(data: PlanData, modules: List<KatalystBeanModule>, features: List<String>) {
+    internal fun record(
+        data: PlanData,
+        modules: List<KatalystBeanModule>,
+        features: List<String>,
+    ) {
         val definitions = modules.flatMap { it.definitions }
-        val planned = data.components.map { it.name } + data.tables + data.configs
+        val planned = data.components.map { it.name } + (data.tables - data.schemaOnlyTables) + data.configs
         val beans = definitions.map { it.type.java.name to it.qualifier } + planned.map { it to null }
         val deferred = io.github.darkryh.katalyst.di.extension.ExtensionPoints.all
             .filter { it.registrationPhase == io.github.darkryh.katalyst.di.extension.RegistrationPhase.AFTER_COMPONENTS }
@@ -79,6 +84,7 @@ object BootstrapInventory {
             providedTypes = definitions.map { it.type }.distinct().size,
             beanCount = beans.distinct().size,
             tableCount = data.tables.size,
+            schemaOnlyTableCount = data.schemaOnlyTables.size,
             instantiationOrder = data.order + deferred,
             features = features,
             categories = data.categories.mapValues { it.value.size },

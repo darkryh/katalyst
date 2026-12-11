@@ -131,9 +131,16 @@ default settings.
   For direct launches, you can put resource-only directories before or after the JAR on the
   classpath. They must contain no `.class` files or entries under `META-INF/katalyst/`.
   On Unix, for example, use `java -cp config:app-all.jar com.example.MainKt` to load an
-  external `application.yaml` ahead of the bundled one.
-- **`run`** keeps its classpath, which must equal the linked layout; entries added by other
-  plugins are rejected with their paths. It must launch on the toolchain the plan was linked for.
+  external `application.yaml` ahead of the bundled one. To keep secrets out of the classpath
+  entirely, prefer `KATALYST_CONFIG_DIR`; see
+  [Profiles and external YAML](configuration.md#profiles-and-external-yaml).
+- **`run`** keeps every linked classpath entry in its original order. You can add resource-only
+  directories anywhere with `tasks.named<JavaExec>("run") { classpath += files("config-local") }`.
+  Absent directories are skipped. Missing JAR entries fail the task. Existing extras must
+  contain no `.class` files or `META-INF/katalyst`
+  metadata. Use the filesystem configuration directory (`katalyst.config.dir` or
+  `KATALYST_CONFIG_DIR`) to load local secrets. The JVM must match the toolchain the plan was
+  linked for.
 
 The `-XX:+UseCompactObjectHeaders` and `--enable-native-access=ALL-UNNAMED` options added
 by `run` and the installed start scripts are optional for direct JAR launches.
@@ -211,6 +218,7 @@ Use `link(...)` for a tool or seeder that boots with `katalystTestEnvironment`. 
 application and library modules and links a test-style plan from the JavaExec task's classpath.
 Register the task and call `link` during build script evaluation. Use a test source set's
 runtime classpath directly to select the unlinked variant of any application dependencies.
+After linking, the JavaExec task accepts the same extra resource directories as `run`.
 
 ```kotlin
 val seed by tasks.registering(JavaExec::class) {

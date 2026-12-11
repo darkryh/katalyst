@@ -7,6 +7,7 @@ import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.database.DatabaseFactory
 import io.github.darkryh.katalyst.di.config.KatalystDIOptions
 import io.github.darkryh.katalyst.di.config.bootstrapKatalystContainer
+import io.github.darkryh.katalyst.di.config.SchemaManagementBuilder
 import io.github.darkryh.katalyst.di.config.SchemaManagementOptions
 import io.github.darkryh.katalyst.di.config.SchemaPolicy
 import io.github.darkryh.katalyst.di.config.ServerConfiguration
@@ -21,6 +22,7 @@ import io.github.darkryh.katalyst.events.EventHandler
 import io.github.darkryh.katalyst.ktor.KtorModule
 import io.github.darkryh.katalyst.testing.core.config.FakeConfigProvider
 import io.github.darkryh.katalyst.testing.core.events.EventProbe
+import org.jetbrains.exposed.v1.jdbc.Database
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import kotlin.reflect.KClass
@@ -38,6 +40,12 @@ class KatalystTestEnvironment internal constructor(
     val discoveredKtorModules: List<KtorModule>,
     private val shutdownHook: () -> Unit
 ) : AutoCloseable {
+
+    /**
+     * The environment's Exposed [Database] for `transaction(env.database) { … }`.
+     * The environment owns the pool and closes it when the environment closes.
+     */
+    val database: Database get() = get<DatabaseFactory>().database
 
     override fun close() {
         shutdownHook.invoke()
@@ -117,6 +125,11 @@ class KatalystTestEnvironmentBuilder {
             failOnPendingStatements = failOnPendingStatements,
             createMissingColumns = createMissingColumns,
         )
+    }
+
+    /** Configure schema management for the tables discovered in this environment. */
+    fun schema(configure: SchemaManagementBuilder.() -> Unit) = apply {
+        schemaManagement = SchemaManagementBuilder().apply(configure).build()
     }
 
     /**

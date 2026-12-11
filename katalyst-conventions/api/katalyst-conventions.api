@@ -19,6 +19,7 @@ public final class io/github/darkryh/katalyst/conventions/KatalystConventions {
 	public static final field KTOR_MODULE Ljava/lang/String;
 	public static final field KTOR_ROUTE Ljava/lang/String;
 	public static final field SCHEDULER_JOB_HANDLE Ljava/lang/String;
+	public static final field SCHEMA_TABLE Ljava/lang/String;
 	public static final field SERVICE Ljava/lang/String;
 	public static final field TABLE Ljava/lang/String;
 	public final fun getDslMethodNames ()Ljava/util/Set;

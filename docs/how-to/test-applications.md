@@ -11,7 +11,7 @@ declare for the main dependencies, so add the BOM to the test configuration too 
 starter's version:
 
 ```kotlin
-testImplementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta07"))
+testImplementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta08"))
 testImplementation("io.github.darkryh.katalyst:katalyst-starter-test")
 ```
 
@@ -60,6 +60,38 @@ class AuthServiceIntegrationTest {
 The environment installs the same optional features as production — `ConfigProvider`, events,
 migrations, scheduler, and WebSockets (when on the classpath) — so calls like
 `requireScheduler()` behave identically.
+
+### Reaching the database in tests
+
+Resolve `env.get<SqlExecutor>()` for raw SQL against the environment's database. Use
+`env.database` to pass its Exposed handle to an explicit `transaction`. The environment
+owns the pool and closes it at teardown.
+
+```kotlin
+import io.github.darkryh.katalyst.database.SqlExecutor
+import io.github.darkryh.katalyst.testing.core.katalystTest
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class DatabaseIntegrationTest {
+    @Test
+    fun `reads a row written through Exposed`() = katalystTest(configure = {}) {
+        val env = this
+        transaction(env.database) {
+            exec("CREATE TABLE messages (body VARCHAR(32) NOT NULL)")
+            exec("INSERT INTO messages VALUES ('hello')")
+        }
+
+        val body = env.get<SqlExecutor>().queryOne("SELECT body FROM messages") { it.getString(1) }
+        assertEquals("hello", body)
+    }
+}
+```
+
+For a standalone repository test or tool that does not boot Katalyst, open and close your
+own pool with `DatabaseFactory.create(config).use { factory -> … }`. Use `factory.database`
+for Exposed or `factory.createSqlExecutor()` for raw SQL. See the [persistence reference](../reference/persistence.md#databasefactory).
 
 ### Reuse an environment and start concurrent calls
 

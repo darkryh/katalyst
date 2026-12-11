@@ -2,8 +2,10 @@ package io.github.darkryh.katalyst.testing.core
 
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.database.DatabaseFactory
+import io.github.darkryh.katalyst.database.SqlExecutor
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.test.Test
@@ -17,6 +19,22 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
 class KatalystTestsTest {
+    @Test
+    fun `environment database and SQL executor see the same H2 data`() {
+        katalystTest(configure = { disableDefaultFeatures() }) {
+            val env = this
+            transaction(env.database) {
+                exec("CREATE TABLE test_messages (message VARCHAR(32) NOT NULL)")
+                exec("INSERT INTO test_messages (message) VALUES ('from Exposed')")
+            }
+
+            val message = env.get<SqlExecutor>().queryOne("SELECT message FROM test_messages") {
+                it.getString(1)
+            }
+            assertEquals("from Exposed", message)
+        }
+    }
+
     @Test
     fun `katalystTest closes the environment when the test block throws`() {
         val failure = IllegalStateException("test block failed")

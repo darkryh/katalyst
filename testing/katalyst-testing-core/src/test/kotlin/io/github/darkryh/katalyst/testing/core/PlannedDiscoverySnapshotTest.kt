@@ -14,7 +14,7 @@ class PlannedDiscoverySnapshotTest {
         val base = "io.github.darkryh.katalyst.testing.core"
         val fixtures = listOf(
             "lifecyclehooks", "brokenhook", "migrations", "secondarytypes.appa", "secondarytypes.appb",
-            "schemapolicy", "wellknownproperties", "schedulerboot", "configfixtures", "eventhandlers",
+            "schemapolicy", "schemafixtures.h2child", "wellknownproperties", "schedulerboot", "configfixtures", "eventhandlers",
         )
         assertPlannedDiscovery("feature-discovery", fixtures.joinToString(separator = "") {
             PlannedDiscoverySnapshot.capture("$base.$it")

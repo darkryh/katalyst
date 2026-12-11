@@ -30,7 +30,7 @@ object DiscoveryRules {
     val baseClassOrder = listOf("services", "components", "repositories", "event handlers", "ktor modules", "migrations",
         "startup hooks", "ready hooks", "shutdown hooks")
 
-    private val reservedAliases = categories.mapTo(hashSetOf("java.lang.Object", Names.TABLE)) { it.marker }
+    private val reservedAliases = categories.mapTo(hashSetOf("java.lang.Object", Names.TABLE, Names.SCHEMA_TABLE)) { it.marker }
     private val reservedAnalyzerAliases = setOf("java.lang.Object", Names.COMPONENT, Names.SERVICE,
         Names.CRUD_REPOSITORY, "java.lang.Comparable", "kotlinx.serialization.Serializable")
 

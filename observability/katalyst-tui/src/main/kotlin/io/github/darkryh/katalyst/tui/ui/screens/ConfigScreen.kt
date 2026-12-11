@@ -71,8 +71,10 @@ fun ConfigScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () 
         }
 
         val body = subBodyRows() - alertRows
-        val showContext = body >= 15
-        val visible = (body - 2 - (if (showContext) CONTEXT_ROWS else 0)).coerceIn(3, 14)
+        val showFilesSeparately = config.filesLoaded.keys.any { it.startsWith("file:") }
+        val additionalFileRows = if (showFilesSeparately) config.filesLoaded.size - 1 else 0
+        val showContext = body >= 15 + additionalFileRows
+        val visible = (body - 2 - (if (showContext) CONTEXT_ROWS + additionalFileRows else 0)).coerceIn(3, 14)
 
         val tableState = rememberFilterTableState<ConfigEntry>()
         FilterableTable(
@@ -95,12 +97,18 @@ fun ConfigScreen(snapshot: TelemetrySnapshot?, theme: DispatchTheme, onBack: () 
                     if (entry.masked) theme.warning else theme.accent,
                 )
                 FieldLine("source", entry.provenance ?: "unknown", theme)
-                FieldLine(
-                    "files",
-                    config.filesLoaded.entries.joinToString(" · ") { "${it.key} ${if (it.value) "✓" else "✗"}" }
-                        .ifEmpty { "No config files" },
-                    theme,
-                )
+                if (showFilesSeparately) {
+                    config.filesLoaded.entries.forEachIndexed { index, (file, loaded) ->
+                        FieldLine(if (index == 0) "files" else "", "${if (loaded) "✓" else "✗"} $file", theme)
+                    }
+                } else {
+                    FieldLine(
+                        "files",
+                        config.filesLoaded.entries.joinToString(" · ") { "${it.key} ${if (it.value) "✓" else "✗"}" }
+                            .ifEmpty { "No config files" },
+                        theme,
+                    )
+                }
                 FieldLine(
                     "env ledger",
                     "${config.envLedger.count { it.outcome == EnvOutcome.FROM_ENV }} from env · " +

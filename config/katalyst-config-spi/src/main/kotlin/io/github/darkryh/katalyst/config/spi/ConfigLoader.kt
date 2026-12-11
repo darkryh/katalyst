@@ -31,4 +31,7 @@ interface ProfileAwareConfigLoader : ConfigLoader {
      * Typically returns [base, base-profile] when profile is set.
      */
     fun resolveProfiledPaths(baseName: String = defaultBaseName()): List<String>
+
+    /** Returns flattened Ktor config values for an active external configuration. */
+    fun externalOverrides(baseName: String = defaultBaseName()): Map<String, String> = emptyMap()
 }

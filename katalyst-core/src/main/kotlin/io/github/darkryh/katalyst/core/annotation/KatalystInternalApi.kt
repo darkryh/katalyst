@@ -9,6 +9,12 @@ package io.github.darkryh.katalyst.core.annotation
  * and they are excluded from the committed `api/<module>.api` surface via the
  * binary-compatibility-validator `nonPublicMarkers` configuration.
  */
+@RequiresOptIn(
+    level = RequiresOptIn.Level.WARNING,
+    message = "This API is internal to the Katalyst framework and may change without notice. " +
+        "Use the documented public API where available, such as SqlExecutor for application SQL " +
+        "or DatabaseFactory.create for standalone database access.",
+)
 @Retention(AnnotationRetention.BINARY)
 @Target(
     AnnotationTarget.CLASS,

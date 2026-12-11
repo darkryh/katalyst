@@ -11,13 +11,12 @@ import io.github.darkryh.katalyst.discovery.model.PlanData
 import io.github.darkryh.katalyst.discovery.model.PlanRoute
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.discovery.model.PlanRelink
+import io.github.darkryh.katalyst.discovery.model.ResourceOverlay
 import io.github.darkryh.katalyst.discovery.model.ViewIndex
 import org.slf4j.LoggerFactory
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.File
-import java.nio.file.FileVisitOption
-import java.nio.file.Files
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import kotlin.reflect.KClass
@@ -200,17 +199,9 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
         }
 
         private fun verifyResourceOverlay(entry: File) {
+            val forbidden = ResourceOverlay.offendingPath(entry) ?: return
             val hint = "Fat archive classpath extras must be resource-only directories"
-            check(entry.isDirectory) { "$hint: $entry" }
-            val root = entry.toPath()
-            Files.walk(root, FileVisitOption.FOLLOW_LINKS).use { paths ->
-                val forbidden = paths.filter { path ->
-                    val relative = root.relativize(path).toString().replace(File.separatorChar, '/')
-                    relative.equals("META-INF/katalyst", ignoreCase = true) ||
-                        (relative.endsWith(".class", ignoreCase = true) && !Files.isDirectory(path))
-                }.findFirst()
-                check(forbidden.isEmpty) { "$hint: $entry contains ${forbidden.get()}" }
-            }
+            error(if (forbidden == entry) "$hint: $entry" else "$hint: $entry contains $forbidden")
         }
 
         /**

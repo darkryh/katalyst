@@ -1,12 +1,14 @@
 package io.github.darkryh.katalyst.di.config
 
+import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.core.dsl.KatalystDslMarker
 
 /**
- * Controls how Katalyst handles discovered database tables during bootstrap.
+ * Controls how Katalyst handles discovered tables during bootstrap.
  *
- * The default is fail-fast validation. Local/test apps that need automatic
- * schema creation should explicitly choose [CREATE_MISSING].
+ * The default is fail-fast validation. Use [VALIDATE] in CI and production after migrations.
+ * Use [CREATE_MISSING_AND_VALIDATE] with warnings enabled for long-lived development databases,
+ * or [CREATE_MISSING] for local tests and disposable databases.
  */
 enum class SchemaPolicy {
     /**
@@ -15,58 +17,36 @@ enum class SchemaPolicy {
     NONE,
 
     /**
-     * Verify the database schema matches discovered tables and fail startup when
-     * Exposed reports pending migration statements.
+     * Report missing or changed schema objects and fail startup by default.
+     * Extra database objects are logged for information and never cause drift.
+     * Use this in CI and production after applying migrations.
      */
     VALIDATE,
 
     /**
-     * Create whatever is missing for the discovered tables — schemas, tables, **and columns**. This
-     * is most useful for local/test apps.
+     * Create missing schemas, tables, and columns for the managed tables. New tables include
+     * their indexes and constraints, and new columns include indexes that cover them. Existing
+     * columns keep their types and data. Use for local tests and disposable databases.
      *
-     * "Missing" means the same thing at every level, which is the whole point of the policy:
-     *  - a schema the tables declare and the database does not have is created;
-     *  - a table that does not exist is created;
-     *  - a column an existing table is missing is added (`ALTER TABLE ... ADD COLUMN`), along with
-     *    the constraints that column needs.
-     *
-     * Adding a column to a Kotlin `Table` after the first boot is the common case here: `CREATE
-     * TABLE IF NOT EXISTS` skips an existing table whole, so before this the new column silently
-     * never reached the database and only surfaced as a SQL error on the first query that selected
-     * it.
-     *
-     * Strictly additive. A column the database has and Kotlin does not is never dropped, and a
-     * column whose *type* drifted is never altered — neither can be done without risking data, so
-     * both are left to a real migration. Use [CREATE_MISSING_AND_VALIDATE] to be told about them
-     * instead of silently carrying on.
-     *
-     * Column creation is the one part that is switchable:
-     * [SchemaManagementOptions.createMissingColumns] defaults to `true` and can be set to `false`
-     * for table-only creation.
+     * Set [SchemaManagementOptions.createMissingColumns] to false for table-only creation.
      */
     CREATE_MISSING,
 
     /**
-     * Create missing schemas/tables/columns, then verify the result matches the discovered tables.
-     *
-     * Identical to [CREATE_MISSING] whenever creation could close the whole gap — a fresh database,
-     * or one that was only missing columns. The two diverge on drift that additive creation is not
-     * allowed to fix (a column dropped from the Kotlin definition, or one whose type changed): this
-     * policy reports the remaining pending statements and, like [VALIDATE], **fails startup** unless
-     * [SchemaManagementOptions.failOnPendingStatements] is set to false. It never executes the
-     * generated migration SQL.
+     * Apply [CREATE_MISSING], then validate the remaining missing or changed objects.
+     * Reports list up to 50 statements with the full list at DEBUG. For long-lived development
+     * databases, set [SchemaManagementOptions.failOnPendingStatements] to false to warn and continue.
      */
     CREATE_MISSING_AND_VALIDATE,
 }
 
 /**
- * Schema lifecycle options applied after component discovery has populated the
- * table registry.
+ * Schema lifecycle options applied after discovery and startup migrations.
  */
 data class SchemaManagementOptions(
     val policy: SchemaPolicy = SchemaPolicy.VALIDATE,
     /**
-     * Whether pending migration statements abort startup. Applies to both [SchemaPolicy.VALIDATE]
+     * Whether missing or changed objects abort startup. Applies to both [SchemaPolicy.VALIDATE]
      * and [SchemaPolicy.CREATE_MISSING_AND_VALIDATE]; set false to log a warning and continue.
      */
     val failOnPendingStatements: Boolean = true,
@@ -92,17 +72,22 @@ class SchemaManagementBuilder {
     private var failOnPendingStatements: Boolean = true
     private var createMissingColumns: Boolean = true
 
+    /** Skip schema management for every discovered table. */
     fun none() {
         policy = SchemaPolicy.NONE
     }
 
+    /**
+     * List migration SQL for missing or changed objects and fail if any remain. Extra objects are
+     * informational. Use this in CI and production after migrations. Pass false to warn and continue.
+     */
     fun validateOnStartup(failOnPendingStatements: Boolean = true) {
         policy = SchemaPolicy.VALIDATE
         this.failOnPendingStatements = failOnPendingStatements
     }
 
     /**
-     * Create every missing schema, table **and column** for the discovered tables. Strictly
+     * Create every missing schema, table **and column** for the managed tables. Strictly
      * additive: nothing is ever dropped or retyped. See [SchemaPolicy.CREATE_MISSING].
      *
      * @param createMissingColumns keep the default `true` to have a column added to a `Table` after
@@ -115,10 +100,9 @@ class SchemaManagementBuilder {
     }
 
     /**
-     * Create missing tables and columns, then fail startup if the schema still does not match the
-     * discovered tables — which happens on drift additive creation is not allowed to fix (a column
-     * the database has and Kotlin does not, or one whose type changed). Pass
-     * `failOnPendingStatements = false` to log a warning instead of aborting.
+     * Create missing schemas, tables and columns, then list migration SQL for remaining missing
+     * or changed objects. For long-lived development databases, pass `failOnPendingStatements = false` to
+     * warn and continue when drift remains.
      *
      * @param createMissingColumns keep the default `true` to add missing columns before validating;
      * pass `false` to have them REPORTED by the validation step rather than applied. See
@@ -133,7 +117,9 @@ class SchemaManagementBuilder {
         this.createMissingColumns = createMissingColumns
     }
 
-    internal fun build(): SchemaManagementOptions =
+    /** Build the schema options for application or test bootstrap. */
+    @KatalystInternalApi
+    fun build(): SchemaManagementOptions =
         SchemaManagementOptions(
             policy = policy,
             failOnPendingStatements = failOnPendingStatements,

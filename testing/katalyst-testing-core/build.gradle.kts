@@ -33,6 +33,7 @@ dependencies {
     // against the resulting schema.
     testImplementation(libs.exposed.core)
     testImplementation(libs.exposed.jdbc)
+    testRuntimeOnly(libs.postgresql)
     testImplementation(project(":katalyst-migrations"))
     // On the compile classpath (not just runtime) so BeanEngineContractTest can assert the
     // test double and the production Koin engine agree on lookup semantics.

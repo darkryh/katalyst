@@ -1,17 +1,18 @@
 package io.github.darkryh.katalyst.di.config
 
+import io.github.darkryh.katalyst.di.aot.BootstrapInventory
 import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
-import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import io.github.darkryh.katalyst.core.di.get
 import io.github.darkryh.katalyst.core.di.getOrNull
 import io.github.darkryh.katalyst.core.lifecycle.ApplicationShutdown
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
 import io.github.darkryh.katalyst.database.DatabaseFactory
+import io.github.darkryh.katalyst.database.ensureAdditiveSchema
 import io.github.darkryh.katalyst.database.adapter.PersistenceTransactionAdapter
 import io.github.darkryh.katalyst.di.exception.FatalDependencyValidationException
 import io.github.darkryh.katalyst.di.feature.KatalystBeanContext
@@ -38,10 +39,7 @@ import io.github.darkryh.katalyst.events.bus.adapter.EventsTransactionAdapter
 import io.github.darkryh.katalyst.transactions.config.TransactionConfig
 import io.github.darkryh.katalyst.transactions.config.TransactionIsolationLevel
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.exposed.v1.core.Schema
-import org.jetbrains.exposed.v1.core.Table
-import org.jetbrains.exposed.v1.jdbc.SchemaUtils
-import org.jetbrains.exposed.v1.migration.jdbc.MigrationUtils
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.slf4j.LoggerFactory
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
@@ -284,9 +282,11 @@ internal fun bootstrapKatalystContainerInternal(
         throw failure
     }
 
+    val managedTables = TableRegistry.getAll()
+    val tableSummary = "${managedTables.size} table(s) (${aotPlan.data.schemaOnlyTables.size} schema-only)"
     if (databaseConfig == null) {
-        check(TableRegistry.getAll().isEmpty()) {
-            "Database configuration is required when tables are discovered. Configure database { fromConfiguration() }."
+        check(managedTables.isEmpty()) {
+            "Database configuration is required when database tables are registered. Configure database { fromConfiguration() }."
         }
     }
 
@@ -313,31 +313,23 @@ internal fun bootstrapKatalystContainerInternal(
         }
     }
     selectedBeanEngine.loadModules(listOf(transactionDefaultsModule), allowOverrides = allowOverrides)
-    io.github.darkryh.katalyst.di.aot.BootstrapInventory.record(
+    BootstrapInventory.record(
         aotPlan.data, modules + transactionDefaultsModule, enabledFeatureIds.toList(),
     )
 
     // PHASE 3: Database Schema Initialization & Validation
     BootstrapProgress.startLifecycle(BootstrapLifecycle.DATABASE_SCHEMA_INITIALIZATION)
     try {
-        logger.debug("Attempting to retrieve discovered Table instances from TableRegistry...")
-        // Use TableRegistry instead of broad container lookup because:
-        // - some container implementations do not reliably return dynamically registered singletons
-        // - TableRegistry provides guaranteed access to all discovered tables from Phase 3
-        val discoveredTables = TableRegistry.getAll()
-        logger.info("Discovered {} table(s) for initialization", discoveredTables.size)
-
         if (schemaManagement.policy == SchemaPolicy.NONE) {
-            logger.info("Schema management disabled - skipping {} discovered table(s)", discoveredTables.size)
-        } else if (discoveredTables.isNotEmpty()) {
+            logger.info("Schema management disabled - skipping {}", tableSummary)
+        } else if (managedTables.isNotEmpty()) {
             logger.info(
-                "Found {} table(s) for schema policy {}",
-                discoveredTables.size,
+                "Found {} for schema policy {}",
+                tableSummary,
                 schemaManagement.policy,
             )
 
-            // Tables from TableRegistry are already org.jetbrains.exposed.sql.Table instances
-            val exposedTables = discoveredTables.toTypedArray()
+            val exposedTables = managedTables.toTypedArray()
 
             // Reuse the DatabaseFactory already in the container rather than building a second
             // one. DatabaseFactory.create() opens its own HikariCP pool and takes no tables, so
@@ -352,7 +344,7 @@ internal fun bootstrapKatalystContainerInternal(
             val databaseModule = katalystBeanModule {
                 single<DatabaseFactory> { databaseFactory }
                 single<DatabaseTransactionManager> {
-                    logger.debug("Creating DatabaseTransactionManager with discovered tables")
+                    logger.debug("Creating DatabaseTransactionManager for schema management")
                     createDatabaseTransactionManager(databaseFactory.database, dispatcher, phaseLoggingEnabled)
                 }
             }
@@ -368,40 +360,11 @@ internal fun bootstrapKatalystContainerInternal(
                     SchemaPolicy.CREATE_MISSING,
                     SchemaPolicy.CREATE_MISSING_AND_VALIDATE -> {
                         transactionManager.transaction {
-                            val schemas = exposedTables
-                                .mapNotNull { table -> table.schemaName?.let { Schema(it) } }
-                                .distinct()
-                                .toTypedArray()
-
-                            if (schemas.isNotEmpty()) {
-                                databaseFactory.createSchema(*schemas, inBatch = schemas.size > 1)
-                                SchemaUtils.createSchema()
-                                logger.info("Created {} schema(s) for discovered tables", schemas.size)
-                            }
-
-                            if (exposedTables.isNotEmpty()) {
-                                StartupPhaseTimer.measure("schema-create-tables") {
-                                    databaseFactory.createTable(*exposedTables, inBatch = exposedTables.size > 1)
-                                }
-                                logger.info("Created {} table(s)", exposedTables.size)
-
-                                // "Missing" has to mean the same thing for a column as it does for
-                                // a table. CREATE TABLE IF NOT EXISTS skips an existing table
-                                // WHOLE, so without this step a column added to a Table after the
-                                // first boot never reaches the database and only surfaces as a
-                                // query-time SQL error. Additive only — see
-                                // DatabaseFactory.addMissingColumns — and switchable for schemas
-                                // whose columns are owned by migrations.
-                                if (schemaManagement.createMissingColumns) {
-                                    StartupPhaseTimer.measure("schema-add-columns") {
-                                        addMissingColumns(databaseFactory, exposedTables)
-                                    }
-                                } else {
-                                    logger.debug(
-                                        "createMissingColumns = false - leaving columns of existing tables alone"
-                                    )
-                                }
-                            }
+                            TransactionManager.current().ensureAdditiveSchema(
+                                exposedTables,
+                                createMissingColumns = schemaManagement.createMissingColumns,
+                                startupLogger = logger,
+                            )
                         }
                     }
                     SchemaPolicy.VALIDATE -> Unit
@@ -411,32 +374,18 @@ internal fun bootstrapKatalystContainerInternal(
                     schemaManagement.policy == SchemaPolicy.VALIDATE ||
                     schemaManagement.policy == SchemaPolicy.CREATE_MISSING_AND_VALIDATE
                 ) {
-                    transactionManager.transaction(
+                    val drift = transactionManager.transaction(
                         config = TransactionConfig(
                             timeout = 60.toDuration(DurationUnit.SECONDS),
                             isolationLevel = TransactionIsolationLevel.READ_COMMITTED
                         )
                     ) {
-                        val pendingStatements = MigrationUtils.statementsRequiredForDatabaseMigration(
-                            *exposedTables,
-                            withLogs = true,
-                        )
-                        io.github.darkryh.katalyst.di.aot.BootstrapInventory.recordSchemaDrift(pendingStatements.size)
-                        if (pendingStatements.isNotEmpty()) {
-                            val message = buildString {
-                                append("Database schema has ")
-                                append(pendingStatements.size)
-                                append(" pending migration statement(s). ")
-                                append("Run migrations or use schema { createMissing() } for local/test boot.")
-                            }
-                            if (schemaManagement.failOnPendingStatements) {
-                                error(message)
-                            } else {
-                                logger.warn(message)
-                            }
-                        } else {
-                            logger.info("Database schema validated - no pending migration statements")
-                        }
+                        TransactionManager.current().inspectSchema(exposedTables)
+                    }
+                    BootstrapInventory.recordSchemaDrift(drift.statements.size)
+                    reportSchemaDrift(drift, schemaManagement.failOnPendingStatements)
+                    if (drift.statements.isEmpty()) {
+                        logger.info("Database schema validated - no pending migration statements")
                     }
                 }
             }
@@ -447,11 +396,12 @@ internal fun bootstrapKatalystContainerInternal(
         }
         BootstrapProgress.completeLifecycle(
             BootstrapLifecycle.DATABASE_SCHEMA_INITIALIZATION,
-            "Database schema policy ${schemaManagement.policy} applied to ${discoveredTables.size} tables"
+            "Database schema policy ${schemaManagement.policy} applied to " +
+                (if (schemaManagement.policy == SchemaPolicy.NONE) "0 table(s)" else tableSummary)
         )
     } catch (e: Exception) {
-        logger.warn("Error discovering tables or creating DatabaseFactory: {}", e.message)
-        logger.debug("Full error during table discovery", e)
+        logger.warn("Schema management failed: {}", e.message?.lineSequence()?.firstOrNull())
+        logger.debug("Full error during schema management", e)
         BootstrapProgress.failLifecycle(BootstrapLifecycle.DATABASE_SCHEMA_INITIALIZATION, e)
         throw e
     }
@@ -726,39 +676,5 @@ private fun resolveTransactionPhaseLoggingEnabled(container: KatalystContainer):
             "ConfigProvider unavailable for transaction phase logging toggle; using default enabled=true"
         )
         true
-    }
-}
-
-/**
- * Applies the additive column half of the creating schema policies.
- *
- * Split out of the boot block so the failure it can produce gets a diagnosis rather than a raw
- * `SQLException`: the one statement Exposed generates that a database routinely refuses is
- * `ALTER TABLE ... ADD COLUMN x NOT NULL` against a table that already has rows, and the SQLSTATE
- * alone does not tell a developer which of the three fixes they want.
- */
-private fun addMissingColumns(
-    databaseFactory: DatabaseFactory,
-    exposedTables: Array<Table>,
-) {
-    val added = runCatching { databaseFactory.addMissingColumns(*exposedTables) }
-        .getOrElse { failure ->
-            throw IllegalStateException(
-                "Schema policy could not add a missing column: ${failure.message}. " +
-                    "A NOT NULL column with no default cannot be added to a table that already has " +
-                    "rows — make the column nullable, give it a default, add it with a migration, " +
-                    "or turn column creation off with schema { createMissing(createMissingColumns = false) }.",
-                failure,
-            )
-        }
-
-    if (added.isEmpty()) {
-        logger.debug("No missing columns to add - every existing table already matches its definition")
-    } else {
-        logger.info(
-            "Added {} missing column/constraint statement(s): {}",
-            added.size,
-            added.joinToString("; "),
-        )
     }
 }

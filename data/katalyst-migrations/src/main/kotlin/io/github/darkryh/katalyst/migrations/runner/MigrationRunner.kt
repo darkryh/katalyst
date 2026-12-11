@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.migrations.runner
 
 import io.github.darkryh.katalyst.database.DatabaseFactory
 import io.github.darkryh.katalyst.migrations.KatalystMigration
+import io.github.darkryh.katalyst.migrations.withMigrationDatabase
 import io.github.darkryh.katalyst.migrations.sql.SqlMigration
 import io.github.darkryh.katalyst.migrations.internal.MigrationHistoryTable
 import io.github.darkryh.katalyst.migrations.internal.withMigrationLock
@@ -217,7 +218,7 @@ class MigrationRunner(
                     "un-applied and it will re-run on the next boot",
                 migration.id,
             )
-            val elapsed = measureTimeMillis { migration.up() }
+            val elapsed = measureTimeMillis { withMigrationDatabase(databaseFactory.database, migration::up) }
             checkOwnership()
             recordSuccess(historyTable, migration, elapsed)
             return elapsed

@@ -45,7 +45,7 @@ class YamlProfileLoaderTest {
         val loader = YamlProfileLoader(
             profileEnvVar = "KTL_PROFILE_TEST",
             baseConfigFile = "application.yaml",
-            environmentReader = { "test" }
+            environmentReader = { name -> "test".takeIf { name == "KTL_PROFILE_TEST" } }
         )
 
         val config = loader.loadConfiguration()
@@ -64,7 +64,7 @@ class YamlProfileLoaderTest {
         val loader = YamlProfileLoader(
             profileEnvVar = "KTL_PROFILE_TEST",
             baseConfigFile = "application.yaml",
-            environmentReader = { "missing-profile" }
+            environmentReader = { name -> "missing-profile".takeIf { name == "KTL_PROFILE_TEST" } }
         )
 
         kotlin.test.assertFailsWith<IllegalStateException> {
@@ -100,7 +100,7 @@ class YamlProfileLoaderTest {
         val loader = YamlProfileLoader(
             profileEnvVar = "KTL_PROFILE_TEST",
             baseConfigFile = "application.yaml",
-            environmentReader = { "partial" }
+            environmentReader = { name -> "partial".takeIf { name == "KTL_PROFILE_TEST" } }
         )
 
         val config = loader.loadConfiguration()
