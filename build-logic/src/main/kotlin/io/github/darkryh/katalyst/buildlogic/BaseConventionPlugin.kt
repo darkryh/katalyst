@@ -6,10 +6,12 @@ import org.gradle.api.Project
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.configure
+import org.gradle.kotlin.dsl.getByName
 import org.gradle.kotlin.dsl.register
 import org.gradle.kotlin.dsl.withType
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
+import java.util.concurrent.Callable
 
 class BaseConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
@@ -66,16 +68,20 @@ class BaseConventionPlugin : Plugin<Project> {
             tasks.register<Test>("benchmarkTest") {
                 group = "verification"
                 description = "Runs @Tag(\"benchmark\") microbenchmarks (excluded from the default test gate)."
-                testClassesDirs = files(tasks.named("test").map { (it as Test).testClassesDirs })
-                classpath = files(tasks.named("test").map { (it as Test).classpath })
+                // Share the `test` task's inputs through a Callable, not a task provider: a provider would make
+                // this task depend on `test` itself and silently re-run the whole suite.
+                testClassesDirs = files(Callable { tasks.getByName<Test>("test").testClassesDirs })
+                classpath = files(Callable { tasks.getByName<Test>("test").classpath })
                 useJUnitPlatform { includeTags("benchmark") }
             }
 
             tasks.register<Test>("loadTest") {
                 group = "verification"
                 description = "Runs @Tag(\"load\") stress/load/soak suites (excluded from the default test gate)."
-                testClassesDirs = files(tasks.named("test").map { (it as Test).testClassesDirs })
-                classpath = files(tasks.named("test").map { (it as Test).classpath })
+                // Share the `test` task's inputs through a Callable, not a task provider: a provider would make
+                // this task depend on `test` itself and silently re-run the whole suite.
+                testClassesDirs = files(Callable { tasks.getByName<Test>("test").testClassesDirs })
+                classpath = files(Callable { tasks.getByName<Test>("test").classpath })
                 useJUnitPlatform { includeTags("load") }
             }
 

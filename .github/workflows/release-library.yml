@@ -5,8 +5,9 @@ name: Release library
 # version is whatever `katalystVersion` is in gradle.properties — bump and commit that FIRST.
 #
 # Trigger: manually (Actions -> "Release library" -> Run workflow) or by pushing a tag `v*`
-# (e.g. `v1.0.0-alpha04`). Publishing is IRREVERSIBLE — a version cannot be re-published, so make
-# sure CI on the same commit is green before triggering.
+# (e.g. `v1.0.0-alpha04`). Publishing is IRREVERSIBLE — a version cannot be re-published, so the
+# `verify` job runs the same gate as CI (check + apiCheck) on the exact commit first, and `publish`
+# only starts when it passes. A tag must also match `katalystVersion`.
 #
 # Required repository secrets (Settings -> Secrets and variables -> Actions):
 #   MAVEN_CENTRAL_USERNAME          Central Portal token username
@@ -32,8 +33,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Verify release commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Tag matches katalystVersion
+        if: github.event_name == 'push'
+        run: |
+          version=$(sed -n 's/^katalystVersion=//p' gradle.properties)
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match katalystVersion=${version}"
+            exit 1
+          fi
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # The same gate CI runs: every test plus the public-API check. Any failure stops the release.
+      - name: Test and API gate
+        run: ./gradlew check apiCheck --stacktrace
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          if-no-files-found: warn
+
   publish:
     name: Publish to Maven Central
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
