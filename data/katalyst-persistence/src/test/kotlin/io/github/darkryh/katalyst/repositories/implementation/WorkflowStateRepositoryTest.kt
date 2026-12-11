@@ -1,6 +1,10 @@
 package io.github.darkryh.katalyst.repositories.implementation
 
+import io.github.darkryh.katalyst.database.DatabaseFactory
+import io.github.darkryh.katalyst.database.table.OperationLogTable
 import io.github.darkryh.katalyst.database.table.WorkflowStateTable
+import io.github.darkryh.katalyst.testing.core.inMemoryDatabaseConfig
+import io.github.darkryh.katalyst.transactions.workflow.SimpleTransactionOperation
 import io.github.darkryh.katalyst.transactions.workflow.WorkflowStatus
 import io.github.darkryh.katalyst.repositories.undo.SimpleUndoEngine
 import io.github.darkryh.katalyst.transactions.workflow.RecoveryJobConfig
@@ -11,6 +15,7 @@ import io.github.darkryh.katalyst.transactions.workflow.WorkflowStateManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.util.concurrent.atomic.AtomicInteger
@@ -62,6 +67,35 @@ class WorkflowStateRepositoryTest {
         // Drop tables
         transaction(database) {
             SchemaUtils.drop(WorkflowStateTable)
+        }
+    }
+
+    @Test
+    fun `workflow state and operation logs use their bound database under a foreign transaction`() {
+        DatabaseFactory.create(inMemoryDatabaseConfig()).use { target ->
+            DatabaseFactory.create(inMemoryDatabaseConfig()).use { foreign ->
+                for (factory in listOf(target, foreign)) {
+                    transaction(factory.database) { SchemaUtils.create(WorkflowStateTable, OperationLogTable) }
+                }
+                val states = WorkflowStateRepository(target.database)
+                val operations = OperationLogRepository(target.database)
+                val operation = SimpleTransactionOperation(
+                    workflowId = "owned", operationIndex = 0, operationType = "INSERT",
+                    resourceType = "orders", resourceId = "1",
+                )
+                transaction(foreign.database) {
+                    runBlocking {
+                        states.startWorkflow("owned", "example")
+                        operations.logOperation("owned", 0, operation)
+                    }
+                    assertEquals(0L, WorkflowStateTable.selectAll().count())
+                    assertEquals(0L, OperationLogTable.selectAll().count())
+                }
+                runBlocking {
+                    assertEquals(WorkflowStatus.STARTED, states.getWorkflowState("owned")?.status)
+                    assertEquals("1", operations.getAllOperations("owned").single().resourceId)
+                }
+            }
         }
     }
 

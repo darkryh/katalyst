@@ -1,11 +1,17 @@
 package io.github.darkryh.katalyst.testing.core
 
+import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.database.DatabaseFactory
 import io.github.darkryh.katalyst.database.SqlExecutor
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.sql.DriverManager
+import java.util.UUID
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.test.Test
@@ -15,6 +21,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
@@ -32,6 +39,70 @@ class KatalystTestsTest {
                 it.getString(1)
             }
             assertEquals("from Exposed", message)
+        }
+    }
+
+    @Test
+    fun `injected H2 executor follows the application database across transaction boundaries`() =
+        assertInjectedExecutor(inMemoryDatabaseConfig())
+
+    @Test
+    fun `injected PostgreSQL executor follows the application database across transaction boundaries`() {
+        val url = System.getenv("KATALYST_TEST_POSTGRES_URL")
+        if (url == null && System.getenv("KATALYST_TEST_REQUIRE_DATABASES") == "true") {
+            fail("KATALYST_TEST_POSTGRES_URL is required when KATALYST_TEST_REQUIRE_DATABASES=true")
+        }
+        assumeTrue(url != null, "no scratch PostgreSQL configured")
+        val user = System.getenv("KATALYST_TEST_POSTGRES_USER").orEmpty()
+        val password = System.getenv("KATALYST_TEST_POSTGRES_PASSWORD").orEmpty()
+        val schema = "injected_sql_" + UUID.randomUUID().toString().replace("-", "")
+        DriverManager.getConnection(url!!, user, password).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute("CREATE SCHEMA $schema")
+                try {
+                    val separator = if ('?' in url) '&' else '?'
+                    assertInjectedExecutor(DatabaseConfig(
+                        "$url${separator}currentSchema=$schema", "org.postgresql.Driver", user, password,
+                    ))
+                } finally {
+                    statement.execute("DROP SCHEMA $schema CASCADE")
+                }
+            }
+        }
+    }
+
+    private fun assertInjectedExecutor(config: DatabaseConfig) {
+        katalystTest(configure = {
+            disableDefaultFeatures()
+            database(config)
+        }) {
+            val sql = get<SqlExecutor>()
+            val applicationDatabase = database
+            val rollback = IllegalStateException("rollback orders")
+            sql.executeUpdate("CREATE TABLE orders (id INTEGER PRIMARY KEY)")
+
+            suspendTransaction(applicationDatabase) { sql.executeUpdate("INSERT INTO orders VALUES (1)") }
+            val thrown = assertFailsWith<IllegalStateException> {
+                suspendTransaction(applicationDatabase) {
+                    sql.executeUpdate("INSERT INTO orders VALUES (2)")
+                    throw rollback
+                }
+            }
+            assertEquals(rollback.message, thrown.message)
+
+            DatabaseFactory.create(inMemoryDatabaseConfig()).use { foreign ->
+                val foreignSql = foreign.createSqlExecutor()
+                foreignSql.executeUpdate("CREATE TABLE orders (id INTEGER PRIMARY KEY)")
+                assertSame(rollback, assertFailsWith<IllegalStateException> {
+                    transaction(foreign.database) {
+                        exec("INSERT INTO orders VALUES (3)")
+                        runBlocking { sql.executeUpdate("INSERT INTO orders VALUES (4)") }
+                        throw rollback
+                    }
+                })
+                assertEquals(emptyList(), foreignSql.query("SELECT id FROM orders") { it.getInt(1) })
+            }
+            assertEquals(listOf(1, 4), sql.query("SELECT id FROM orders ORDER BY id") { it.getInt(1) })
         }
     }
 

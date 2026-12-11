@@ -119,8 +119,10 @@ the transaction inherits the connection’s level. Katalyst’s `DatabaseConfig`
 `transactionIsolation` to `TRANSACTION_REPEATABLE_READ` and applies it to the pool.
 Override it with `database.transactionIsolation` in `application.yaml`.
 
-A nested `transaction { … }` joins the open transaction and keeps its isolation level. The
-manager logs a warning if the nested call explicitly requests a different level.
+A nested `transaction { … }` joins the open Katalyst transaction for the same Exposed database
+and keeps its isolation level. The manager logs a warning if the nested call explicitly requests
+a different level. A manager for another database opens its own transaction and runs its own
+adapters. Its commit or rollback is independent of the outer transaction.
 
 ## DatabaseTransactionManager
 

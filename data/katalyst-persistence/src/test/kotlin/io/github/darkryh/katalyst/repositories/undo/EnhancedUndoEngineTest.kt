@@ -1,13 +1,18 @@
 package io.github.darkryh.katalyst.repositories.undo
 
+import io.github.darkryh.katalyst.database.DatabaseFactory
+import io.github.darkryh.katalyst.testing.core.inMemoryDatabaseConfig
 import io.github.darkryh.katalyst.transactions.workflow.SimpleTransactionOperation
 import io.github.darkryh.katalyst.transactions.workflow.TransactionOperation
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.cancellation.CancellationException
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.test.*
 
@@ -58,6 +63,45 @@ class EnhancedUndoEngineTest {
         val name = varchar("name", 100)
 
         override val primaryKey = PrimaryKey(id)
+    }
+
+    @Test
+    fun `SQL undo strategies use their configured database or the caller's transaction when unbound`() {
+        DatabaseFactory.create(inMemoryDatabaseConfig()).use { a ->
+            DatabaseFactory.create(inMemoryDatabaseConfig()).use { b ->
+                val table = StrategyTestTable.tableName
+                for (factory in listOf(a, b)) {
+                    transaction(factory.database) {
+                        SchemaUtils.create(StrategyTestTable)
+                        exec("INSERT INTO $table VALUES (1, 'inserted'), (2, 'changed')")
+                    }
+                }
+                val bound = UndoStrategyRegistry()
+                    .register(InsertUndoStrategy(b.database))
+                    .register(DeleteUndoStrategy(b.database))
+                    .register(UpdateUndoStrategy(b.database))
+                val operations = listOf(
+                    SimpleTransactionOperation("owned", 0, "INSERT", table, "1"),
+                    SimpleTransactionOperation("owned", 1, "UPDATE", table, "2", undoData = mapOf("name" to "original")),
+                    SimpleTransactionOperation("owned", 2, "DELETE", table, "3", undoData = mapOf("id" to 3, "name" to "restored")),
+                )
+                transaction(a.database) {
+                    runBlocking {
+                        assertTrue(EnhancedUndoEngine(strategyRegistry = bound).undoWorkflow("owned", operations).isFullySuccessful)
+                    }
+                    assertEquals(1L, StrategyTestTable.selectAll().where { StrategyTestTable.id eq 1 }.count())
+                    runBlocking {
+                        assertTrue(EnhancedUndoEngine().undoWorkflow("owned", operations).isFullySuccessful)
+                    }
+                }
+                for (factory in listOf(a, b)) {
+                    transaction(factory.database) {
+                        val rows = StrategyTestTable.selectAll().orderBy(StrategyTestTable.id).map { it[StrategyTestTable.name] }
+                        assertEquals(listOf("original", "restored"), rows)
+                    }
+                }
+            }
+        }
     }
 
     @Test

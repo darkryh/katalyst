@@ -39,12 +39,13 @@ class DatabaseFactory private constructor(
     private val closed = AtomicBoolean(false)
 
     /**
-     * Creates a managed SQL executor backed by this factory's datasource.
+     * Creates a managed SQL executor bound to this factory's [database] and connection pool.
      *
-     * The returned executor reuses the current Exposed transaction connection when available,
-     * otherwise it opens pooled connections from this factory.
+     * It joins the current Exposed transaction only when it belongs to this factory's [database].
+     * With a different database's transaction or no transaction, each call acquires a connection
+     * from this factory and commits on success or rolls back on failure when JDBC auto-commit is off.
      */
-    fun createSqlExecutor(): SqlExecutor = ManagedSqlExecutor(dataSource)
+    fun createSqlExecutor(): SqlExecutor = ManagedSqlExecutor(dataSource, database)
 
     /** Opens a dedicated JDBC session for infrastructure locks held across pooled transactions. */
     @KatalystInternalApi

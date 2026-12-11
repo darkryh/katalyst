@@ -163,12 +163,19 @@ val emails = sqlExecutor.query(
 ) { row -> row.getString("email") }
 ```
 
-Behavior:
+The injected executor belongs to the application's Exposed database and pool. An executor
+created by a standalone factory follows the same rule for that factory's database.
 
-- Uses the Katalyst-managed datasource and pool — no raw `DriverManager`.
-- Reuses the active Exposed transaction's connection when called inside one.
-- Outside a transaction, runs with pooled connections and commit/rollback handling.
-- Wraps low-level failures in `SqlExecutionException`.
+- When the current Exposed transaction belongs to the executor's database instance, SQL runs
+  on its connection and commits or rolls back with it.
+- With a different database's current transaction or with no transaction, the call borrows
+  a connection from the executor's pool. With JDBC auto-commit off, it commits on success
+  or rolls back on failure before returning the connection. A later rollback on the other
+  database leaves the executor's committed work intact.
+- SQL statement and connection-block failures are wrapped in `SqlExecutionException`.
+
+If you nest a transaction on B inside one on A, B is the current transaction. A's executor
+borrows from A's pool until the B transaction returns control to A's transaction.
 
 ## Startup schema policies
 
@@ -308,7 +315,7 @@ DatabaseFactory.create(config).use { factory ->
 |---------------|---------|
 | `create(config: DatabaseConfig)` | Open a standalone pool that the caller owns. |
 | `database` | Get the Exposed handle for explicit transactions. |
-| `createSqlExecutor()` | Get a managed `SqlExecutor` backed by this factory's pool. |
+| `createSqlExecutor()` | Get a managed `SqlExecutor` bound to this factory's `database` and pool. |
 | `poolSnapshot()` | Read the current connection counts and closed state as a `DatabasePoolSnapshot`. |
 | `close()` | Release the caller-owned pool and its Exposed registration. |
 
