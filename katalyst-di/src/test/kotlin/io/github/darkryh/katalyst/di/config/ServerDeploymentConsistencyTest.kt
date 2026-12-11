@@ -66,6 +66,19 @@ class ServerDeploymentConsistencyTest {
         }
     }
 
+    // Pins the beta09 integration regression: deployment now follows the engine, and `-port=0` (bind any
+    // free port, which Ktor supports) was rejected by a 1-65535 check, so tests and ephemeral launches failed to boot.
+    @Test
+    fun `an ephemeral -port=0 resolves instead of failing validation`() {
+        Files.writeString(directory.resolve("application.yaml"), deployment)
+
+        launch {
+            val (resolved, bound) = resolve("-port=0", "-host=127.0.0.1")
+            assertEquals("127.0.0.1" to 0, bound)
+            assertEquals(bound, resolved.host to resolved.port)
+        }
+    }
+
     // Pins finding 11: `-port` changed the connector while deployment still read the YAML port.
     @Test
     fun `deployment follows the engine for -port and -host options`() {
