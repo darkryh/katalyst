@@ -119,13 +119,53 @@ provider.booleanOrNull("notification.enabled")
 for strings) or malformed. `xOrNull` returns `null` when the key is absent, but still throws
 when the key is present with a malformed value — combine it with `?:` to supply a default.
 
-## Profiles and interpolation
+## Profiles and external YAML
 
-- **Profiles:** set `KATALYST_PROFILE` (for example `prod`). The YAML provider loads
-  `application.yaml`, then `application-<profile>.yaml`, with the profile overriding matching
-  keys.
-- **Interpolation:** any value may use `${VAR:default}`; the environment variable wins when
-  set, otherwise the default after the colon is used.
+Set `KATALYST_PROFILE` or the JVM system property `katalyst.profile` to select a profile such as
+`local` or `prod`. Set `KATALYST_CONFIG_DIR` or `katalyst.config.dir` to load YAML from one external
+directory. For the directory setting, a non-blank system property wins over the environment
+variable. Blank values are treated as unset. Relative paths resolve against the JVM working
+directory. Set these bootstrap values at launch, before the YAML provider is constructed.
+
+| Precedence | Location | File |
+|------------|----------|------|
+| 1 (lowest) | Classpath | `application.yaml` |
+| 2 | Classpath | `application-<profile>.yaml` |
+| 3 | External directory | `application.yaml` |
+| 4 (highest) | External directory | `application-<profile>.yaml` |
+
+Later files override matching keys. Nested maps merge recursively, and lists and scalars replace
+earlier values. Profile files are searched when a profile is active. External files are read as
+UTF-8. In both locations, use `${VAR:default}` to read an environment variable or fall back to the
+default after the colon. Startup logs name the directory and files loaded from it. Configuration
+diagnostics identify external files as `file:/absolute/path/application.yaml`.
+
+Startup fails if the configured path is missing or is a regular file. The error names the path
+and the system property or environment variable that selected it. Individual files are optional.
+An active profile requires at least one non-empty profile file across the two locations. The error
+names the profile and, when configured, the external directory that was searched.
+
+For local secrets, add `config-local/` to `.gitignore` and put overrides in
+`config-local/application-local.yaml`. Run from the project directory.
+
+```bash
+KATALYST_PROFILE=local KATALYST_CONFIG_DIR=config-local ./gradlew run
+```
+
+Use the same setting with installed scripts or set `Environment=KATALYST_CONFIG_DIR=/etc/myapp`
+in a systemd service. For an executable JAR, pass the property before `-jar`.
+
+```bash
+java -Dkatalyst.config.dir=/etc/myapp -jar app-all.jar
+```
+
+For a container, mount the directory read-only and pass its path inside the container.
+
+```bash
+docker run --rm -p 8080:8080 \
+  --mount "type=bind,source=$PWD/config-prod,target=/etc/myapp,readonly" \
+  -e KATALYST_CONFIG_DIR=/etc/myapp -e KATALYST_PROFILE=prod myapp:latest
+```
 
 ## Custom providers
 

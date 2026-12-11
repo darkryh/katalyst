@@ -45,4 +45,9 @@ class ConfigLoaderResolverTest {
         val paths = ConfigLoaderResolver.resolveProfiledPaths(baseName = "application")
         assertEquals(listOf("application.yaml", "application-test.yaml"), paths)
     }
+
+    @Test
+    fun `existing profile-aware loaders can omit external overrides`() {
+        assertEquals(emptyMap(), ConfigLoaderResolver.externalOverrides())
+    }
 }

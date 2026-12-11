@@ -2,6 +2,8 @@ package io.github.darkryh.katalyst.tui.ui
 
 import androidx.compose.runtime.Composable
 import io.github.darkryh.dispatch.theme.DispatchTheme
+import io.github.darkryh.katalyst.telemetry.model.ConfigEntry
+import io.github.darkryh.katalyst.telemetry.model.ConfigSnapshot
 import io.github.darkryh.katalyst.telemetry.model.TelemetrySnapshot
 import io.github.darkryh.katalyst.tui.ui.screens.BootScreen
 import io.github.darkryh.katalyst.tui.ui.screens.ConfigScreen
@@ -113,6 +115,29 @@ class ScreensRenderTest {
         val frame = render(100, 42) { TransactionsScreen(sampleSnapshot.copy(transactions = tx), theme) {} }
         assertTrue(frame.contains("5 of 6 committed"), frame.toString())
         assertFalse(frame.text[1].contains("Failed"), "the aggregate is not shown as a separate outcome: ${frame.text[1]}")
+    }
+
+    @Test
+    fun `Config shows each external file status and the selected key origin within the row budget`() {
+        val externalBase = "file:/etc/myapp/config-local/application.yaml"
+        val externalProfile = "file:/etc/myapp/config-local/application-local.yaml"
+        val config = ConfigSnapshot(
+            filesLoaded = linkedMapOf(
+                "application.yaml" to true,
+                "application-local.yaml" to false,
+                externalBase to false,
+                externalProfile to true,
+            ),
+            totalKeys = 1,
+            entries = listOf(ConfigEntry(key = "test.key", maskedValue = "local", provenance = externalProfile)),
+        )
+        val height = 30
+        val frame = render(80, height) { ConfigScreen(sampleSnapshot.copy(config = config), theme) {} }
+
+        assertTrue(frame.contains("✗ $externalBase"), frame.toString())
+        assertTrue(frame.contains("✓ $externalProfile"), frame.toString())
+        assertTrue(frame.text.any { it.contains("Source") && it.contains(externalProfile) }, frame.toString())
+        assertTrue(frame.text.size <= height - bannerRows(height) - 5, frame.toString())
     }
 
     @Test

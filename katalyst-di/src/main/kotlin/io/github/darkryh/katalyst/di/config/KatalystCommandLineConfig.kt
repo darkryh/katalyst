@@ -37,11 +37,20 @@ object KatalystCommandLineConfig {
         }.getOrElse { config }
     }
 
-    private fun augmentWithProfile(ktorArgs: Array<String>): Array<String> {
-        if (ktorArgs.any { it.startsWith("-config") }) return ktorArgs
-        val profiled = ConfigLoaderResolver.resolveProfiledPaths(baseName = "application")
-        return if (profiled.isEmpty()) ktorArgs else profiled.map { "-config=$it" }.toTypedArray() + ktorArgs
+    internal fun augmentWithProfile(ktorArgs: Array<String>): Array<String> {
+        if (hasExplicitConfig(ktorArgs)) return ktorArgs
+        val profiled = ConfigLoaderResolver.resolveProfiledPaths()
+        val overrides = ConfigLoaderResolver.externalOverrides()
+        if (profiled.isEmpty() && overrides.isEmpty()) return ktorArgs
+        // Ktor retains the last value for duplicate CLI properties.
+        return buildList {
+            profiled.forEach { add("-config=$it") }
+            overrides.forEach { (key, value) -> add("-P:$key=$value") }
+            addAll(ktorArgs)
+        }.toTypedArray()
     }
+
+    private fun hasExplicitConfig(ktorArgs: Array<String>): Boolean = ktorArgs.any { it.startsWith("-config") }
 
     private fun flatten(
         config: ApplicationConfig,
@@ -54,8 +63,10 @@ object KatalystCommandLineConfig {
                     val key = if (prefix.isEmpty()) keyPart.toString() else "$prefix.$keyPart"
                     if (includeKey(key)) visit(key, child)
                 }
-                is Iterable<*> -> value.filterNotNull().forEach { child ->
-                    if (includeKey(prefix)) add(prefix to child.toString())
+                is Iterable<*> -> {
+                    val elements = value.filterNotNull()
+                    elements.forEachIndexed { index, child -> visit("$prefix.$index", child) }
+                    add("$prefix.size" to elements.size.toString())
                 }
                 else -> if (includeKey(prefix)) add(prefix to value.toString())
             }

@@ -1,27 +1,26 @@
 package io.github.darkryh.katalyst.config.yaml
 
 import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 
 /**
- * Loads and merges YAML configuration files based on active profile.
+ * Loads YAML configuration from the classpath and an optional external directory.
  *
- * **Load Order (highest to lowest priority):**
- * 1. `application-{KATALYST_PROFILE}.yaml` (if KATALYST_PROFILE env var set)
- * 2. `application.yaml` (base configuration)
+ * In increasing order of precedence, deep merges the classpath base, classpath profile,
+ * directory base, and directory profile. At least one profile document must be non-empty
+ * when a profile is active. The profile can be selected by `katalyst.profile` or `KATALYST_PROFILE`.
  *
- * **Example:**
- * ```kotlin
- * val loader = YamlProfileLoader()
- * val config = loader.loadConfiguration()  // Merges base + profile configs
- * ```
- *
- * **Profile Examples:**
- * - Development: `KATALYST_PROFILE=dev` → loads `application-dev.yaml`
- * - Production: `KATALYST_PROFILE=prod` → loads `application-prod.yaml`
- * - Staging: `KATALYST_PROFILE=staging` → loads `application-staging.yaml`
+ * Set `katalyst.config.dir` or `KATALYST_CONFIG_DIR` to read UTF-8 YAML files from one directory.
+ * The system property takes precedence over the environment variable and blank values are ignored.
+ * Relative paths use the JVM working directory. A configured path must be an existing directory.
  *
  * @param profileEnvVar Environment variable name for profile selection (default: KATALYST_PROFILE)
  * @param baseConfigFile Base configuration filename (default: application.yaml)
+ * @param environmentReader Environment variable lookup for bootstrap settings
+ * @param propertyReader System property lookup for bootstrap settings
  */
 class YamlProfileLoader(
     private val profileEnvVar: String = "KATALYST_PROFILE",
@@ -35,17 +34,12 @@ class YamlProfileLoader(
 ) {
     companion object {
         private val log = LoggerFactory.getLogger(YamlProfileLoader::class.java)
+        private const val CONFIG_DIR_PROPERTY = "katalyst.config.dir"
+        private const val CONFIG_DIR_ENV = "KATALYST_CONFIG_DIR"
     }
 
     /**
-     * Load and merge YAML configuration files.
-     *
-     * **Process:**
-     * 1. Load base configuration from application.yaml
-     * 2. Check for KATALYST_PROFILE environment variable
-     * 3. If set, load profile-specific configuration (e.g., application-dev.yaml)
-     * 4. Merge profile config into base config (profile values override base)
-     * 5. Return merged configuration
+     * Loads and merges YAML configuration files with environment placeholders resolved.
      *
      * @return Merged configuration map
      */
@@ -66,7 +60,7 @@ class YamlProfileLoader(
 
     /**
      * Loads the raw merged documents and their origins for [YamlConfigurationSource].
-     * That source expands placeholders once, after the profile overlay wins.
+     * That source expands placeholders once after merging the documents.
      */
     internal fun loadRawWithOrigins(profileOverride: String? = null): Loaded =
         loadMerged(profileOverride, substituteEnvironment = false)
@@ -82,6 +76,8 @@ class YamlProfileLoader(
 
     private fun loadMerged(profileOverride: String?, substituteEnvironment: Boolean): Loaded {
         log.debug("Loading YAML configuration...")
+        val directory = resolveConfigDirectory()
+        if (directory != null) log.info("Using external YAML configuration directory: {}", directory)
         val baseFile = loadYamlFile(baseConfigFile, substituteEnvironment)
         val base = baseFile.orEmpty()
         val selection = profileOverride?.let { it to "explicit" }
@@ -89,24 +85,68 @@ class YamlProfileLoader(
             ?: environmentReader(profileEnvVar)?.let { it to "env:$profileEnvVar" }
         val (profile, source) = selection?.takeIf { it.first.isNotBlank() } ?: (null to null)
         val files = linkedMapOf(baseConfigFile to (baseFile != null))
-        if (profile == null) {
-            log.info("No active profile set (using default configuration)")
-            return Loaded(base, null, null, files, flattenKeys(base).associateWith { baseConfigFile })
+        val origins = flattenKeys(base).associateWithTo(linkedMapOf()) { baseConfigFile }
+        var merged = base
+
+        fun layer(name: String, data: Map<String, Any>?) {
+            files[name] = data != null
+            if (data != null) {
+                merged = merged.merge(data)
+                flattenKeys(data).forEach { origins[it] = name }
+            }
         }
 
-        val profileFile = "application-$profile.yaml"
-        log.info("Loading profile-specific configuration: $profileFile")
-        val overrides = loadYamlFile(profileFile, substituteEnvironment)
-        if (overrides.isNullOrEmpty()) {
-            throw IllegalStateException("Profile '$profile' requested but $profileFile not found or empty. Add the file or remove the profile.")
+        val profileFile = profile?.let { "application-$it.yaml" }
+        val classpathProfile = profileFile?.let {
+            log.info("Loading profile-specific configuration: {}", it)
+            loadYamlFile(it, substituteEnvironment).also { data -> layer(it, data) }
         }
-        files[profileFile] = true
-        val merged = base.merge(overrides)
-        val overridden = flattenKeys(overrides)
-        val origins = flattenKeys(merged).associateWith { if (it in overridden) profileFile else baseConfigFile }
-        logProfileFallbacks(base, overrides, profile)
-        logActiveProfile(profile)
-        return Loaded(merged, profile, source, files, origins)
+
+        fun loadDirectoryFile(directory: Path, filename: String): Map<String, Any>? {
+            val path = directory.resolve(filename).normalize()
+            check(path.startsWith(directory)) { "Configuration file '$filename' must be within '$directory'." }
+            val data = loadYamlPath(path, substituteEnvironment)
+            layer("file:$path", data)
+            if (data != null) log.info("Loaded external YAML configuration file: {}", path)
+            return data
+        }
+
+        if (directory != null) loadDirectoryFile(directory, baseConfigFile)
+        val directoryProfile = if (directory != null && profileFile != null) loadDirectoryFile(directory, profileFile) else null
+        if (profile == null) {
+            log.info("No active profile set (using default configuration)")
+        } else {
+            if (classpathProfile.isNullOrEmpty() && directoryProfile.isNullOrEmpty()) {
+                val searched = directory?.let { " Also searched config directory '$it'." }.orEmpty()
+                throw IllegalStateException(
+                    "Profile '$profile' requested but $profileFile not found or empty. Add the file or remove the profile.$searched"
+                )
+            }
+            if (directory == null) logProfileFallbacks(base, checkNotNull(classpathProfile), profile)
+            log.info("Active profile: {}", profile)
+        }
+        return Loaded(merged, profile, source, files, flattenKeys(merged).associateWith(origins::getValue))
+    }
+
+    internal fun hasConfigDirectory(): Boolean = configDirectorySelection() != null
+
+    private fun configDirectorySelection(): Pair<String, String>? =
+        propertyReader(CONFIG_DIR_PROPERTY)?.takeIf { it.isNotBlank() }?.let { it to "system-property:$CONFIG_DIR_PROPERTY" }
+            ?: environmentReader(CONFIG_DIR_ENV)?.takeIf { it.isNotBlank() }?.let { it to "env:$CONFIG_DIR_ENV" }
+
+    private fun resolveConfigDirectory(): Path? {
+        val (configured, source) = configDirectorySelection() ?: return null
+        val directory = try {
+            Path.of(configured).toAbsolutePath().normalize()
+        } catch (error: InvalidPathException) {
+            throw InvalidYamlConfigDirectoryException("Invalid YAML configuration directory '$configured' from $source.", error)
+        }
+        if (!Files.isDirectory(directory)) {
+            throw InvalidYamlConfigDirectoryException(
+                "YAML configuration directory '$directory' from $source does not exist or is not a directory."
+            )
+        }
+        return directory
     }
 
     /**
@@ -125,9 +165,20 @@ class YamlProfileLoader(
             ?: this::class.java.classLoader.getResource(filename)
             ?: return null
 
-        val content = resource.readText()
-        return if (substituteEnvironment) YamlParser.parse(content) else YamlParser.parseRaw(content)
+        return parse(resource.readText(), substituteEnvironment)
     }
+
+    private fun loadYamlPath(path: Path, substituteEnvironment: Boolean): Map<String, Any>? {
+        val content = try {
+            Files.readString(path, Charsets.UTF_8)
+        } catch (_: NoSuchFileException) {
+            return null
+        }
+        return parse(content, substituteEnvironment)
+    }
+
+    private fun parse(content: String, substituteEnvironment: Boolean): Map<String, Any> =
+        if (substituteEnvironment) YamlParser.parse(content) else YamlParser.parseRaw(content)
 
     /**
      * Recursively merge profile configuration into base configuration.
@@ -160,10 +211,6 @@ class YamlProfileLoader(
         return result
     }
 
-    private fun logActiveProfile(profile: String) {
-        log.info("Active profile: $profile")
-    }
-
     private fun logProfileFallbacks(base: Map<String, Any>, profile: Map<String, Any>, profileName: String) {
         val baseKeys = flattenKeys(base)
         val profileKeys = flattenKeys(profile)
@@ -186,3 +233,5 @@ class YamlProfileLoader(
         }
     }
 }
+
+internal class InvalidYamlConfigDirectoryException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)

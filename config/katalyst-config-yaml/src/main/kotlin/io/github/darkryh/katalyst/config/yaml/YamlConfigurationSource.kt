@@ -15,9 +15,8 @@ import org.slf4j.LoggerFactory
  * classpath automatically. Applications must explicitly pass it to
  * `enableYamlConfiguration()` or `configuration(source)`.
  *
- * **Load Order (highest to lowest priority):**
- * 1. `application-{KATALYST_PROFILE}.yaml` (if KATALYST_PROFILE env var set)
- * 2. `application.yaml` (base configuration)
+ * [YamlProfileLoader] combines classpath base and profile files with higher-precedence
+ * overrides from the optional external configuration directory.
  *
  * There is no third layer. **Environment variables are not a precedence layer** and never
  * override a value that the YAML file states literally. They are consulted only to fill
@@ -98,6 +97,8 @@ class YamlConfigurationSource(
                 loaded.profile, loaded.profileSource, loaded.files, loaded.origins, unset.toSet(), placeholders.toList(),
             )
             log.info("✓ Configuration loaded successfully (${data.size} keys)")
+        } catch (e: InvalidYamlConfigDirectoryException) {
+            throw e
         } catch (e: Exception) {
             throw ConfigException("Failed to load YAML configuration: ${e.message}", e)
         }

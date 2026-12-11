@@ -69,6 +69,7 @@ public final class io/github/darkryh/katalyst/config/yaml/YamlProfileLoader$Comp
 public final class io/github/darkryh/katalyst/config/yaml/spi/YamlApplicationConfigLoader : io/github/darkryh/katalyst/config/spi/ProfileAwareConfigLoader {
 	public fun <init> ()V
 	public fun defaultBaseName ()Ljava/lang/String;
+	public fun externalOverrides (Ljava/lang/String;)Ljava/util/Map;
 	public fun load (Ljava/util/List;)Lio/ktor/server/config/ApplicationConfig;
 	public fun profileEnvVar ()Ljava/lang/String;
 	public fun resolveProfiledPaths (Ljava/lang/String;)Ljava/util/List;
