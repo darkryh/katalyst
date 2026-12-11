@@ -38,6 +38,17 @@ jobs:
       - name: Binary-compatibility gate
         run: ./gradlew apiCheck --stacktrace
 
+      # Keep the failing suites' output (TestKit builds forward theirs to stdout) for diagnosis.
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          if-no-files-found: warn
+
       # Enforce the aggregated coverage floor (ratchet defined in root build.gradle.kts).
       - name: Coverage gate (Kover)
         run: ./gradlew koverVerify koverXmlReport --stacktrace
