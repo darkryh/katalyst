@@ -1,6 +1,7 @@
 package io.github.darkryh.katalyst.gradle
 
 import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
+import io.github.darkryh.katalyst.discovery.model.ResourceOverlay
 import org.gradle.api.Action
 import org.gradle.api.GradleException
 import org.gradle.api.Task
@@ -103,24 +104,34 @@ internal class RejectAmbiguousPlans(private val knownPlans: FileCollection, priv
     }
 }
 
-/** Fails `run` when its classpath is not exactly the layout the plan was linked against. */
+/** Allows optional resource overlays while preserving every entry of the linked layout in order. */
 internal class RequireLinkedLayout(private val linked: FileCollection, private val owner: String) : Action<Task> {
     override fun execute(task: Task) {
-        val expected = linked.files.toList()
+        val expected = linked.files
         val effective = (task as JavaExec).classpath.files.toList()
-        if (effective == expected) return
-        val extra = effective.filter { it !in expected }
-        val missing = expected.filter { it !in effective }
+        val retained = effective.filter { it in expected }
+        val missing = expected - retained.toSet()
+        val violations = effective.filterNot { it in expected }.mapNotNull { extra ->
+            if (!extra.exists()) {
+                return@mapNotNull "$extra does not exist".takeIf { extra.name.endsWith(".jar", ignoreCase = true) }
+            }
+            val forbidden = ResourceOverlay.offendingPath(extra) ?: return@mapNotNull null
+            if (forbidden == extra) "$extra is not a directory" else "$extra contains $forbidden"
+        }
+        val reordered = missing.isEmpty() && retained != expected.toList()
+        if (missing.isEmpty() && !reordered && violations.isEmpty()) return
         throw GradleException("Katalyst AOT: the classpath of $owner differs from the layout the plan was linked against" +
-            (if (extra.isEmpty()) "" else "; extra entries: " + extra.joinToString { it.path }) +
+            (if (violations.isEmpty()) "" else "; invalid extra entries: " + violations.joinToString()) +
             (if (missing.isEmpty()) "" else "; missing entries: " + missing.joinToString { it.path }) +
-            (if (extra.isEmpty() && missing.isEmpty()) "; the entries are in a different order" else "") +
-            ". Contribute extra classes through the module's dependencies (runtimeClasspath) so they are part of the " +
+            (if (reordered) "; the entries are in a different order" else "") +
+            ". Extra resource-only directories are allowed if they contain no class files or META-INF/katalyst metadata. " +
+            "Use the filesystem configuration directory (katalyst.config.dir or KATALYST_CONFIG_DIR) for local secrets. " +
+            "Contribute extra classes through the module's dependencies (runtimeClasspath) so they are part of the " +
             "linked layout, or run the application from its installed distribution.")
     }
 }
 
-/** Rejects changes to a test or tool classpath after its plan was attached. */
+/** Rejects changes to a test classpath after its plan was attached. */
 internal class RequireClasspathPlanLayout(private val linked: FileCollection) : Action<Task> {
     override fun execute(task: Task) {
         val expected = linked.files.toList()

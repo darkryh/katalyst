@@ -26,7 +26,7 @@ dependencies {
 
 // The functional tests build real fixture applications with Gradle TestKit. A fixture links the framework runtime
 // from these project artifacts (one file path per line), so the tests need no published version.
-val fixtureRuntime: Configuration by configurations.creating {
+val fixtureRuntime = configurations.create("fixtureRuntime") {
     isCanBeConsumed = false
     isCanBeResolved = true
     attributes.attribute(
@@ -34,7 +34,7 @@ val fixtureRuntime: Configuration by configurations.creating {
         objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
     )
 }
-val fixtureTesting: Configuration by configurations.creating {
+val fixtureTesting = configurations.create("fixtureTesting") {
     isCanBeConsumed = false
     isCanBeResolved = true
     attributes.attribute(
@@ -42,7 +42,7 @@ val fixtureTesting: Configuration by configurations.creating {
         objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
     )
 }
-val fixtureCompanion: Configuration by configurations.creating {
+val fixtureCompanion = configurations.create("fixtureCompanion") {
     isCanBeConsumed = false
     isCanBeResolved = true
     isTransitive = false
@@ -51,7 +51,7 @@ val fixtureCompanion: Configuration by configurations.creating {
         objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
     )
 }
-val fixtureScheduler: Configuration by configurations.creating {
+val fixtureScheduler = configurations.create("fixtureScheduler") {
     isCanBeConsumed = false
     isCanBeResolved = true
     attributes.attribute(

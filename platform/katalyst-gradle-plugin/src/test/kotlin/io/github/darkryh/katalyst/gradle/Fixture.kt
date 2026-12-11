@@ -67,6 +67,7 @@ internal class Fixture(val directory: File, private val buildCache: File? = null
         .withArguments(buildList {
             addAll(arguments)
             add("--stacktrace")
+            add("--warning-mode=fail")
             System.getenv("KATALYST_FIXTURE_DEBUG_CACHE")?.let { add("-Dorg.gradle.caching.debug=true") }
             add("-Dorg.gradle.jvmargs=-Xmx1g")
             buildCache?.let { add("--build-cache"); add("-Dkatalyst.fixture.buildCache=${it.absolutePath}") }

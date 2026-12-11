@@ -73,6 +73,50 @@ class ClasspathSealTest {
         assertContains(message, "> 1. expected ${seal.dependencyLabels.last()} | actual ${dependencyResources.canonicalPath}")
     }
 
+    @Test
+    fun `an unlinked resource directory can appear anywhere on the launch classpath`() {
+        val plan = root.resolve("plan").apply { mkdir() }
+        val app = classes("application")
+        val dependencies = listOf(classes("first-dependency"), classes("second-dependency"))
+        val linked = listOf(plan, app) + dependencies
+        val seal = ClasspathSeal.compute(listOf(app), dependencies, 25)
+        val overlay = root.resolve("overlay").apply {
+            mkdir()
+            resolve("application-local.yaml").writeText("fixture: overlay")
+        }
+        val launches = listOf(listOf(overlay) + linked, linked.take(3) + overlay + linked.drop(3), linked + overlay)
+
+        launches.forEach { seal.verify(it, plan, 25) }
+
+        overlay.resolve("Extra.class").writeText("class bytes")
+        launches.forEach { entries ->
+            val failure = assertFailsWith<IllegalStateException> { seal.verify(entries, plan, 25) }
+            assertContains(failure.message.orEmpty(), "runtime classpath differs from the linked application")
+        }
+    }
+
+    @Test
+    fun `launch skips an absent directory and rejects missing jars including extras`() {
+        val app = classes("application")
+        val dependency = root.resolve("dependency.jar").apply { JarOutputStream(outputStream()).close() }
+        val seal = ClasspathSeal.compute(listOf(app), listOf(dependency), 25)
+        val launch = listOf(app, dependency, root.resolve("absent-directory"))
+        val absentJar = root.resolve("absent.JAR")
+        for (gradleTestWorker in listOf(false, true)) {
+            seal.verify(launch, app, 25, gradleTestWorker)
+            val failure = assertFailsWith<IllegalStateException> {
+                seal.verify(launch + absentJar, app, 25, gradleTestWorker)
+            }
+            assertContains(failure.message.orEmpty(), "classpath input is missing: ${absentJar.canonicalPath}")
+        }
+
+        assertTrue(dependency.delete())
+        val failure = assertFailsWith<IllegalStateException> {
+            seal.verify(launch, app, 25)
+        }
+        assertContains(failure.message.orEmpty(), "classpath input is missing: ${dependency.canonicalPath}")
+    }
+
     private fun classes(path: String): File = root.resolve(path).apply {
         mkdirs()
         resolve("Example.class").writeText(path)

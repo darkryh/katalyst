@@ -189,6 +189,9 @@ class ProjectTestPlansTest {
                 link(tasks.named<JavaExec>("seed"))
                 link(seedWithConfig)
             }
+            gradle.projectsEvaluated {
+                seedWithConfig.configure { classpath += files("late-config") }
+            }
         """).write("src/test/kotlin/fixture/feature/Seed.kt", """
             package fixture.feature
             import fixture.core.CoreComponent
@@ -203,7 +206,11 @@ class ProjectTestPlansTest {
             }
 
             fun main(args: Array<String>) {
-                if ("--expect-seed-config" in args) checkSeedConfig()
+                if ("--expect-seed-config" in args) {
+                    checkSeedConfig()
+                    val resource = Thread.currentThread().contextClassLoader.getResource("late.properties")
+                    check(resource?.readText()?.trim() == "late=true")
+                }
                 katalystTestEnvironment { scan("fixture.core", "fixture.feature") }.use {
                     it.get<CoreComponent>()
                     it.get<SeedComponent>()
@@ -219,6 +226,7 @@ class ProjectTestPlansTest {
                 }
             }
         """).write("seed-config/seed.properties", "fixture=true")
+            .write("late-config/late.properties", "late=true")
 
         val arguments = arrayOf(":feature:seed", ":feature:seedWithConfig", ":feature:test", "--configuration-cache")
         val result = fixture.build(*arguments)
@@ -230,6 +238,11 @@ class ProjectTestPlansTest {
         val cached = fixture.build(*arguments)
         assertContains(cached.output, "Reusing configuration cache.")
         assertEquals(2, cached.output.lineSequence().count { it == "FIXTURE_SEED_BOOTED" })
+
+        val extraClass = fixture.file("feature/late-config/Unexpected.class").apply { writeText("class bytes") }
+        val failed = fixture.fail(":feature:seedWithConfig")
+        assertContains(failed.output, "differs from the layout the plan was linked against")
+        assertContains(failed.output, extraClass.path)
     }
 
     private fun testBuild(dependency: String): String = """

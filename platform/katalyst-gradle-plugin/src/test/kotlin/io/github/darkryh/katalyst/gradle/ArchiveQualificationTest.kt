@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.gradle
 
 import org.gradle.testkit.runner.TaskOutcome
 import java.io.File
+import java.net.ServerSocket
 import java.util.jar.JarFile
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -20,7 +21,6 @@ class ArchiveQualificationTest {
             pluginExtra = """id("com.gradleup.shadow") version "9.2.1"""",
             extra = """
                 tasks.shadowJar {
-                    mergeServiceFiles()
                     $shadow
                 }
             """,
@@ -39,6 +39,43 @@ class ArchiveQualificationTest {
         assertEquals(0, launch.exitCode, launch.summary)
         assertContains(launch.output, "FIXTURE_GREETER_CREATED", message = launch.summary)
         assertContains(launch.output, "Katalyst discovery path: AOT")
+    }
+
+    @Test
+    fun `a shadow archive boots with an external-only profile`() {
+        val port = ServerSocket(0).use { it.localPort }
+        val fixture = application("shadow-external-profile")
+            .write("external/application-local.yaml", """
+                ktor:
+                  deployment:
+                    port: $port
+                fixture:
+                  value: from-external-profile
+            """)
+            .write("src/main/kotlin/fixture/app/ExternalConfigProbe.kt", """
+                package fixture.app
+
+                import io.github.darkryh.katalyst.ktor.middleware.katalystMiddleware
+                import io.ktor.server.application.Application
+
+                fun Application.externalConfigProbe() = katalystMiddleware {
+                    println("FIXTURE_EXTERNAL_VALUE=" + environment.config.property("fixture.value").getString())
+                }
+            """)
+        fixture.build("shadowJar")
+
+        val launch = fixture.launch(
+            "java", "-jar", fixture.file("build/libs/fixture-app-1.0-all.jar").path,
+            environment = mapOf(
+                "KATALYST_CONFIG_DIR" to fixture.file("external").path,
+                "KATALYST_PROFILE" to "local",
+                "SERVER_PORT" to "0",
+            ),
+        )
+        assertEquals(0, launch.exitCode, launch.summary)
+        assertContains(launch.output, "Katalyst discovery path: AOT", message = launch.summary)
+        assertContains(launch.output, "FIXTURE_EXTERNAL_VALUE=from-external-profile", message = launch.summary)
+        assertContains(launch.output, "Responding at http://127.0.0.1:$port", message = launch.summary)
     }
 
     @Test
