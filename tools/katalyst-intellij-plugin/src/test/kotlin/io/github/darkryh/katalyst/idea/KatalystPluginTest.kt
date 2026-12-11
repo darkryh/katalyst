@@ -49,6 +49,31 @@ class KatalystPluginTest : BasePlatformTestCase() {
         assertEquals(EntrypointKind.INITIALIZER, KatalystPsi.classKind(klass))
     }
 
+    fun testReadinessCheckImplementationIsRecognizedAndImplicitlyUsed() {
+        myFixture.addFileToProject(
+            "ReadinessCheck.kt",
+            "package io.github.darkryh.katalyst.core.lifecycle\n\ninterface ReadinessCheck",
+        )
+        val declarations = """
+            import io.github.darkryh.katalyst.core.lifecycle.ReadinessCheck
+
+            class Probe : ReadinessCheck
+            abstract class BaseProbe : ReadinessCheck
+            class Ordinary
+        """.trimIndent()
+        val probe = classNamed(declarations, "Probe")
+        assertEquals(EntrypointKind.COMPONENT, KatalystPsi.classKind(probe))
+        assertTrue(KatalystImplicitUsageProvider().isImplicitUsage(probe))
+        assertNull(KatalystPsi.classKind(classNamed(declarations, "BaseProbe")))
+        assertNull(KatalystPsi.classKind(classNamed(declarations, "Ordinary")))
+    }
+
+    fun testReadinessDslAloneIsRecognizedAsARoute() {
+        val probe = functionNamed("fun Route.probe() = katalystReadiness()", "probe")
+        assertEquals(EntrypointKind.ROUTE, KatalystPsi.functionKind(probe))
+        assertTrue(KatalystImplicitUsageProvider().isImplicitUsage(probe.toLightMethods().single()))
+    }
+
     fun testSchemaTableObjectsAreRecognizedAndImplicitlyUsed() {
         myFixture.addFileToProject(
             "SchemaTable.kt",
@@ -70,6 +95,29 @@ class KatalystPluginTest : BasePlatformTestCase() {
         for (name in listOf("Unmanaged", "WrongBase", "NotAnObject")) {
             assertNull(KatalystPsi.classKind(classNamed(declarations, name)))
         }
+    }
+
+    // Pins audit finding 16: the linker rejects this class (SchemaTable must be an Exposed object), so the IDE
+    // must not mark it as a table. The fixture is the one the linker test links.
+    fun testClassCarryingBothTableMarkersIsNotRecognizedAsATable() {
+        myFixture.addFileToProject(
+            "SchemaTable.kt",
+            "package io.github.darkryh.katalyst.core.persistence\n\ninterface SchemaTable",
+        )
+        myFixture.addFileToProject(
+            "Table.kt",
+            "package io.github.darkryh.katalyst.core.persistence\n\ninterface Table<Id, Entity>\ninterface EntityMapping<Id, Entity>",
+        )
+        myFixture.addFileToProject(
+            "Identifiable.kt",
+            "package io.github.darkryh.katalyst.repositories\n\ninterface Identifiable<Id> { val id: Id? }",
+        )
+        val fixture = java.io.File(
+            "../../aot/katalyst-aot/src/test/kotlin/io/github/darkryh/katalyst/aotschematest/invaliddual/DualMarkedTable.kt",
+        ).readText()
+        val dual = classNamed(fixture, "DualMarkedTable")
+        assertNull(KatalystPsi.classKind(dual))
+        assertFalse(KatalystImplicitUsageProvider().isImplicitUsage(dual))
     }
 
     fun testConfigPrefixAnnotatedClassIsRecognized() {

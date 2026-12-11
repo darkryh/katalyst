@@ -238,6 +238,20 @@ Read on every boot — the engine needs them — whether or not `enableServerTun
 TLS settings live under `ktor.security.ssl` (`keyStore`, `keyAlias`, `keyStorePassword`,
 `privateKeyPassword`, `trustStore`, `trustStorePassword`, and provider/factory options).
 
+## Readiness keys
+
+Katalyst binds readiness options during bootstrap using its typed `@ConfigPrefix` mechanism.
+The timeout applies independently to each discovered check.
+
+| Key | Type | Notes |
+|-----|------|-------|
+| `readiness.check-timeout-ms` | long (ms) | Positive per-check timeout. Default is 1000 ms. A malformed or non-positive value fails bootstrap. |
+
+```yaml
+readiness:
+  check-timeout-ms: ${READINESS_CHECK_TIMEOUT_MS:1000}
+```
+
 ## Transaction keys
 
 | Key | Type | Notes |

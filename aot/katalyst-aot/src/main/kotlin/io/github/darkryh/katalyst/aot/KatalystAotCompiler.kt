@@ -109,8 +109,20 @@ object KatalystAotCompiler {
             val components = names.map { name ->
                 val node = checkNotNull(files.facts(name))
                 val interfaces = node.interfaces.map(String::binaryName)
-                val constructor = callables.constructorForPlan(node)
                 val ancestors = files.ancestors(name)
+                val constructor = if (Names.READINESS_CHECK in ancestors) {
+                    try {
+                        checkNotNull(callables.constructorForPlan(node)) { "No usable constructor" }
+                    } catch (failure: IllegalStateException) {
+                        throw IllegalStateException(
+                            "Cannot link readiness check $name: ReadinessCheck must be an instantiable " +
+                                "component. Use a top-level class or a Kotlin object. ${failure.message}",
+                            failure,
+                        )
+                    }
+                } else {
+                    callables.constructorForPlan(node)
+                }
                 val implemented = DiscoveryRules.categories.filter { it.marker in ancestors }
                 PlanComponent(
                     name, interfaces.filter(DiscoveryRules::isRegistrationAlias),
@@ -246,7 +258,7 @@ object KatalystAotCompiler {
                 if (!DiscoveryRules.routeShape(true, true, result == Type.VOID_TYPE || result.descriptor == "Lkotlin/Unit;")) continue
                 val calls = method.instructions.filterIsInstance<MethodInsnNode>().filter {
                     DiscoveryRules.routeDslCall(it.owner, it.name)
-                }.mapTo(linkedSetOf()) { it.name }
+                }.mapTo(linkedSetOf()) { it.name.removeSuffix("\$default") }
                 if (calls.isEmpty()) continue
                 val direct = receiverName in Names.ktorReceiverTypes && callables.isSimpleRoute(node, method)
                 if (!direct) callables.recordExactRoute(node, method)

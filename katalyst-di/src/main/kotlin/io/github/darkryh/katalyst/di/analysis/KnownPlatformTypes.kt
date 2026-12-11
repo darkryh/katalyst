@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.di.analysis
 
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
+import io.github.darkryh.katalyst.core.lifecycle.ApplicationReadiness
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
 import io.github.darkryh.katalyst.database.DatabaseFactory
 import io.github.darkryh.katalyst.database.SqlExecutor
@@ -25,6 +26,7 @@ internal object KnownPlatformTypes {
 
     val alwaysAvailableContracts: Set<KClass<*>> = setOf(
         ConfigProvider::class,
+        ApplicationReadiness::class,
         EventBus::class,
         KatalystContainer::class
     )

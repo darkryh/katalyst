@@ -8,6 +8,7 @@ public final class io/github/darkryh/katalyst/conventions/KatalystConventions {
 	public static final field CRUD_REPOSITORY Ljava/lang/String;
 	public static final field DSL_EXCEPTION_HANDLER Ljava/lang/String;
 	public static final field DSL_MIDDLEWARE Ljava/lang/String;
+	public static final field DSL_READINESS Ljava/lang/String;
 	public static final field DSL_ROUTING Ljava/lang/String;
 	public static final field DSL_WEBSOCKETS Ljava/lang/String;
 	public static final field EVENT_HANDLER Ljava/lang/String;
@@ -18,6 +19,7 @@ public final class io/github/darkryh/katalyst/conventions/KatalystConventions {
 	public static final field KTOR_APPLICATION Ljava/lang/String;
 	public static final field KTOR_MODULE Ljava/lang/String;
 	public static final field KTOR_ROUTE Ljava/lang/String;
+	public static final field READINESS_CHECK Ljava/lang/String;
 	public static final field SCHEDULER_JOB_HANDLE Ljava/lang/String;
 	public static final field SCHEMA_TABLE Ljava/lang/String;
 	public static final field SERVICE Ljava/lang/String;

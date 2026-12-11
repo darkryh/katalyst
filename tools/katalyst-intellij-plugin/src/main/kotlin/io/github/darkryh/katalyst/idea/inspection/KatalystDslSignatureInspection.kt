@@ -53,7 +53,7 @@ class KatalystDslSignatureInspection : LocalInspectionTool() {
                         anchor,
                         "This looks like a Katalyst route function but calls no katalyst* DSL, so it will not be discovered. " +
                             "Wrap the body in katalystRouting { } / katalystMiddleware { } / katalystWebSockets { } / " +
-                            "katalystExceptionHandler { }.",
+                            "katalystExceptionHandler { } / katalystReadiness().",
                         ProblemHighlightType.GENERIC_ERROR_OR_WARNING,
                     )
                 }

@@ -10,6 +10,7 @@ import io.ktor.server.application.*
 import io.ktor.server.config.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Object-style Netty server builder for Katalyst applications.
@@ -45,8 +46,14 @@ private fun buildEmbeddedServer(
         shutdownGracePeriod = 0
     }
     val drain = NettyRequestDrain(drainGraceMillis)
-    server.monitor.subscribe(ApplicationStarting, drain::install)
-    server.monitor.subscribe(ApplicationStopPreparing) { drain.stopAcceptingAndDrain() }
+    val drainSubscribed = AtomicBoolean(false)
+    server.monitor.subscribe(ApplicationStarting) { application ->
+        drain.install(application)
+        // Katalyst subscribes before starting the server so readiness drops before this listener drains.
+        if (drainSubscribed.compareAndSet(false, true)) {
+            server.monitor.subscribe(ApplicationStopPreparing) { drain.stopAcceptingAndDrain() }
+        }
+    }
     return server as EmbeddedServer<ApplicationEngine, ApplicationEngine.Configuration>
 }
 
