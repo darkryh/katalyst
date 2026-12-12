@@ -22,7 +22,7 @@ internal object GraphExport {
             artifact(name)?.let { mapOf("artifact" to it) }.orEmpty()
         val byName = plan.components.associateBy { it.name }
         val kinds = listOf("REPOSITORY", "COMPONENT", "SERVICE", "EVENT_HANDLER", "COMPONENT", "MIGRATION",
-            "INITIALIZER", "INITIALIZER", "INITIALIZER")
+            "INITIALIZER", "INITIALIZER", "INITIALIZER", "COMPONENT")
         val graph = buildJsonObject {
             put("schemaVersion", 1)
             put("scanPackages", buildJsonArray { plan.roots.forEach { add(it) } })

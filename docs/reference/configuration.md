@@ -123,8 +123,9 @@ when the key is present with a malformed value — combine it with `?:` to suppl
 
 Set `KATALYST_PROFILE` or the JVM system property `katalyst.profile` to select a profile such as
 `local` or `prod`. Set `KATALYST_CONFIG_DIR` or `katalyst.config.dir` to load YAML from one external
-directory. For the directory setting, a non-blank system property wins over the environment
-variable. Blank values are treated as unset. Relative paths resolve against the JVM working
+directory. For both settings, a non-blank system property wins over the environment variable, and
+blank values are treated as unset: `-Dkatalyst.profile=` selects no profile of its own and
+`KATALYST_PROFILE` then applies. Relative paths resolve against the JVM working
 directory. Set these bootstrap values at launch, before the YAML provider is constructed.
 
 | Precedence | Location | File |
@@ -135,15 +136,71 @@ directory. Set these bootstrap values at launch, before the YAML provider is con
 | 4 (highest) | External directory | `application-<profile>.yaml` |
 
 Later files override matching keys. Nested maps merge recursively, and lists and scalars replace
-earlier values. Profile files are searched when a profile is active. External files are read as
-UTF-8. In both locations, use `${VAR:default}` to read an environment variable or fall back to the
-default after the colon. Startup logs name the directory and files loaded from it. Configuration
-diagnostics identify external files as `file:/absolute/path/application.yaml`.
+earlier values. Profile files are searched when a profile is active. Both locations use UTF-8
+and accept an optional byte order mark (BOM). Use `${VAR:default}` to read an environment variable
+or fall back to the default after the colon. Startup logs name the directory and files loaded from
+it. Configuration diagnostics identify external files as `file:/absolute/path/application.yaml`.
 
 Startup fails if the configured path is missing or is a regular file. The error names the path
 and the system property or environment variable that selected it. Individual files are optional.
+Empty files and files containing only whitespace or comments contribute no settings.
 An active profile requires at least one non-empty profile file across the two locations. The error
-names the profile and, when configured, the external directory that was searched.
+names the profile and, when configured, the external directory that was searched. Invalid YAML or
+invalid UTF-8 fails startup with the classpath resource name or the absolute file path. The error
+gives the line and column and the kind of problem but never quotes the file, because a
+configuration file can hold secrets. A document is limited to 3 MiB; larger files are rejected
+without being read in full.
+
+### Precedence for the application and the server
+
+The application's `ConfigProvider` (and so `@ConfigPrefix` binding, generated binders and telemetry) and the
+Ktor engine read the same YAML files with the same profile (including files in the working directory), the
+same merge of the packaged and external files, and the same placeholder rules. `${VAR}` placeholders are
+expanded once after the merge:
+
+- `${VAR:default}` uses the variable when set and the default otherwise. For `${NAME}` the lookup is a JVM
+  system property named exactly `NAME` first, then the environment variable named exactly `NAME`. Nothing
+  is translated: `-Dapp.secret=x` does not feed `${APP_SECRET}` and does not override the key `app.secret`.
+- An empty placeholder (`${VAR:}`, `$VAR:`) means unset for application configuration: the key is absent, so
+  Kotlin defaults apply (`Int`, `Duration`, `String` with a default) and `String?` is null. The engine keeps
+  the empty string as Ktor did; it only reads `ktor.*` keys. A literal `""` in YAML is a value.
+- A value that is exactly `${VAR}` with no default is required. If it is unset and no higher layer
+  replaces the value, startup fails with a message naming the variable, the configuration key and the
+  file, never a value.
+
+One precedence table covers both, from lowest to highest:
+
+| Precedence | Source | Application config | Server |
+|------------|--------|--------------------|--------|
+| 1 (lowest) | Packaged YAML, or `application*.yaml` in the working directory when the classpath has none and no external directory is configured | yes | yes |
+| 2 | External directory YAML (`$KATALYST_CONFIG_DIR/application.yaml`, then `application-<profile>.yaml`) | yes | yes |
+| 3 | JVM system properties starting with `ktor.` (`-Dktor.deployment.port=9000`) | no | yes |
+| 4 | Real `-P:key=value` command-line options (`-P:app.greeting=cli=value`), values kept exactly | yes | yes |
+| 5 (highest) | Ktor's own options (`-port=9200`, `-host=...`, `-sslPort=...`) | no | yes |
+
+`-P:` options reach `getString`, `getInt`, typed binding and telemetry (which attributes the key to
+`command-line:-P`) once the provider is installed through `enableYamlConfiguration()` or
+`configuration(source)`. A provider you register as a bean yourself does not see them.
+
+Values in packaged YAML (and a working-directory file) also keep Ktor's own reference syntax:
+`port: $PORT`, `port: "$PORT:8080"`, `$?NAME` (optional), `$$` (a literal `$`) and a reference to
+another key such as `$ktor.deployment.port`. A JVM system property is read before the environment
+variable, as in Ktor. Values from the external directory are not interpreted this way: a value that
+starts with `$` there is kept as written.
+
+Lists and maps follow the YAML rules above: a list in a higher file replaces the whole list,
+including `[]`. Keys and values are never encoded as command-line text, so `=`, spaces and newlines
+in YAML are preserved.
+
+An explicit `-config=<file>` option replaces the YAML layers for the server: Katalyst adds no
+packaged or external layer to Ktor, which applies its usual defaults, such as host `0.0.0.0`. The same
+holds when no config loader supplies a layered configuration. Only
+the exact `-config=` option counts; `-configExtra=x` is an ordinary argument. The application's
+`ConfigProvider` still reads the YAML layers for application settings.
+
+`ktor.deployment.host`, `ktor.deployment.port` and `ktor.deployment.sslPort` in the application's
+deployment configuration are always the connectors the engine binds, including values that come
+from `-port`, `-host` or a JVM property.
 
 For local secrets, add `config-local/` to `.gitignore` and put overrides in
 `config-local/application-local.yaml`. Run from the project directory.
@@ -237,6 +294,20 @@ Read on every boot — the engine needs them — whether or not `enableServerTun
 
 TLS settings live under `ktor.security.ssl` (`keyStore`, `keyAlias`, `keyStorePassword`,
 `privateKeyPassword`, `trustStore`, `trustStorePassword`, and provider/factory options).
+
+## Readiness keys
+
+Katalyst binds readiness options during bootstrap using its typed `@ConfigPrefix` mechanism.
+The timeout applies independently to each discovered check.
+
+| Key | Type | Notes |
+|-----|------|-------|
+| `readiness.check-timeout-ms` | long (ms) | Positive per-check timeout. Default is 1000 ms. A malformed or non-positive value fails bootstrap. |
+
+```yaml
+readiness:
+  check-timeout-ms: ${READINESS_CHECK_TIMEOUT_MS:1000}
+```
 
 ## Transaction keys
 

@@ -49,6 +49,8 @@ object KatalystConventions {
         "io.github.darkryh.katalyst.di.lifecycle.ReadyHook"
     const val APPLICATION_SHUTDOWN_HOOK: String =
         "io.github.darkryh.katalyst.di.lifecycle.ShutdownHook"
+    /** Marker for a constructor-injected application readiness check. */
+    const val READINESS_CHECK: String = "io.github.darkryh.katalyst.core.lifecycle.ReadinessCheck"
     const val CONFIG_BINDING: String =
         "io.github.darkryh.katalyst.config.provider.ConfigBinding"
 
@@ -99,6 +101,7 @@ object KatalystConventions {
         APPLICATION_INITIALIZER,
         APPLICATION_READY_INITIALIZER,
         APPLICATION_SHUTDOWN_HOOK,
+        READINESS_CHECK,
         CONFIG_BINDING,
     )
 
@@ -120,12 +123,16 @@ object KatalystConventions {
     // ---------------------------------------------------------------------------------
 
     const val DSL_ROUTING: String = "katalystRouting"
+
+    /** Route DSL that installs the opt-in application readiness probe. */
+    const val DSL_READINESS: String = "katalystReadiness"
     const val DSL_WEBSOCKETS: String = "katalystWebSockets"
     const val DSL_EXCEPTION_HANDLER: String = "katalystExceptionHandler"
     const val DSL_MIDDLEWARE: String = "katalystMiddleware"
 
     val dslMethodNames: Set<String> = setOf(
         DSL_ROUTING,
+        DSL_READINESS,
         DSL_WEBSOCKETS,
         DSL_EXCEPTION_HANDLER,
         DSL_MIDDLEWARE,
@@ -138,6 +145,7 @@ object KatalystConventions {
      */
     val dslOwnerInternalNames: Set<String> = setOf(
         "io/github/darkryh/katalyst/ktor/builder/RoutingBuilderKt",
+        "io/github/darkryh/katalyst/ktor/builder/ReadinessBuilderKt",
         "io/github/darkryh/katalyst/ktor/websocket/WebSocketBuilderKt",
         "io/github/darkryh/katalyst/websockets/builder/WebSocketBuilderKt",
         "io/github/darkryh/katalyst/ktor/builder/ExceptionHandlerBuilderKt",

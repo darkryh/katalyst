@@ -3,12 +3,14 @@ package io.github.darkryh.katalyst.di.config
 import io.github.darkryh.katalyst.di.aot.BootstrapInventory
 import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.config.DatabaseConfig
+import io.github.darkryh.katalyst.config.provider.ConfigBinder
 import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.core.di.get
 import io.github.darkryh.katalyst.core.di.getOrNull
+import io.github.darkryh.katalyst.core.lifecycle.ApplicationReadiness
 import io.github.darkryh.katalyst.core.lifecycle.ApplicationShutdown
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
 import io.github.darkryh.katalyst.database.DatabaseFactory
@@ -25,11 +27,14 @@ import io.github.darkryh.katalyst.di.internal.ComponentRegistrationOrchestrator
 import io.github.darkryh.katalyst.di.internal.TableRegistry
 import io.github.darkryh.katalyst.di.lifecycle.BootstrapLifecycle
 import io.github.darkryh.katalyst.di.lifecycle.BootstrapProgress
-import io.github.darkryh.katalyst.di.lifecycle.StartupHookRunner
+import io.github.darkryh.katalyst.di.lifecycle.LifecycleApplicationReadiness
+import io.github.darkryh.katalyst.di.lifecycle.ReadinessConfig
 import io.github.darkryh.katalyst.di.lifecycle.ReadyHookRunner
 import io.github.darkryh.katalyst.di.lifecycle.ShutdownHookRunner
+import io.github.darkryh.katalyst.di.lifecycle.StartupHookRunner
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarningsAggregator
+import io.github.darkryh.katalyst.di.lifecycle.lifecycleReadiness
 import io.github.darkryh.katalyst.di.module.PendingDatabaseFactory
 import io.github.darkryh.katalyst.di.module.coreDIModule
 import io.github.darkryh.katalyst.di.registry.RegistryManager
@@ -39,7 +44,7 @@ import io.github.darkryh.katalyst.events.bus.adapter.EventsTransactionAdapter
 import io.github.darkryh.katalyst.transactions.config.TransactionConfig
 import io.github.darkryh.katalyst.transactions.config.TransactionIsolationLevel
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.slf4j.LoggerFactory
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
@@ -173,6 +178,7 @@ internal fun bootstrapKatalystContainerInternal(
     allowOverrides: Boolean = false,
     schemaManagement: SchemaManagementOptions,
     beanEngine: KatalystBeanEngine?,
+    configurationSource: ConfigProvider? = null,
 ): KatalystContainer {
     val logger = LoggerFactory.getLogger("bootstrapKatalystContainer")
 
@@ -213,10 +219,12 @@ internal fun bootstrapKatalystContainerInternal(
     }
 
 
-    // Register ServerConfiguration and engine as singletons for DI injection
+    // The state exists before any eager bean construction. Bind its options once all modules are loaded.
+    val readiness = LifecycleApplicationReadiness()
     modules.add(
         katalystBeanModule {
             single { serverConfig }
+            single<ApplicationReadiness> { readiness }
         }
     )
 
@@ -255,6 +263,9 @@ internal fun bootstrapKatalystContainerInternal(
     // PHASE 2: Component Discovery & Registration with Validation
     BootstrapProgress.startLifecycle(BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION)
     try {
+        (container.getOrNull<ConfigProvider>() ?: configurationSource)?.let { provider ->
+            readiness.configure(ConfigBinder.bind(ReadinessConfig::class, provider) as ReadinessConfig)
+        }
         logger.info("Starting ComponentRegistrationOrchestrator with dependency validation...")
         val orchestrator = ComponentRegistrationOrchestrator(
             container,
@@ -360,7 +371,7 @@ internal fun bootstrapKatalystContainerInternal(
                     SchemaPolicy.CREATE_MISSING,
                     SchemaPolicy.CREATE_MISSING_AND_VALIDATE -> {
                         transactionManager.transaction {
-                            TransactionManager.current().ensureAdditiveSchema(
+                            (this as JdbcTransaction).ensureAdditiveSchema(
                                 exposedTables,
                                 createMissingColumns = schemaManagement.createMissingColumns,
                                 startupLogger = logger,
@@ -380,11 +391,11 @@ internal fun bootstrapKatalystContainerInternal(
                             isolationLevel = TransactionIsolationLevel.READ_COMMITTED
                         )
                     ) {
-                        TransactionManager.current().inspectSchema(exposedTables)
+                        (this as JdbcTransaction).inspectSchema(exposedTables)
                     }
-                    BootstrapInventory.recordSchemaDrift(drift.statements.size)
+                    BootstrapInventory.recordSchemaDrift(drift.statements.size + drift.unresolvedReferences.size)
                     reportSchemaDrift(drift, schemaManagement.failOnPendingStatements)
-                    if (drift.statements.isEmpty()) {
+                    if (drift.statements.isEmpty() && drift.unresolvedReferences.isEmpty()) {
                         logger.info("Database schema validated - no pending migration statements")
                     }
                 }
@@ -529,6 +540,7 @@ fun initializeKatalystStandalone(
  */
 fun stopKatalystStandalone() {
     synchronized(shutdownLock) {
+        KatalystContainerProvider.currentOrNull()?.lifecycleReadiness()?.markStopping()
         logger.info("Stopping Katalyst DI")
         val engine = KatalystBeanEngines.activeOrNull()
         if (engine == null) {
@@ -647,6 +659,10 @@ fun runPreStartInitializers(container: KatalystContainer = KatalystContainerProv
     }
 }
 
+/**
+ * Runs runtime-ready hooks. A standalone container without an HTTP engine becomes ready here.
+ * For [io.github.darkryh.katalyst.di.katalystApplication], the server owns the readiness transition.
+ */
 fun runRuntimeReadyInitializers(container: KatalystContainer = KatalystContainerProvider.current()) {
     try {
         BootstrapProgress.startLifecycleCompact(BootstrapLifecycle.RUNTIME_READY_INITIALIZERS)
@@ -654,6 +670,9 @@ fun runRuntimeReadyInitializers(container: KatalystContainer = KatalystContainer
         val runner = ReadyHookRunner(container)
         runBlocking {
             runner.invokeAll()
+        }
+        if (container.getOrNull<ServerConfiguration>()?.engine == null) {
+            container.lifecycleReadiness()?.markReady(container)
         }
         logger.info("Runtime-ready initialization lifecycle completed")
         BootstrapProgress.completeLifecycle(

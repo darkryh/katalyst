@@ -10,6 +10,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
   katalyst.ditest.config.RejectingConfig
@@ -30,6 +31,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
   katalyst.ditest.tables.ExplodingTable
 configs
@@ -50,6 +52,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
   katalyst.ditest.validtable.RegistrationProbeTable
 configs
@@ -70,6 +73,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
   katalyst.ditest.chartables.CharClassTable
   katalyst.ditest.chartables.CharObjectTable
@@ -93,6 +97,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes
@@ -131,6 +136,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes
@@ -190,8 +196,10 @@ category shutdown hooks
   io.github.darkryh.katalyst.di.lifecycle.AlphaHook
   io.github.darkryh.katalyst.di.lifecycle.GammaHook
   io.github.darkryh.katalyst.di.lifecycle.BetaHook
+category readiness checks
 tables
 configs
+  io.github.darkryh.katalyst.di.lifecycle.ReadinessConfig
 routes
   -50 io.github.darkryh.katalyst.di.internal.RouteFunctionModuleOrderTestKt.configureFilters(Lio/ktor/server/application/Application;)V
   0 io.github.darkryh.katalyst.di.internal.RouteFunctionModuleOrderTestKt.exposeRoutes(Lio/ktor/server/routing/Route;)V
@@ -490,6 +498,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes

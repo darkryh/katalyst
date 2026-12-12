@@ -70,30 +70,26 @@ class LaunchesTest {
         val fixture = application("run-overlay-missing-jar", extra = """
             tasks.named<JavaExec>("run") { classpath += files("absent.JAR") }
         """)
-        val failed = fixture.fail("run")
         val missingJar = fixture.file("absent.JAR").canonicalPath
-        assertContains(failed.output, "invalid extra entries: $missingJar does not exist")
+        fixture.fail("run", "invalid extra entries: $missingJar does not exist")
     }
 
     @Test
     fun `run rejects an extra directory containing a class`() {
         val fixture = application("run-overlay-class", extra = RUN_WITH_OVERLAY)
             .write("config-only/nested/Unexpected.class", "class bytes")
-        val failed = fixture.fail("run")
-        assertContains(failed.output, "differs from the layout the plan was linked against")
-        assertContains(failed.output, fixture.file("config-only/nested/Unexpected.class").path)
-        assertContains(failed.output, "resource-only directories")
-        assertContains(failed.output, "katalyst.config.dir")
-        assertContains(failed.output, "KATALYST_CONFIG_DIR")
+        fixture.fail(
+            "run", "differs from the layout the plan was linked against",
+            fixture.file("config-only/nested/Unexpected.class").path,
+            "resource-only directories", "katalyst.config.dir", "KATALYST_CONFIG_DIR",
+        )
     }
 
     @Test
     fun `run rejects an extra directory containing Katalyst metadata`() {
         val fixture = application("run-overlay-metadata", extra = RUN_WITH_OVERLAY)
             .write("config-only/META-INF/katalyst/extra.txt", "unexpected metadata")
-        val failed = fixture.fail("run")
-        assertContains(failed.output, "differs from the layout the plan was linked against")
-        assertContains(failed.output, fixture.file("config-only/META-INF/katalyst").path)
+        fixture.fail("run", "differs from the layout the plan was linked against", fixture.file("config-only/META-INF/katalyst").path)
     }
 
     @Test
@@ -103,9 +99,7 @@ class LaunchesTest {
         """)
         val jar = fixture.file("extra.jar")
         JarOutputStream(jar.outputStream()).close()
-        val failed = fixture.fail("run")
-        assertContains(failed.output, "differs from the layout the plan was linked against")
-        assertContains(failed.output, "${jar.path} is not a directory")
+        fixture.fail("run", "differs from the layout the plan was linked against", "${jar.path} is not a directory")
     }
 
     @Test
@@ -116,9 +110,7 @@ class LaunchesTest {
                 classpath = files(provider { linked.files.reversed() }).builtBy(linked) + files("config-only")
             }
         """).write("config-only/application-local.yaml", "fixture: value")
-        val failed = fixture.fail("run")
-        assertContains(failed.output, "differs from the layout the plan was linked against")
-        assertContains(failed.output, "the entries are in a different order")
+        fixture.fail("run", "differs from the layout the plan was linked against", "the entries are in a different order")
     }
 
     @Test
@@ -129,9 +121,10 @@ class LaunchesTest {
                 classpath = classpath.filter { it != resources } + files("config-only")
             }
         """).write("config-only/application-local.yaml", "fixture: value")
-        val failed = fixture.fail("run")
-        assertContains(failed.output, "differs from the layout the plan was linked against")
-        assertContains(failed.output, "missing entries: ${fixture.file("build/resources/main").canonicalPath}")
+        val failed = fixture.fail(
+            "run", "differs from the layout the plan was linked against",
+            "missing entries: ${fixture.file("build/resources/main").canonicalPath}",
+        )
         assertFalse("extra entries:" in failed.output)
     }
 
@@ -156,8 +149,7 @@ class LaunchesTest {
                 classpath = files(tasks.named<io.github.darkryh.katalyst.gradle.KatalystAotTask>("katalystAotWorker").flatMap { it.planDirectory }) + classpath
             }
         """)
-        val failed = fixture.fail("run")
-        assertContains(failed.output, "carries 2 launch plans")
+        fixture.fail("run", "carries 2 launch plans")
     }
 
     @Test

@@ -37,6 +37,43 @@ fun Route.authRoutes(service: AuthenticationService) = katalystRouting {
 }
 ```
 
+## katalystReadiness
+
+Installs an opt-in GET route at the supplied path, relative to the current `Route`. A top-level
+route extension that calls this DSL is discovered under `scanPackages`, just like other routes.
+
+```kotlin
+fun Route.katalystReadiness(path: String = "/readiness")
+```
+
+Requests that reach the route receive `application/json` and `Cache-Control: no-store`.
+A successful probe returns 200 and `{"ready":true,"state":"READY","failures":[]}`.
+An unsuccessful probe returns 503. For example, a check failure after successful startup
+could return the following body.
+
+```json
+{
+  "ready": false,
+  "state": "READY",
+  "failures": [
+    { "check": "com.example.DatabaseReadiness", "reason": "Timed out after 1000 ms" }
+  ]
+}
+```
+
+| Lifecycle state | Meaning |
+|---|---|
+| `STARTING` | Bootstrap is in progress. Readiness waits for migrations, schema policy, startup hooks, the listening server, and successful completion of ready hooks. |
+| `READY` | Bootstrap completed. Each probe runs the application's checks concurrently. If any check fails, the report's `ready` field is false while the lifecycle stays `READY`. |
+| `STOPPING` | Shutdown has begun. New probes skip dependency checks, and a probe already evaluating checks cannot report a successful result once it observes shutdown. |
+
+A standalone bootstrap without an HTTP engine, including the default test environment, can
+become ready after runtime-ready hooks finish. Application code can inject `ApplicationReadiness`
+from `io.github.darkryh.katalyst.core.lifecycle` and call `check()` for the same report.
+
+See [Configure application readiness](../how-to/configure-readiness.md) for authentication,
+Kubernetes, and load balancer setup.
+
 ## katalystMiddleware
 
 Installs Ktor plugins and applies cross-cutting setup. Defined on `Application`.

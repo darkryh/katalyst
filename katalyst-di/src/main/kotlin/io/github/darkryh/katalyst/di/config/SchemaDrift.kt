@@ -1,5 +1,10 @@
 package io.github.darkryh.katalyst.di.config
 
+import io.github.darkryh.katalyst.database.liveColumnName
+import io.github.darkryh.katalyst.database.liveColumns
+import io.github.darkryh.katalyst.database.readCatalogFresh
+import io.github.darkryh.katalyst.database.requireCurrentForItsDatabase
+import io.github.darkryh.katalyst.database.unresolvedReferences
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.InternalApi
 import org.jetbrains.exposed.v1.core.ReferenceOption
@@ -10,6 +15,7 @@ import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.autoIncColumnType
 import org.jetbrains.exposed.v1.core.isAutoInc
 import org.jetbrains.exposed.v1.core.vendors.ColumnMetadata
+import org.jetbrains.exposed.v1.core.vendors.PrimaryKeyMetadata
 import org.jetbrains.exposed.v1.core.vendors.H2Dialect
 import org.jetbrains.exposed.v1.core.vendors.MysqlDialect
 import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
@@ -21,7 +27,8 @@ import org.jetbrains.exposed.v1.jdbc.exists
 import org.jetbrains.exposed.v1.jdbc.vendors.currentDialectMetadata
 import org.slf4j.LoggerFactory
 
-private val logger = LoggerFactory.getLogger("io.github.darkryh.katalyst.di.config.SchemaDrift")
+internal val schemaDriftLogger = LoggerFactory.getLogger("io.github.darkryh.katalyst.di.config.SchemaDrift")
+private val logger = schemaDriftLogger
 private const val STATEMENT_LIMIT = 50
 
 internal class SchemaDrift(
@@ -29,9 +36,13 @@ internal class SchemaDrift(
     val changed: List<List<String>>,
     val extra: Set<String>,
     deferred: List<String>,
+    val unvalidatedChecks: List<String> = emptyList(),
+    validationStatements: List<String> = emptyList(),
+    val unresolvedReferences: List<String> = emptyList(),
+    val advisories: List<String> = emptyList(),
 ) {
     // A difference can need multiple statements, such as replacing an FK or an index.
-    val statements = (missing.flatten() + deferred + changed.flatten()).distinct()
+    val statements = (missing.flatten() + deferred + changed.flatten() + validationStatements).distinct()
 }
 
 internal fun reportSchemaDrift(drift: SchemaDrift, failOnPendingStatements: Boolean) {
@@ -46,14 +57,20 @@ internal fun reportSchemaDrift(drift: SchemaDrift, failOnPendingStatements: Bool
         }
     }
     val statements = drift.statements
-    if (statements.isEmpty()) return
+    if (statements.isEmpty() && drift.unresolvedReferences.isEmpty()) return
 
+    val unvalidated = drift.unvalidatedChecks
     val heading = "Database schema differs from the model: ${drift.missing.size} missing, " +
-        "${drift.changed.size} changed object(s). Apply these with a migration:"
+        "${drift.changed.size} changed object(s)" +
+        (if (unvalidated.isEmpty()) "" else ", ${unvalidated.size} unvalidated CHECK constraint(s)") +
+        (if (drift.unresolvedReferences.isEmpty()) "" else ", ${drift.unresolvedReferences.size} unresolved table reference(s)") +
+        ". Apply these with a migration:"
     val listed = statements.take(STATEMENT_LIMIT).map(::formatStatement)
     val message = buildString {
         append(heading)
         listed.forEach { append('\n').append(it) }
+        drift.unresolvedReferences.forEach { append('\n').append(it) }
+        drift.advisories.forEach { append('\n').append(it) }
         if (statements.size > STATEMENT_LIMIT) {
             append("\n… and ${statements.size - STATEMENT_LIMIT} more (enable DEBUG for ${logger.name} for the full list)")
         }
@@ -85,8 +102,11 @@ private fun formatStatement(sql: String): String {
     return if (table == null) line else "[$table] $line"
 }
 
-internal fun JdbcTransaction.inspectSchema(tables: Array<out Table>): SchemaDrift =
-    SchemaInspection(this, SchemaUtils.sortTablesByReferences(tables.asList()).filter { it in tables }).inspect()
+internal fun JdbcTransaction.inspectSchema(tables: Array<out Table>): SchemaDrift {
+    requireCurrentForItsDatabase("inspectSchema")
+    readCatalogFresh()
+    return SchemaInspection(this, SchemaUtils.sortTablesByReferences(tables.asList()).filter { it in tables }).inspect()
+}
 
 @OptIn(InternalApi::class)
 private class SchemaInspection(
@@ -99,11 +119,15 @@ private class SchemaInspection(
     private val missing = mutableListOf<List<String>>()
     private val changed = mutableListOf<List<String>>()
     private val extra = linkedSetOf<String>()
+    private val unvalidated = mutableListOf<String>()
+    private val validationStatements = mutableListOf<String>()
+    private val advisories = mutableListOf<String>()
     private val implicitSequences = mutableMapOf<Column<*>, DatabaseObjectName>()
+    private val expressionProbe by lazy { PostgresExpressionProbe(transaction, metadata) }
 
     fun inspect(): SchemaDrift {
         val (existing, absent) = tables.partition { it.exists() }
-        val columns = if (existing.isEmpty()) emptyMap() else dialectMetadata.tableColumns(*existing.toTypedArray())
+        val columns = if (existing.isEmpty()) emptyMap() else transaction.liveColumns(existing)
         absent.mapNotNull { it.schemaName }.distinct().map(::Schema).filterNot { it.exists() }
             .forEach { missing.addStatements(it.createStatement()) }
         inspectSequences(columns)
@@ -119,40 +143,89 @@ private class SchemaInspection(
 
         if (existing.isNotEmpty()) inspectExistingTables(existing, columns)
         // Deferred FKs belong to the missing tables already counted above.
-        return SchemaDrift(missing, changed, extra, deferred)
+        return SchemaDrift(
+            missing, changed, extra, deferred, unvalidated, validationStatements,
+            transaction.unresolvedReferences(tables).map { it.describe() }, advisories,
+        )
     }
 
     private fun inspectExistingTables(tables: List<Table>, columns: Map<Table, List<ColumnMetadata>>) {
-        val keys = dialectMetadata.existingPrimaryKeys(*tables.toTypedArray())
+        val keys = metadata.primaryKeys(tables)
         val indexes = metadata.indexes(tables)
-        val checks = if (dialect.supportsAlterCheckConstraint) {
-            dialectMetadata.existingCheckConstraints(*tables.toTypedArray())
-        } else {
-            emptyMap()
-        }
-        val (missingChecks, extraChecks) = checks.filterAndLogMissingAndUnmappedCheckConstraints(
-            withLogs = false, tables = tables.toTypedArray(),
-        )
-        missingChecks.forEach { missing.addStatements(it.createStatement()) }
+        inspectChecks(tables)
 
         for (table in tables) {
             val tableName = metadata.nameOf(table)
             val liveColumns = columns[table].orEmpty()
             val missingColumns = inspectColumns(table, liveColumns)
-            val primaryKey = table.primaryKey
-            if (primaryKey == null) {
-                keys[table]?.let { extra += "constraint ${metadata.sqlName(tableName)}.${metadata.quoteIdentifier(it.name)}" }
-            } else if (keys[table] == null && dialect !is SQLiteDialect &&
-                transaction.db.supportsAlterTableWithAddColumn && primaryKey.columns.none { it in missingColumns }
-            ) {
-                val name = primaryKey.name.takeUnless { it == "pk_${table.tableNameWithoutSchemeSanitized}" }
-                missing.addStatements(listOf(dialect.addPrimaryKey(table, name, *primaryKey.columns)))
-            }
+            inspectPrimaryKey(table, keys[table], missingColumns)
 
             val foreignKeys = if (dialect is SQLiteDialect) emptyList() else metadata.foreignKeys(table)
             inspectForeignKeys(table, foreignKeys)
             inspectIndexes(table, indexes[table].orEmpty(), foreignKeys)
         }
+    }
+
+    private fun inspectPrimaryKey(table: Table, live: PrimaryKeyMetadata?, missingColumns: Set<Column<*>>) {
+        val tableName = metadata.nameOf(table)
+        val primaryKey = table.primaryKey
+        if (primaryKey == null) {
+            live?.let { extra += "constraint ${metadata.sqlName(tableName)}.${metadata.quoteIdentifier(it.name)}" }
+            return
+        }
+        if (dialect is SQLiteDialect || !transaction.db.supportsAlterTableWithAddColumn) return
+        val name = primaryKey.name.takeUnless { it == "pk_${table.tableNameWithoutSchemeSanitized}" }
+        if (live == null) {
+            if (primaryKey.columns.none { it in missingColumns }) {
+                missing.addStatements(listOf(dialect.addPrimaryKey(table, name, *primaryKey.columns)))
+            }
+            return
+        }
+        // Key order matters: PRIMARY KEY (a, b) and (b, a) serve different lookups and references.
+        val sameKey = live.columnNames.size == primaryKey.columns.size &&
+            primaryKey.columns.zip(live.columnNames).all { (column, liveName) -> transaction.liveColumnName(column, listOf(liveName)) != null }
+        if (!sameKey) {
+            val add = dialect.addPrimaryKey(table, name, *primaryKey.columns)
+            val owner = transaction.identity(table)
+            val referencing = metadata.referencingKeys(table)
+            if (referencing.isNotEmpty()) {
+                advisories += "Replacing the primary key of ${metadata.sqlName(tableName)} will fail while " +
+                    "${referencing.joinToString()} reference it. Drop those foreign keys first and re-create " +
+                    "them after the new key exists."
+            }
+            changed.addStatements(
+                if (dialect is MysqlDialect) {
+                    listOf("ALTER TABLE $owner DROP PRIMARY KEY, ${add.substringAfter("$owner ")}")
+                } else {
+                    listOf("ALTER TABLE $owner DROP CONSTRAINT ${metadata.quoteIdentifier(live.name)}", add)
+                },
+            )
+        }
+    }
+
+    private fun inspectChecks(tables: List<Table>) {
+        if (!dialect.supportsAlterCheckConstraint) return
+        if (dialect is PostgreSQLDialect) {
+            for (table in tables) {
+                val checks = expressionProbe.inspect(table)
+                missing += checks.missing
+                changed += checks.changed
+                extra += checks.extra
+                unvalidated += checks.unvalidated
+                validationStatements += checks.validationStatements
+            }
+            return
+        }
+
+        val checks = if (dialect is MysqlDialect) {
+            metadata.mysqlChecks(tables)
+        } else {
+            dialectMetadata.existingCheckConstraints(*tables.toTypedArray())
+        }
+        val (missingChecks, extraChecks) = checks.filterAndLogMissingAndUnmappedCheckConstraints(
+            withLogs = false, tables = tables.toTypedArray(),
+        )
+        missingChecks.forEach { missing.addStatements(it.createStatement()) }
         val names = tables.associateBy { transaction.identity(it) }
         for (check in extraChecks) {
             val table = names.getValue(check.tableName)
@@ -164,9 +237,8 @@ private class SchemaInspection(
         val remaining = live.toMutableList()
         val missingColumns = mutableSetOf<Column<*>>()
         for (column in table.columns) {
-            val name = metadata.storedIdentifier(transaction.identity(column))
-            val existing = remaining.firstOrNull { it.name == name }
-                ?: remaining.firstOrNull { it.name.equals(column.nameUnquoted(), ignoreCase = true) }
+            val existing = transaction.liveColumnName(column, remaining.map { it.name })
+                ?.let { name -> remaining.first { it.name == name } }
             if (existing == null) {
                 missingColumns += column
                 missing.addStatements(column.ddl)
@@ -200,12 +272,20 @@ private class SchemaInspection(
         val unquotedFallback = "${tableName.replace("\"", "")}_${column.name}_seq"
         val fallback = if ('.' in tableName) "\"$unquotedFallback\"" else unquotedFallback
         // Exposed otherwise quotes the table and schema as one name in the sequence/owner DDL.
-        return statements.map {
+        val rewritten = statements.map {
             if (it.startsWith("ALTER SEQUENCE ") && " OWNED BY " in it) {
                 "ALTER SEQUENCE $sequenceName OWNED BY $owner"
             } else {
                 it.replaceFirst("nextval('$fallback')", "nextval('${sequenceName.replace("'", "''")}')")
             }
+        }
+        // A new generator starts at 1, which collides with keys the table already holds.
+        // Continue after them: the statement is safe whether the table is empty or populated.
+        return if (rewritten.any { "SET DEFAULT nextval(" in it }) {
+            rewritten + ("SELECT setval('${sequenceName.replace("'", "''")}', " +
+                "COALESCE((SELECT MAX($columnName) FROM ${transaction.identity(column.table)}), 0) + 1, false)")
+        } else {
+            rewritten
         }
     }
 
@@ -249,6 +329,14 @@ private class SchemaInspection(
     private fun inspectIndexes(table: Table, indexes: List<LiveIndex>, keys: List<LiveForeignKey>) {
         val remaining = indexes.filterNot { dialect is SQLiteDialect && it.name.startsWith("sqlite_") }.toMutableList()
         val tableName = metadata.nameOf(table)
+        // PostgreSQL normalizes predicates and expressions, so the server compares them for us.
+        val definitions by lazy {
+            if (dialect is PostgreSQLDialect) {
+                expressionProbe.indexDefinitions(table, table.indices.filter { it.filterCondition != null || !it.functions.isNullOrEmpty() })
+            } else {
+                emptyMap()
+            }
+        }
         for (model in table.indices) {
             val name = metadata.storedIdentifier(transaction.db.identifierManager.cutIfNecessaryAndQuote(model.indexName))
             val columns = model.columns.map { metadata.storedIdentifier(transaction.identity(it)) }
@@ -256,7 +344,8 @@ private class SchemaInspection(
             val functional = !model.functions.isNullOrEmpty()
             fun LiveIndex.matches() = this.columns == columns && unique == model.unique &&
                 this.partial == partial && this.functional == functional &&
-                (model.indexType == null || type == null || model.indexType.equals(type, ignoreCase = true))
+                (model.indexType == null || type == null || model.indexType.equals(type, ignoreCase = true)) &&
+                sameExpressions(definitions, this)
 
             val existing = remaining.firstOrNull { it.name == name }
                 ?: remaining.firstOrNull { !partial && !functional && it.matches() }
@@ -283,11 +372,20 @@ private class SchemaInspection(
         }
     }
 
+    // An index whose predicate or expressions could not be compared counts as unchanged. The probe
+    // has already warned, and the other dialects compare partial and expression indexes by shape only.
+    private fun sameExpressions(definitions: Map<String, PostgresExpressionProbe.IndexDefinition>, live: LiveIndex): Boolean {
+        if (!live.partial && !live.functional) return true
+        val expected = definitions[live.name] ?: return true
+        return expected.predicate == live.predicate && expected.expressions == live.expressions
+    }
+
     private fun inspectSequences(columns: Map<Table, List<ColumnMetadata>>) {
         if (!dialect.supportsCreateSequence) return
         val live = metadata.sequences()
         val byName = live.associateBy { it.name }
         val byOwner = live.filter { it.owner != null }.associateBy { it.owner to it.column }
+        val byDefault = metadata.sequenceDefaults()
         val expected = mutableSetOf<DatabaseObjectName>()
         for (table in tables) {
             val tableName = metadata.nameOf(table)
@@ -299,7 +397,9 @@ private class SchemaInspection(
                     val columnName = metadata.storedIdentifier(transaction.identity(column))
                     // Adding a serial column also creates its sequence.
                     if (columns[table].orEmpty().none { it.name.equals(columnName, ignoreCase = true) }) continue
-                    (byOwner[tableName to columnName]?.name ?: tableName.child("${tableName.name}_${columnName}_seq"))
+                    // The default's own sequence wins: it works without being owned by the column.
+                    (byDefault[tableName to columnName] ?: byOwner[tableName to columnName]?.name
+                        ?: tableName.child("${tableName.name}_${columnName}_seq"))
                         .also { implicitSequences[column] = it }
                 } else {
                     continue

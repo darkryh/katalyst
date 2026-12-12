@@ -18,7 +18,7 @@ class ArchiveQualificationTest {
         """)
         write("build.gradle.kts", applicationBuild(
             testDependencies = false,
-            pluginExtra = """id("com.gradleup.shadow") version "9.2.1"""",
+            pluginExtra = """id("com.gradleup.shadow") version "${Runtime.shadowVersion}"""",
             extra = """
                 tasks.shadowJar {
                     $shadow
@@ -93,6 +93,27 @@ class ArchiveQualificationTest {
         assertContains(launch.output, "Katalyst discovery path: AOT")
     }
 
+    // Pins finding 14: a fat launch rejected an absent overlay directory that Gradle `run` and a thin launch accept.
+    @Test
+    fun `a shadow archive accepts an absent optional overlay directory but not an absent JAR`() {
+        val fixture = application("shadow-absent-overlay")
+        fixture.build("shadowJar")
+        val archive = fixture.file("build/libs/fixture-app-1.0-all.jar")
+
+        val optional = fixture.launch(
+            "java", "-cp", listOf(archive, fixture.file("config-local")).joinToString(File.pathSeparator), "fixture.app.MainKt",
+        )
+        assertEquals(0, optional.exitCode, optional.summary)
+        assertContains(optional.output, "Katalyst discovery path: AOT", message = optional.summary)
+
+        val missingJar = fixture.file("absent.jar")
+        val rejected = fixture.launch(
+            "java", "-cp", listOf(archive, missingJar).joinToString(File.pathSeparator), "fixture.app.MainKt",
+        )
+        assertNotEquals(0, rejected.exitCode, rejected.summary)
+        assertContains(rejected.output, "$missingJar does not exist")
+    }
+
     @Test
     fun `a shadow archive rejects classpath directories with classes or Katalyst metadata`() {
         val fixture = application("shadow-code")
@@ -121,16 +142,13 @@ class ArchiveQualificationTest {
     @Test
     fun `relocation fails the archive task instead of producing an archive that cannot boot`() {
         val fixture = application("relocate", shadow = """relocate("kotlinx.coroutines", "shaded.kotlinx.coroutines")""")
-        val failed = fixture.fail("shadowJar")
-        assertContains(failed.output, "cannot be qualified for the AOT boot path")
-        assertContains(failed.output, "remove relocate")
+        fixture.fail("shadowJar", "cannot be qualified for the AOT boot path", "remove relocate")
     }
 
     @Test
     fun `minimization fails the archive task`() {
         val fixture = application("minimize", shadow = "minimize()")
-        val failed = fixture.fail("shadowJar")
-        assertContains(failed.output, "cannot be qualified for the AOT boot path")
+        fixture.fail("shadowJar", "cannot be qualified for the AOT boot path")
     }
 
     @Test
@@ -157,7 +175,6 @@ class ArchiveQualificationTest {
 
         fixture.write("build.gradle.kts", fixture.file("build.gradle.kts").readText().replace(
             "from(sourceSets.main.get().output)", "from(sourceSets.main.get().output)\n exclude(\"fixture/app/Greeter.class\")"))
-        val failed = fixture.fail("fatJar")
-        assertContains(failed.output, "cannot be qualified for the AOT boot path")
+        fixture.fail("fatJar", "cannot be qualified for the AOT boot path")
     }
 }

@@ -32,6 +32,16 @@ interface ProfileAwareConfigLoader : ConfigLoader {
      */
     fun resolveProfiledPaths(baseName: String = defaultBaseName()): List<String>
 
-    /** Returns flattened Ktor config values for an active external configuration. */
-    fun externalOverrides(baseName: String = defaultBaseName()): Map<String, String> = emptyMap()
+    /**
+     * Resolves the complete layered configuration this loader owns for [baseName], or `null` when the
+     * loader supplies no file layer for the server. Katalyst then adds none and Ktor applies its own
+     * defaults, exactly as when the arguments choose their own `-config=` file.
+     *
+     * A loader that returns a value reads its packaged and external layers itself and resolves the
+     * active profile and placeholders once, so Ktor never reads the same files a second time with
+     * different rules. The result holds the file layer only: Ktor still applies JVM `ktor.*` system
+     * properties and real `-P:` command-line options above it.
+     */
+    fun layeredConfig(baseName: String = defaultBaseName()): ApplicationConfig? = null
+
 }

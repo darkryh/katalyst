@@ -8,7 +8,7 @@ package io.github.darkryh.katalyst.idea.convention
  * IntelliJ Platform Gradle plugin and is not a normal library), so rather than wire a cross-build
  * project dependency we copy the small, closed set of constants here.
  *
- * Keep this in sync with `katalyst-conventions`. The surface is intentionally tiny — four DSL
+ * Keep this in sync with `katalyst-conventions`. The surface is intentionally small — the DSL
  * function names and a handful of marker FQNs — so drift is easy to spot and cheap to fix; the
  * canonical module remains the single source of truth, and the linker carries a contract
  * test that fails if any of these FQNs stop resolving.
@@ -26,6 +26,7 @@ internal object PluginConventions {
     const val KATALYST_MIGRATION = "io.github.darkryh.katalyst.migrations.KatalystMigration"
     const val APPLICATION_INITIALIZER = "io.github.darkryh.katalyst.di.lifecycle.StartupHook"
     const val APPLICATION_READY_INITIALIZER = "io.github.darkryh.katalyst.di.lifecycle.ReadyHook"
+    const val READINESS_CHECK = "io.github.darkryh.katalyst.core.lifecycle.ReadinessCheck"
     const val CONFIG_BINDING = "io.github.darkryh.katalyst.config.provider.ConfigBinding"
     const val SCHEDULER_JOB_HANDLE = "io.github.darkryh.katalyst.scheduler.job.SchedulerJobHandle"
 
@@ -44,6 +45,7 @@ internal object PluginConventions {
         KATALYST_MIGRATION,
         APPLICATION_INITIALIZER,
         APPLICATION_READY_INITIALIZER,
+        READINESS_CHECK,
         CONFIG_BINDING,
     )
 
@@ -53,12 +55,14 @@ internal object PluginConventions {
     )
 
     const val DSL_ROUTING = "katalystRouting"
+    const val DSL_READINESS = "katalystReadiness"
     const val DSL_WEBSOCKETS = "katalystWebSockets"
     const val DSL_EXCEPTION_HANDLER = "katalystExceptionHandler"
     const val DSL_MIDDLEWARE = "katalystMiddleware"
 
     val dslMethodNames: Set<String> = setOf(
         DSL_ROUTING,
+        DSL_READINESS,
         DSL_WEBSOCKETS,
         DSL_EXCEPTION_HANDLER,
         DSL_MIDDLEWARE,
@@ -67,6 +71,7 @@ internal object PluginConventions {
     /** Dotted package-qualified names of the file classes that declare the DSL functions. */
     val dslOwnerQualifiedNames: Set<String> = setOf(
         "io.github.darkryh.katalyst.ktor.builder.RoutingBuilderKt",
+        "io.github.darkryh.katalyst.ktor.builder.ReadinessBuilderKt",
         "io.github.darkryh.katalyst.ktor.websocket.WebSocketBuilderKt",
         "io.github.darkryh.katalyst.websockets.builder.WebSocketBuilderKt",
         "io.github.darkryh.katalyst.ktor.builder.ExceptionHandlerBuilderKt",

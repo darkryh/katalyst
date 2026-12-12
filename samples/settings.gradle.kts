@@ -18,6 +18,10 @@ rootProject.name = "samples"
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 dependencyResolutionManagement {
+    defaultLibrariesExtensionName = "sampleLibs"
+    versionCatalogs {
+        create("libs") { from(files("../gradle/libs.versions.toml")) }
+    }
     @Suppress("UnstableApiUsage")
     repositories {
         // Consumer-style resolution: katalyst-* artifacts come from mavenLocal (unreleased) or
@@ -32,3 +36,6 @@ dependencyResolutionManagement {
 }
 
 include("katalyst-example")
+
+include("database-test-support")
+project(":database-test-support").projectDir = file("../testing/database-test-support")

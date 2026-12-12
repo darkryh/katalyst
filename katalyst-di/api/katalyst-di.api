@@ -1120,6 +1120,7 @@ public abstract interface class io/github/darkryh/katalyst/migrations/KatalystMi
 	public fun getTags ()Ljava/util/Set;
 	public fun getTransactional ()Z
 	public fun getVersion ()J
+	public fun migrationContext ()Lio/github/darkryh/katalyst/migrations/MigrationContext;
 	public abstract fun up ()V
 }
 
@@ -1132,5 +1133,10 @@ public final class io/github/darkryh/katalyst/migrations/KatalystMigration$Defau
 	public static fun getTags (Lio/github/darkryh/katalyst/migrations/KatalystMigration;)Ljava/util/Set;
 	public static fun getTransactional (Lio/github/darkryh/katalyst/migrations/KatalystMigration;)Z
 	public static fun getVersion (Lio/github/darkryh/katalyst/migrations/KatalystMigration;)J
+	public static fun migrationContext (Lio/github/darkryh/katalyst/migrations/KatalystMigration;)Lio/github/darkryh/katalyst/migrations/MigrationContext;
+}
+
+public final class io/github/darkryh/katalyst/migrations/MigrationContext {
+	public final fun ensureSchema ([Lorg/jetbrains/exposed/v1/core/Table;)Ljava/util/List;
 }
 

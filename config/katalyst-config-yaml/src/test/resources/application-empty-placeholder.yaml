@@ -1,0 +1,7 @@
+sample:
+  retries: ${KATALYST_TEST_EMPTY_RETRIES:}
+  timeout: ${KATALYST_TEST_EMPTY_TIMEOUT:}
+  label: ${KATALYST_TEST_EMPTY_LABEL:}
+  note: ${KATALYST_TEST_EMPTY_NOTE:}
+  ktor-style: "$KATALYST_TEST_EMPTY_STYLE:"
+  literal: ""

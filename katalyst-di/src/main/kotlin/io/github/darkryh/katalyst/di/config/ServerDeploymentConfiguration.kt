@@ -46,8 +46,8 @@ data class SslConfiguration(
  *
  * **Network Configuration:**
  * - host: Bind address (e.g., "0.0.0.0" for all interfaces, "localhost" for local only)
- * - port: HTTP listen port (1-65535)
- * - sslPort: HTTPS listen port (1-65535, optional, requires SSL config)
+ * - port: HTTP listen port (0-65535; 0 binds any free port)
+ * - sslPort: HTTPS listen port (0-65535, optional, requires SSL config)
  *
  * **Shutdown Configuration:**
  * - shutdownGracePeriod: Maximum time (ms) to accept new requests before forcing shutdown
@@ -123,9 +123,9 @@ data class ServerDeploymentConfiguration(
         require(host.isNotBlank()) { "host must not be blank" }
 
         // Port validation
-        require(port in 1..65535) { "port must be in range 1-65535, got $port" }
+        require(port in 0..65535) { "port must be in range 0-65535 (0 binds any free port), got $port" }
         if (sslPort != null) {
-            require(sslPort in 1..65535) { "sslPort must be in range 1-65535, got $sslPort" }
+            require(sslPort in 0..65535) { "sslPort must be in range 0-65535 (0 binds any free port), got $sslPort" }
         }
 
         // Shutdown validation

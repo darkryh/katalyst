@@ -16,6 +16,52 @@ jobs:
     name: Build, test & coverage gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # One healthy server per engine for the whole gate. Each test owns a disposable namespace.
+    env:
+      KATALYST_TEST_REQUIRE_DATABASES: 'true'
+      KATALYST_TEST_POSTGRES_URL: jdbc:postgresql://127.0.0.1:55432/verify
+      KATALYST_TEST_POSTGRES_USER: verify
+      KATALYST_TEST_POSTGRES_PASSWORD: verify
+      KATALYST_TEST_MYSQL_URL: jdbc:mysql://127.0.0.1:53306/verify
+      KATALYST_TEST_MYSQL_USER: root
+      KATALYST_TEST_MYSQL_PASSWORD: verify
+      KATALYST_TEST_MARIADB_URL: jdbc:mariadb://127.0.0.1:53307/verify
+      KATALYST_TEST_MARIADB_USER: root
+      KATALYST_TEST_MARIADB_PASSWORD: verify
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: verify
+          POSTGRES_USER: verify
+          POSTGRES_PASSWORD: verify
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U verify -d verify"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: verify
+          MYSQL_ROOT_PASSWORD: verify
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 53306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_DATABASE: verify
+          MARIADB_ROOT_PASSWORD: verify
+          MARIADB_ROOT_HOST: '%'
+        ports:
+          - 53307:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4

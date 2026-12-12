@@ -40,6 +40,34 @@ import org.jetbrains.exposed.v1.core.Table as ExposedTable
  */
 class CrudRepositoryTest {
 
+    @Test
+    fun `repository follows the caller's transaction for writes and reloads`() {
+        DatabaseFactory.create(inMemoryDatabaseConfig()).use { a ->
+            DatabaseFactory.create(inMemoryDatabaseConfig()).use { b ->
+                val repository = object : CrudRepository<Long, TestUser> {
+                    override val table = TestUsersTable
+                    override val batchInsertOnSaveAll = true
+                }
+                transaction(a.database) { SchemaUtils.create(TestUsersTable) }
+                transaction(b.database) { SchemaUtils.create(TestUsersTable) }
+                transaction(a.database) {
+                    repository.save(TestUser(name = "Alice", email = "a@example.test", age = 30))
+                    transaction(b.database) {
+                        val saved = repository.saveAll(listOf(
+                            TestUser(name = "Bob", email = "b@example.test", age = 31),
+                            TestUser(name = "Carol", email = "c@example.test", age = 32),
+                        ))
+                        assertEquals(listOf("Bob", "Carol"), saved.map { it.name })
+                    }
+                    assertEquals(listOf("Alice"), repository.findAll().map { it.name })
+                }
+                transaction(b.database) {
+                    assertEquals(setOf("Bob", "Carol"), repository.findAll().map { it.name }.toSet())
+                }
+            }
+        }
+    }
+
     // Test entity
     data class TestUser(
         override val id: Long? = null,

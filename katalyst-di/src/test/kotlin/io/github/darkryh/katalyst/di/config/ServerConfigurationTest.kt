@@ -47,7 +47,10 @@ class ServerConfigurationTest {
     @Test
     fun `validates deployment values`() {
         assertFails { deployment(host = "") }
-        assertFails { deployment(port = 0) }
+        assertFails { deployment(port = -1) }
+        assertFails { deployment(port = 65536) }
+        // Port 0 asks the engine for any free port (Ktor supports it), so it is valid.
+        assertEquals(0, deployment(port = 0).port)
         assertFails { deployment(workerGroupSize = 0) }
         assertFails { deployment(idleTimeout = 0) }
     }

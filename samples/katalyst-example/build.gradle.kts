@@ -1,6 +1,6 @@
 plugins {
     // The application plugin also links and packages the production AOT plan.
-    id("io.github.darkryh.katalyst") version "1.0.0-beta08"
+    id("io.github.darkryh.katalyst") version "1.0.0-beta09"
 }
 
 group = "io.github.darkryh"
@@ -11,7 +11,7 @@ application { mainClass = "io.github.darkryh.katalyst.example.ApplicationKt" }
 // Only katalyst-* artifacts — Ktor, Exposed, Koin, serialization, etc. all arrive transitively
 // through the starters. Pick the server engine by adding exactly one katalyst-starter-engine-*.
 dependencies {
-    val katalyst = "1.0.0-beta08"
+    val katalyst = "1.0.0-beta09"
     implementation(platform("io.github.darkryh.katalyst:katalyst-bom:$katalyst"))
     implementation("io.github.darkryh.katalyst:katalyst-starter-web")
     implementation("io.github.darkryh.katalyst:katalyst-starter-engine-netty")
@@ -24,11 +24,13 @@ dependencies {
     // windows) -> falls back to plain logs. Opt out with -Dkatalyst.telemetry.enabled=false /
     // -Dkatalyst.tui.enabled=false.
     implementation("io.github.darkryh.katalyst:katalyst-starter-observability")
+    testImplementation(project(":database-test-support"))
     testImplementation(platform("io.github.darkryh.katalyst:katalyst-bom:$katalyst"))
     testImplementation("io.github.darkryh.katalyst:katalyst-starter-test")
 }
 
 tasks.test {
+    doNotTrackState("Integration tests depend on live database state")
     useJUnitPlatform()
 }
 

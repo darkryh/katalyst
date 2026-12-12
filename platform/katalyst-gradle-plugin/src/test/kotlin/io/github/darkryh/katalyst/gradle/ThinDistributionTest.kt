@@ -96,6 +96,34 @@ class ThinDistributionTest {
         assertContains(launch.output, "Katalyst AOT plan is required", message = launch.summary)
     }
 
+    private fun thinLaunch(vararg overlays: File) = fixture.launch(
+        "java", "-cp", (listOf(installed().resolve("lib/fixture-app-1.0.jar")) + overlays).joinToString(File.pathSeparator),
+        "fixture.app.MainKt",
+    )
+
+    // Pins finding 14: a thin launch accepted overlay directories holding only Katalyst metadata or a module descriptor.
+    @Test
+    fun `a thin launch applies the overlay rules of the other launches`() {
+        fixture.build("installDist")
+        fixture.write("config-only/application-local.yaml", "fixture: value")
+        fixture.write("metadata-only/META-INF/katalyst/extra.txt", "unexpected metadata")
+        fixture.write("descriptor-only/module-info.class", "class bytes")
+
+        val accepted = thinLaunch(fixture.file("config-only"), fixture.file("config-local"))
+        assertEquals(0, accepted.exitCode, accepted.summary)
+        assertContains(accepted.output, "Katalyst discovery path: AOT", message = accepted.summary)
+
+        for ((overlay, forbidden) in listOf(
+            fixture.file("metadata-only") to fixture.file("metadata-only/META-INF/katalyst"),
+            fixture.file("descriptor-only") to fixture.file("descriptor-only/module-info.class"),
+        )) {
+            val rejected = thinLaunch(overlay)
+            assertNotEquals(0, rejected.exitCode, rejected.summary)
+            assertContains(rejected.output, "Thin package classpath extras must be resource-only directories", message = rejected.summary)
+            assertContains(rejected.output, forbidden.path, message = rejected.summary)
+        }
+    }
+
     @Test
     fun `an archive without the plan is rejected at launch`() {
         fixture.build("installDist")

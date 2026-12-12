@@ -163,12 +163,19 @@ val emails = sqlExecutor.query(
 ) { row -> row.getString("email") }
 ```
 
-Behavior:
+The injected executor belongs to the application's Exposed database and pool. An executor
+created by a standalone factory follows the same rule for that factory's database.
 
-- Uses the Katalyst-managed datasource and pool — no raw `DriverManager`.
-- Reuses the active Exposed transaction's connection when called inside one.
-- Outside a transaction, runs with pooled connections and commit/rollback handling.
-- Wraps low-level failures in `SqlExecutionException`.
+- When the current Exposed transaction belongs to the executor's database instance, SQL runs
+  on its connection and commits or rolls back with it.
+- With a different database's current transaction or with no transaction, the call borrows
+  a connection from the executor's pool. With JDBC auto-commit off, it commits on success
+  or rolls back on failure before returning the connection. A later rollback on the other
+  database leaves the executor's committed work intact.
+- SQL statement and connection-block failures are wrapped in `SqlExecutionException`.
+
+If you nest a transaction on B inside one on A, B is the current transaction. A's executor
+borrows from A's pool until the B transaction returns control to A's transaction.
 
 ## Startup schema policies
 
@@ -176,7 +183,9 @@ Katalyst applies the schema policy after startup migrations to discovered mapped
 [schema-only tables](#schema-only-tables).
 
 - `schema { createMissing() }` creates missing schemas, tables, and columns. It also creates
-  indexes for new tables and indexes that cover newly added columns. Use this for local tests
+  indexes for new tables and indexes that cover newly added columns. Indexes, unique constraints,
+  foreign keys and CHECK constraints missing from existing tables are added as well, so a run that
+  failed part-way completes on the next start. Use this for local tests
   and disposable databases. Pass `createMissingColumns = false` for table-only creation.
 - `schema { createMissingAndValidate(failOnPendingStatements = false) }` applies the same
   additive DDL and warns about remaining drift. Use it for long-lived development databases.
@@ -194,19 +203,67 @@ and its driver.
 - **Changed** includes supported differences in column type, size or scale, nullability,
   database default, auto-increment, casing, and comments. Defaults on columns marked
   `databaseGenerated()` are ignored. Validation also compares foreign-key targets and rules,
-  and supported differences in the keys and uniqueness of a named index.
+  supported differences in the keys and uniqueness of a named index, and changed CHECK
+  expressions on PostgreSQL.
 - **Extra** includes database columns, indexes, and constraints on managed tables that the model
   does not describe, plus unmapped sequences in their schemas. PostgreSQL sequences owned by
   tables outside the model are excluded. Extras are ignored for drift and are never emitted as
   migration SQL. Katalyst logs one INFO line with their count and their qualified names at DEBUG.
 
-The startup warning or failure lists up to 50 SQL statements for missing and changed objects
-and qualifies the SQL for schema-qualified tables. Enable DEBUG for
-`io.github.darkryh.katalyst.di.config.SchemaDrift` to see the full list. Named CHECK constraints
-are compared by name, so changing a CHECK expression while keeping its name is undetected.
-Validation also skips unmapped tables, changes to existing primary keys or sequence settings,
-name-only changes to equivalent ordinary indexes, and the contents of index predicates and
-expressions.
+The startup warning or failure lists up to 50 migration statements and qualifies the SQL for
+schema-qualified tables. Enable DEBUG for
+`io.github.darkryh.katalyst.di.config.SchemaDrift` to see the full list.
+
+| Dialect | CHECK validation |
+| --- | --- |
+| PostgreSQL | Compares stored names and server-normalized expressions. A model CHECK found in the database with `NOT VALID` adds to the unvalidated count. The report supplies `VALIDATE CONSTRAINT` unless it already recommends replacing the CHECK. |
+| MySQL and MariaDB | Compare CHECKs by name on versions that support altering CHECK constraints. Changes to the expression under the same name are outside validation. MariaDB's generated JSON checks are ignored unless modeled. |
+| Other dialects | Compare CHECKs by name where Exposed supports altering CHECK constraints. |
+
+On PostgreSQL, validation recreates matching model CHECKs on a temporary copy of the table within
+a savepoint. PostgreSQL normalizes both definitions using its own casts, identifier rules, and
+expression formatting. PostgreSQL stores identifiers up to 63 bytes by default, clipping names
+at a whole character. Katalyst rolls back the savepoint to remove the copy and leaves the live
+table and its data untouched. The validation role needs `TEMP` on the database for expression
+comparison. If creating the copy or compiling a CHECK fails, Katalyst emits one WARN per affected
+CHECK with the reason it was **not compared** and logs the exception at DEBUG. That outcome alone
+does not fail startup. Exposed-generated numeric range CHECKs are compared when declared by the
+model and omitted from extras otherwise.
+
+### Identifiers, keys, indexes and sequences
+
+- **Columns** match exactly by the name the database stores. On PostgreSQL a quoted `"Code"` is
+  not the lowercase `code`, so a live `code` leaves `"Code"` missing. Other engines accept a
+  case-only difference (H2 folds unquoted names to upper case, and MySQL and MariaDB column
+  names ignore case). Schema and table names are matched literally: `_` and `%` are not
+  wildcards, so `tenant_widgets` never borrows the columns of `tenantXwidgets`.
+- **Primary keys** compare their ordered columns. `PRIMARY KEY (slug)` does not satisfy a model
+  key on `id`, and `(a, b)` is not `(b, a)`. A different key is a changed object. The reported
+  SQL drops and re-adds it (one `DROP PRIMARY KEY, ADD PRIMARY KEY` statement on MySQL and
+  MariaDB, so AUTO_INCREMENT keys keep working). When foreign keys of other tables reference the
+  key, the report adds a line naming them: drop those foreign keys first and re-create them after
+  the new key exists. It does not rename an unchanged key.
+- **Partial and expression indexes** on PostgreSQL compare their predicate and expressions the
+  same way as CHECK constraints, through a probe on a temporary copy of the table. A same-named
+  index with a different predicate or expression is changed, and an index the probe cannot
+  compile is reported as **not compared** with one WARN. Other engines compare an index by
+  name, columns, uniqueness and whether it is partial or expression-based. They cannot tell two
+  predicates or two expressions apart, and MySQL and MariaDB CHECK expressions are likewise
+  outside validation.
+- **Generators** on PostgreSQL follow the sequence the column's default calls, whether or not
+  the sequence is owned by the column. `DEFAULT nextval('billing.custom_seq')` is a working
+  generator and is never reported missing. Converting a column that already holds keys to
+  auto-increment reports a new sequence plus a `setval` statement that continues after the
+  existing maximum. Apply all statements together, in order.
+- **Referenced tables** outside the managed set are prerequisites. Katalyst never creates a
+  table that nothing marked as part of the schema: a foreign key to an unmarked table that does
+  not exist fails `createMissing()` and `ensureSchema` with a message naming the table, and
+  validation reports it as an unresolved table reference. Create the prerequisite in a
+  migration, mark it as a `SchemaTable`, or pass it to `ensureSchema` with the child. A
+  prerequisite that exists is only referenced.
+
+Validation also skips unmapped tables, changes to sequence settings, and name-only changes to
+equivalent ordinary indexes.
 
 ### Schema-only tables
 
@@ -258,7 +315,7 @@ DatabaseFactory.create(config).use { factory ->
 |---------------|---------|
 | `create(config: DatabaseConfig)` | Open a standalone pool that the caller owns. |
 | `database` | Get the Exposed handle for explicit transactions. |
-| `createSqlExecutor()` | Get a managed `SqlExecutor` backed by this factory's pool. |
+| `createSqlExecutor()` | Get a managed `SqlExecutor` bound to this factory's `database` and pool. |
 | `poolSnapshot()` | Read the current connection counts and closed state as a `DatabasePoolSnapshot`. |
 | `close()` | Release the caller-owned pool and its Exposed registration. |
 

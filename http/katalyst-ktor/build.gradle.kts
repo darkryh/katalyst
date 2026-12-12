@@ -7,6 +7,7 @@ plugins {
 dependencies {
     // Katalyst modules
     implementation(projects.katalystCore)
+    implementation(libs.kotlinx.serialization.json)
 
     // Ktor WebSocket stack
     api(libs.ktor.server.web.sockets)

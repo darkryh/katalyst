@@ -1,6 +1,7 @@
 package io.github.darkryh.katalyst.di.config
 
 import io.github.darkryh.katalyst.core.config.ConfigProvider
+import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.engine.*
 import org.slf4j.Logger
 
@@ -49,7 +50,11 @@ internal class ServerConfigurationResolver(
     private fun buildProviders(): List<ConfigProvider> {
         val providers = mutableListOf<ConfigProvider>()
 
-        buildCliProvider()?.let { providers += it }
+        resolveCommandLine()?.let { commandLine ->
+            // The engine binds these connectors, so deployment reads exactly what the engine uses.
+            providers += resolvedConnectors(commandLine.engineConfig.connectors)
+            providers += ApplicationConfigProvider(commandLine.environment.config)
+        }
 
         if (bootstrapArgs.forceCliConfig) {
             logger.info("Force CLI mode enabled for server configuration; skipping ConfigProvider fallback")
@@ -61,17 +66,19 @@ internal class ServerConfigurationResolver(
         return providers
     }
 
-    private fun buildCliProvider(): ConfigProvider? {
+    /**
+     * Resolves the same arguments and file layer the engine will start from. Configuration errors
+     * propagate; a launch Ktor cannot derive an engine from (no port) leaves deployment to the
+     * configuration source.
+     */
+    private fun resolveCommandLine(): CommandLineConfig? {
         val args = bootstrapArgs.ktorArgs
-        if (args.isEmpty() && !bootstrapArgs.forceCliConfig) return null
-        val augmented = KatalystCommandLineConfig.augmentWithProfile(args)
-        return runCatching {
-            val cliConfig = CommandLineConfig(augmented)
-            ApplicationConfigProvider(cliConfig.rootConfig.environment.config)
-        }.onFailure { error ->
-            logger.debug("Could not parse CLI args for server configuration: {}", error.message)
-            logger.trace("Full CLI parsing failure", error)
-        }.getOrNull()
+        val layered = KatalystCommandLineConfig.layeredConfig(args)
+        return runCatching { KatalystCommandLineConfig.build(args, layered, bootstrapArgs.forceCliConfig) }
+            .onFailure { error ->
+                logger.debug("Could not parse CLI args for server configuration: {}", error.message)
+                logger.trace("Full CLI parsing failure", error)
+            }.getOrNull()
     }
 
     private fun resolveBootstrapProvider(): ConfigProvider? {
@@ -87,4 +94,19 @@ internal class ServerConfigurationResolver(
             provider::class.simpleName ?: "ConfigProvider"
         }
     }
+}
+
+/** The host and ports of the connectors the engine binds, under the deployment keys that describe them. */
+private fun resolvedConnectors(connectors: List<EngineConnectorConfig>): ConfigProvider {
+    val values = buildList {
+        connectors.firstOrNull { it.type == ConnectorType.HTTP }?.let {
+            add("ktor.deployment.host" to it.host)
+            add("ktor.deployment.port" to it.port.toString())
+        }
+        connectors.firstOrNull { it.type == ConnectorType.HTTPS }?.let {
+            if (none { it.first == "ktor.deployment.host" }) add("ktor.deployment.host" to it.host)
+            add("ktor.deployment.sslPort" to it.port.toString())
+        }
+    }
+    return ApplicationConfigProvider(MapApplicationConfig(*values.toTypedArray()))
 }

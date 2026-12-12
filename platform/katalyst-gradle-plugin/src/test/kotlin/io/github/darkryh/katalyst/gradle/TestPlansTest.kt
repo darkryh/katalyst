@@ -180,7 +180,6 @@ class TestPlansTest {
         fixture.write("build.gradle.kts", fixture.file("build.gradle.kts").readText() + """
             gradle.projectsEvaluated { tasks.test { classpath += files("late-extra") } }
         """)
-        val failed = fixture.fail("test")
-        assertContains(failed.output, "was changed after its plan was linked")
+        fixture.fail("test", "was changed after its plan was linked")
     }
 }

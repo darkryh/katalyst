@@ -156,6 +156,11 @@ public class io/github/darkryh/katalyst/core/exception/DependencyInjectionExcept
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
+public abstract interface class io/github/darkryh/katalyst/core/lifecycle/ApplicationReadiness {
+	public abstract fun check (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getState ()Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;
+}
+
 public final class io/github/darkryh/katalyst/core/lifecycle/ApplicationShutdown {
 	public static final field INSTANCE Lio/github/darkryh/katalyst/core/lifecycle/ApplicationShutdown;
 	public final fun install (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
@@ -163,6 +168,68 @@ public final class io/github/darkryh/katalyst/core/lifecycle/ApplicationShutdown
 	public final fun isSupported ()Z
 	public final fun request (Ljava/lang/String;)Lio/github/darkryh/katalyst/core/lifecycle/ShutdownRequest;
 	public final fun uninstall ()V
+}
+
+public abstract interface class io/github/darkryh/katalyst/core/lifecycle/ReadinessCheck {
+	public abstract fun check (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/github/darkryh/katalyst/core/lifecycle/ReadinessFailure {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lio/github/darkryh/katalyst/core/lifecycle/ReadinessFailure;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/core/lifecycle/ReadinessFailure;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/github/darkryh/katalyst/core/lifecycle/ReadinessFailure;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCheck ()Ljava/lang/String;
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/darkryh/katalyst/core/lifecycle/ReadinessReport {
+	public fun <init> (Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;Ljava/util/List;)V
+	public synthetic fun <init> (Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;Ljava/util/List;)Lio/github/darkryh/katalyst/core/lifecycle/ReadinessReport;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/core/lifecycle/ReadinessReport;Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;Ljava/util/List;ILjava/lang/Object;)Lio/github/darkryh/katalyst/core/lifecycle/ReadinessReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFailures ()Ljava/util/List;
+	public final fun getReady ()Z
+	public final fun getState ()Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/github/darkryh/katalyst/core/lifecycle/ReadinessResult {
+}
+
+public final class io/github/darkryh/katalyst/core/lifecycle/ReadinessResult$NotReady : io/github/darkryh/katalyst/core/lifecycle/ReadinessResult {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lio/github/darkryh/katalyst/core/lifecycle/ReadinessResult$NotReady;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/core/lifecycle/ReadinessResult$NotReady;Ljava/lang/String;ILjava/lang/Object;)Lio/github/darkryh/katalyst/core/lifecycle/ReadinessResult$NotReady;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/darkryh/katalyst/core/lifecycle/ReadinessResult$Ready : io/github/darkryh/katalyst/core/lifecycle/ReadinessResult {
+	public static final field INSTANCE Lio/github/darkryh/katalyst/core/lifecycle/ReadinessResult$Ready;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/darkryh/katalyst/core/lifecycle/ReadinessState : java/lang/Enum {
+	public static final field READY Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;
+	public static final field STARTING Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;
+	public static final field STOPPING Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;
+	public static fun values ()[Lio/github/darkryh/katalyst/core/lifecycle/ReadinessState;
 }
 
 public final class io/github/darkryh/katalyst/core/lifecycle/ShutdownRequest : java/lang/Enum {

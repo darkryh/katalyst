@@ -1,4 +1,5 @@
 import org.gradle.api.attributes.Usage
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
     `java-gradle-plugin`
@@ -60,7 +61,34 @@ val fixtureScheduler = configurations.create("fixtureScheduler") {
     )
 }
 
+// Dependencies the fixtures declare by coordinates, such as the Shadow plugin of the fat-archive fixtures and the
+// JUnit Jupiter of a test suite. Resolving them here puts them in the dependency cache that the TestKit builds
+// read offline, so a fixture never depends on the network while other tasks are running.
+val fixtureExternal = configurations.create("fixtureExternal") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes.attribute(
+        Usage.USAGE_ATTRIBUTE,
+        objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+    )
+}
+
+// A test suite compiles against the API variant of JUnit Jupiter, which has dependencies of its own.
+val fixtureExternalApi = configurations.create("fixtureExternalApi") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes.attribute(
+        Usage.USAGE_ATTRIBUTE,
+        objects.named(Usage::class.java, Usage.JAVA_API),
+    )
+}
+
 dependencies {
+    fixtureExternalApi(libs.junit.jupiter)
+    fixtureExternal(libs.shadow.gradle.plugin)
+    fixtureExternal(libs.shadow.plugin.marker)
+    fixtureExternal(libs.junit.jupiter)
+    fixtureExternal(libs.junit.platform.launcher)
     testImplementation(gradleTestKit())
     testImplementation(projects.katalystDiscoveryModel)
     fixtureRuntime(projects.katalystStarterWeb)
@@ -76,9 +104,10 @@ val fixtureClasspath = tasks.register("fixtureClasspath") {
     val scheduler = files(fixtureScheduler)
     val testing = files(fixtureTesting)
     val companion = files(fixtureCompanion)
+    val external = files(fixtureExternal, fixtureExternalApi)
     val companionVersion = project.version.toString()
     val directory = layout.buildDirectory.dir("fixture")
-    inputs.files(runtime, scheduler, testing, companion)
+    inputs.files(runtime, scheduler, testing, companion, external)
     inputs.property("companionVersion", companionVersion)
     outputs.dir(directory)
     doLast {
@@ -94,10 +123,20 @@ tasks.test {
     dependsOn(fixtureClasspath)
     val fixtures = layout.buildDirectory.dir("fixture")
     systemProperty("katalyst.fixture.directory", fixtures.get().asFile.absolutePath)
-    systemProperty("katalyst.fixture.gradleUserHome", gradle.gradleUserHomeDir.absolutePath)
+    // The TestKit builds get a Gradle user home of their own, so they neither contend with the outer build for its
+    // locks and caches nor start from its daemons. They read the outer build's dependency cache and run offline:
+    // everything a fixture declares was resolved by this build first (see `fixtureExternal`), so a nested build
+    // can no longer fail because Maven Central or the Plugin Portal was slow or unreachable.
+    systemProperty("katalyst.fixture.testKitDir", layout.buildDirectory.dir("testkit").get().asFile.absolutePath)
+    systemProperty("katalyst.fixture.readOnlyDependencyCache", gradle.gradleUserHomeDir.resolve("caches").absolutePath)
+    systemProperty("katalyst.fixture.shadowVersion", libs.versions.shadow.get())
+    systemProperty("katalyst.fixture.junitVersion", libs.versions.junit.jupiter.get())
     // The TestKit builds run on the JDK that runs this build.
     systemProperty("katalyst.fixture.javaHome", System.getProperty("java.home"))
     maxHeapSize = "1g"
+    testLogging {
+        exceptionFormat = TestExceptionFormat.FULL
+    }
 }
 
 gradlePlugin {

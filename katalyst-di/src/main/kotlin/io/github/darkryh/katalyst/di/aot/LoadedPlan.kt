@@ -199,9 +199,8 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
         }
 
         private fun verifyResourceOverlay(entry: File) {
-            val forbidden = ResourceOverlay.offendingPath(entry) ?: return
-            val hint = "Fat archive classpath extras must be resource-only directories"
-            error(if (forbidden == entry) "$hint: $entry" else "$hint: $entry contains $forbidden")
+            val reason = ResourceOverlay.rejection(entry) ?: return
+            error("Fat archive classpath extras must be resource-only directories: $reason")
         }
 
         /**

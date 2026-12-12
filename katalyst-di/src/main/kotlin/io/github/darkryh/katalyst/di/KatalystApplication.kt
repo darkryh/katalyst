@@ -1,12 +1,14 @@
 package io.github.darkryh.katalyst.di
 
 
+import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.core.di.getAll
 import io.github.darkryh.katalyst.core.dsl.KatalystDslMarker
+import io.github.darkryh.katalyst.di.config.CommandLineConfigProvider
 import io.github.darkryh.katalyst.di.config.BootstrapArgs
 import io.github.darkryh.katalyst.di.config.BootstrapArgsHolder
 import io.github.darkryh.katalyst.di.config.DatabaseConfigurationBuilder
@@ -28,6 +30,7 @@ import io.github.darkryh.katalyst.di.internal.KtorModuleRegistry
 import io.github.darkryh.katalyst.ktor.KtorModule
 import io.github.darkryh.katalyst.di.feature.KatalystBeanEngine
 import io.github.darkryh.katalyst.di.feature.KatalystFeature
+import io.github.darkryh.katalyst.di.lifecycle.lifecycleReadiness
 import io.github.darkryh.katalyst.di.lifecycle.BootstrapLifecycle
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
 import io.github.darkryh.katalyst.di.lifecycle.LifecycleStatusReport
@@ -84,7 +87,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 @KatalystDslMarker
 class KatalystApplicationBuilder(
-    bootstrapArgs: BootstrapArgs = BootstrapArgs.EMPTY
+    private val bootstrapArgs: BootstrapArgs = BootstrapArgs.EMPTY
 ) {
     private val logger = LoggerFactory.getLogger("KatalystApplication")
     private val serverConfigurationResolver = ServerConfigurationResolver(
@@ -138,11 +141,22 @@ class KatalystApplicationBuilder(
      * must explicitly choose one, for example through `enableYamlConfiguration()` from
      * `katalyst-config-yaml`, or by passing a custom source here.
      */
+    @OptIn(KatalystInternalApi::class)
     fun configuration(source: ConfigProvider): KatalystApplicationBuilder {
         logger.debug("Configuration source supplied: {}", source::class.qualifiedName)
-        this.configurationSource = source
+        // Real `-P:key=value` options sit above the files for the application as they do for the engine.
+        this.configurationSource = withCommandLineOptions(source)
         return this
     }
+
+    /**
+     * Returns [source] with the real `-P:key=value` command-line options of this launch layered above it, or
+     * [source] itself when there are none. [configuration] applies this to every source it receives; a feature
+     * that registers the provider as a bean calls it too, so the bean and the bootstrap source are the same.
+     */
+    @KatalystInternalApi
+    fun withCommandLineOptions(source: ConfigProvider): ConfigProvider =
+        CommandLineConfigProvider.overlay(source, bootstrapArgs.ktorArgs)
 
     /**
      * Select the bean/injection engine used by Katalyst bootstrap.
@@ -347,6 +361,7 @@ class KatalystApplicationBuilder(
             features = registeredFeatures(),
             schemaManagement = schemaManagement,
             serverConfig = resolvedServerConfig,
+            configurationSource = configurationSource,
         )
         runPreStartInitializers(container)
 
@@ -439,6 +454,10 @@ class KatalystFeaturesBuilder internal constructor(
         application.configuration(source)
         return this
     }
+
+    /** See [KatalystApplicationBuilder.withCommandLineOptions]. */
+    @KatalystInternalApi
+    fun withCommandLineOptions(source: ConfigProvider): ConfigProvider = application.withCommandLineOptions(source)
 }
 
 /**
@@ -510,6 +529,8 @@ fun katalystApplication(
         builder.initializeDI()
         BootstrapProgress.displayProgressSummary(includePending = false)
         StartupWarnings.display()
+        val container = KatalystContainerProvider.current()
+        val readiness = checkNotNull(container.lifecycleReadiness())
         val serverConfig = builder.resolveServerConfiguration()
         val embeddedServer = serverConfig.engine ?: throw IllegalStateException("There is not specified embeddedServer")
 
@@ -526,6 +547,7 @@ fun katalystApplication(
         val serverStopping = AtomicBoolean(false)
 
         embeddedServer.monitor.subscribe(ApplicationStopPreparing) {
+            readiness.markStopping()
             serverStopping.set(true)
             if (liveApplications.get() == 0) {
                 runCatching { stopKatalystStandalone() }
@@ -534,6 +556,7 @@ fun katalystApplication(
         }
 
         val configurationFailure = AtomicReference<Throwable>()
+        val runtimeReadyFailure = AtomicReference<Throwable>()
 
         embeddedServer.monitor.subscribe(ApplicationStarting) { application ->
             configurationFailure.set(null)
@@ -579,13 +602,16 @@ fun katalystApplication(
             BootstrapProgress.completeLifecycle(BootstrapLifecycle.HTTP_SERVER_STARTUP, "HTTP server is listening")
 
             val runtimeReadyResult = runCatching {
-                runRuntimeReadyInitializers()
+                runRuntimeReadyInitializers(container)
+                readiness.markReady(container)
             }
             runtimeReadyResult.onFailure { error ->
+                runtimeReadyFailure.set(error)
+                readiness.markStopping()
                 logger.error("Runtime-ready initialization failed after ServerReady", error)
                 runCatching { embeddedServer.stop(500, 2_000) }
                     .onFailure { stopError -> logger.warn("Failed to stop server after runtime-ready failure", stopError) }
-                throw error
+                return@subscribe
             }
 
             val elapsedNanos = System.nanoTime() - bootStart
@@ -649,10 +675,20 @@ fun katalystApplication(
         // through the finally. That is the exact path SIGINT takes, so a requested shutdown and
         // Ctrl+C are the same shutdown.
         ApplicationShutdown.install(description = "embedded server stop") {
+            readiness.markStopping()
             embeddedServer.stop()
         }
 
-        embeddedServer.start(wait = true)
+        // Ktor dispatches ServerReady through the monitor. Once that callback stops the engine,
+        // start() can return or throw an engine error that would otherwise hide the failed hook.
+        try {
+            embeddedServer.start(wait = true)
+        } catch (error: Throwable) {
+            val hookFailure = runtimeReadyFailure.get() ?: throw error
+            if (hookFailure !== error) hookFailure.addSuppressed(error)
+            throw hookFailure
+        }
+        runtimeReadyFailure.get()?.let { throw it }
 
     } catch (e: KatalystDIException) {
         logger.debug("Katalyst DI startup failed", e)
@@ -665,6 +701,7 @@ fun katalystApplication(
         // start(wait = true) until the server stops, but engine(...) takes any EmbeddedServer and
         // an engine that ignores `wait` returns straight away — stopping first keeps the teardown
         // ordered (drain, then drop the DI) instead of pulling the DI out from under a live server.
+        KatalystContainerProvider.currentOrNull()?.lifecycleReadiness()?.markStopping()
         ApplicationShutdown.uninstall()
         startedServer?.let { server ->
             runCatching { server.stop() }

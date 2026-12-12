@@ -25,10 +25,11 @@ object DiscoveryRules {
         Category("startup hooks", Names.APPLICATION_INITIALIZER, optional = true, multi = true),
         Category("ready hooks", Names.APPLICATION_READY_INITIALIZER, optional = true, multi = true),
         Category("shutdown hooks", Names.APPLICATION_SHUTDOWN_HOOK, optional = true, multi = true),
+        Category("readiness checks", Names.READINESS_CHECK, optional = true, multi = true),
     )
 
     val baseClassOrder = listOf("services", "components", "repositories", "event handlers", "ktor modules", "migrations",
-        "startup hooks", "ready hooks", "shutdown hooks")
+        "startup hooks", "ready hooks", "shutdown hooks", "readiness checks")
 
     private val reservedAliases = categories.mapTo(hashSetOf("java.lang.Object", Names.TABLE, Names.SCHEMA_TABLE)) { it.marker }
     private val reservedAnalyzerAliases = setOf("java.lang.Object", Names.COMPONENT, Names.SERVICE,
@@ -41,8 +42,9 @@ object DiscoveryRules {
     fun routeShape(isStatic: Boolean, objectReceiver: Boolean, returnsUnit: Boolean): Boolean =
         isStatic && objectReceiver && returnsUnit
 
+    /** Recognizes direct DSL calls and Kotlin's synthetic calls that supply default arguments. */
     fun routeDslCall(owner: String, name: String): Boolean =
-        owner in Names.dslOwnerInternalNames && name in Names.dslMethodNames
+        owner in Names.dslOwnerInternalNames && name.removeSuffix("\$default") in Names.dslMethodNames
 
     const val ROOTS_DECLARATION = "katalyst { scanPackages = listOf(...) }"
     const val EMPTY_ROOTS = "scanPackages is empty. Name your application root packages."

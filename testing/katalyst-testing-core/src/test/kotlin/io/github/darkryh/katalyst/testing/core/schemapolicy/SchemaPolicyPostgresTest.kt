@@ -9,7 +9,8 @@ import io.github.darkryh.katalyst.migrations.options.MigrationOptions
 import io.github.darkryh.katalyst.testing.core.KatalystTestEnvironment
 import io.github.darkryh.katalyst.testing.core.katalystTestEnvironment
 import io.github.darkryh.katalyst.testing.core.schemafixtures.postgres.qualified.postgresPolicySchema
-import org.junit.jupiter.api.Assumptions.assumeTrue
+import io.github.darkryh.katalyst.testing.database.TestDatabase
+import io.github.darkryh.katalyst.testing.database.TestDialect
 import java.sql.DriverManager
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -20,27 +21,25 @@ import kotlin.test.assertTrue
 
 class SchemaPolicyPostgresTest {
     private val schema = postgresPolicySchema
-    private val searchPath = "${schema}_default"
+    private lateinit var postgres: TestDatabase
+    private val searchPath get() = postgres.namespace
     private lateinit var config: DatabaseConfig
 
     @BeforeTest
     fun setUp() {
-        val url = System.getenv("KATALYST_TEST_POSTGRES_URL")
-        assumeTrue(url != null, "no scratch PostgreSQL configured")
-        val separator = if ('?' in url!!) '&' else '?'
+        postgres = TestDatabase.open(TestDialect.POSTGRES)
         config = DatabaseConfig(
-            url = "$url${separator}currentSchema=$searchPath",
-            driver = "org.postgresql.Driver",
-            username = System.getenv("KATALYST_TEST_POSTGRES_USER").orEmpty(),
-            password = System.getenv("KATALYST_TEST_POSTGRES_PASSWORD").orEmpty(),
+            url = postgres.url,
+            driver = postgres.dialect.driver,
+            username = postgres.user,
+            password = postgres.password,
         )
-        execute("CREATE SCHEMA $searchPath")
     }
 
     @AfterTest
     fun tearDown() {
-        if (!::config.isInitialized) return
-        execute("DROP SCHEMA IF EXISTS $schema CASCADE", "DROP SCHEMA IF EXISTS $searchPath CASCADE")
+        if (!::postgres.isInitialized) return
+        postgres.use { execute("DROP SCHEMA IF EXISTS $schema CASCADE") }
     }
 
     @Test

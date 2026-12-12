@@ -59,6 +59,7 @@ class ExtensionPointCatalogTest {
             KatalystConventions.APPLICATION_INITIALIZER,
             KatalystConventions.APPLICATION_READY_INITIALIZER,
             KatalystConventions.APPLICATION_SHUTDOWN_HOOK,
+            KatalystConventions.READINESS_CHECK,
         )
 
         val catalogFqns = ExtensionPoints.all.mapNotNull { it.type.qualifiedName }.toSet()

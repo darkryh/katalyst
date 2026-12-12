@@ -4,6 +4,7 @@ import io.github.darkryh.katalyst.conventions.KatalystConventions
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.component.Service
+import io.github.darkryh.katalyst.core.lifecycle.ReadinessCheck
 import io.github.darkryh.katalyst.di.lifecycle.ReadyHook
 import io.github.darkryh.katalyst.di.lifecycle.ShutdownHook
 import io.github.darkryh.katalyst.di.lifecycle.StartupHook
@@ -103,7 +104,7 @@ internal object ExtensionPoints {
 
     private val markerTypes = listOf(
         CrudRepository::class, Component::class, Service::class, EventHandler::class, KtorModule::class,
-        KatalystMigration::class, StartupHook::class, ReadyHook::class, ShutdownHook::class,
+        KatalystMigration::class, StartupHook::class, ReadyHook::class, ShutdownHook::class, ReadinessCheck::class,
     ).associateBy { it.java.name }
 
     val all: List<ExtensionPoint> = DiscoveryRules.categories.map { category ->

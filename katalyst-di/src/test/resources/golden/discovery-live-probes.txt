@@ -11,6 +11,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes

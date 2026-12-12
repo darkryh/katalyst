@@ -59,6 +59,23 @@ class ResourceOverlayTest {
         assertEquals(link.resolve("Hidden.class"), ResourceOverlay.offendingPath(overlay))
     }
 
+    // Pins finding 14: each launch path applied its own rule to an absent overlay and to metadata-only directories.
+    @Test
+    fun `an absent overlay is optional unless it names a JAR`() {
+        assertNull(ResourceOverlay.rejection(root.resolve("config-local")))
+        assertEquals("${root.resolve("extra.JAR")} does not exist", ResourceOverlay.rejection(root.resolve("extra.JAR")))
+    }
+
+    @Test
+    fun `rejection explains each forbidden overlay`() {
+        val metadata = write("with-metadata/META-INF/katalyst/extra.txt").parentFile
+        val moduleInfo = write("with-module/module-info.class")
+        val file = write("plain.yaml")
+        assertEquals("${root.resolve("with-metadata")} contains $metadata", ResourceOverlay.rejection(root.resolve("with-metadata")))
+        assertEquals("${root.resolve("with-module")} contains $moduleInfo", ResourceOverlay.rejection(root.resolve("with-module")))
+        assertEquals("$file is not a directory", ResourceOverlay.rejection(file))
+    }
+
     private fun write(path: String): File = root.resolve(path).apply {
         parentFile.mkdirs()
         writeText("fixture: value")

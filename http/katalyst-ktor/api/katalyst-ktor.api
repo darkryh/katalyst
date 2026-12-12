@@ -27,6 +27,11 @@ public final class io/github/darkryh/katalyst/ktor/builder/ExceptionHandlerRegis
 	public final fun scheduleInstall (Lio/ktor/server/application/Application;)V
 }
 
+public final class io/github/darkryh/katalyst/ktor/builder/ReadinessBuilderKt {
+	public static final fun katalystReadiness (Lio/ktor/server/routing/Route;Ljava/lang/String;)V
+	public static synthetic fun katalystReadiness$default (Lio/ktor/server/routing/Route;Ljava/lang/String;ILjava/lang/Object;)V
+}
+
 public final class io/github/darkryh/katalyst/ktor/builder/RoutingBuilderKt {
 	public static final fun katalystRouting (Lio/ktor/server/application/Application;Lkotlin/jvm/functions/Function1;)V
 	public static final fun katalystRouting (Lio/ktor/server/routing/Route;Lkotlin/jvm/functions/Function1;)V

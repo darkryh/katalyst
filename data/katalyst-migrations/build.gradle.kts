@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation(project(":database-test-support"))
     implementation(projects.katalystCore)
     implementation(projects.katalystDi)
     implementation(projects.katalystPersistence)
@@ -12,8 +13,10 @@ dependencies {
 
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.h2)
-    testImplementation(libs.testcontainers.postgresql)
-    testRuntimeOnly(libs.postgresql)
     // Captures log output so tests can assert the migrations feature never fails silently.
     testImplementation(libs.logback)
+}
+
+tasks.test {
+    doNotTrackState("Integration tests depend on live database state")
 }

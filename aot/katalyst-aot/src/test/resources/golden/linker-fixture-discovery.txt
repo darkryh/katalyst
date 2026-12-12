@@ -31,6 +31,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
   io.github.darkryh.katalyst.aot.configfixtures.ValidatedConfig
@@ -166,6 +167,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
   io.github.darkryh.katalyst.aot.configfixtures.ValidatedConfig
@@ -204,6 +206,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
   io.github.darkryh.katalyst.aot.relink.one.OneSchemaTable (schema-only)
 configs
@@ -256,6 +259,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
 configs
 routes

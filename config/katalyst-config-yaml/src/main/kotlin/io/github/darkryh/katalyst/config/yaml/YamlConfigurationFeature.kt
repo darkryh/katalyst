@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.config.yaml
 
+import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.di.KatalystFeaturesBuilder
 import io.github.darkryh.katalyst.di.feature.KatalystBeanContext
@@ -141,7 +142,11 @@ class YamlConfigurationFeature(
  *
  * @return The builder instance for method chaining
  */
+@OptIn(KatalystInternalApi::class)
 fun KatalystFeaturesBuilder.enableYamlConfiguration(
     source: ConfigProvider = YamlConfigurationSource()
-): KatalystFeaturesBuilder =
-    configuration(source).feature(YamlConfigurationFeature(source))
+): KatalystFeaturesBuilder {
+    // The registered bean carries the real `-P:` options above the YAML files, like the bootstrap source.
+    val effective = withCommandLineOptions(source)
+    return configuration(effective).feature(YamlConfigurationFeature(effective))
+}

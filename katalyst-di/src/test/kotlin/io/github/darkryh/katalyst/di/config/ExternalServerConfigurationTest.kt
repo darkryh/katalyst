@@ -5,7 +5,6 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -13,22 +12,6 @@ import kotlin.test.assertTrue
 class ExternalServerConfigurationTest {
     @TempDir
     lateinit var directory: Path
-
-    @Test
-    fun `argument augmentation without an external directory keeps the original order and values`() {
-        withConfiguration(configDir = "", profile = "test") {
-            val args = arrayOf("-port=8413", "-P:app.name=cli")
-            assertContentEquals(
-                arrayOf("-config=application.yaml", "-config=application-test.yaml", *args),
-                KatalystCommandLineConfig.augmentWithProfile(args),
-            )
-            System.setProperty("katalyst.profile", "")
-            assertContentEquals(
-                arrayOf("-config=application.yaml", *args),
-                KatalystCommandLineConfig.augmentWithProfile(args),
-            )
-        }
-    }
 
     @Test
     fun `force mode resolves deployment from automatic external YAML and honors CLI properties`() {

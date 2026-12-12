@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation(project(":database-test-support"))
     // Katalyst modules orchestrated by DI
     implementation(projects.katalystConventions)
     implementation(projects.katalystDiscoveryModel)
@@ -46,9 +47,16 @@ dependencies {
     // (BeanEngineCloseContractTest) must run against the real KoinBeanEngine as well as the
     // in-module TestBeanEngine, so it needs the type at compile time.
     testImplementation(projects.katalystKoinBean)
+    testImplementation(projects.katalystKtorEngineNetty)
+    testImplementation(projects.katalystKtorEngineJetty)
+    testImplementation(projects.katalystKtorEngineCio)
     testImplementation(projects.katalystAot)
     testImplementation(projects.katalystConfigYaml)
     testImplementation(libs.logback)
+}
+
+tasks.test {
+    doNotTrackState("Integration tests depend on live database state")
 }
 
 // Per-module coverage floor (ratchet — raise as coverage grows; never lower). See TESTING_STRATEGY.md.
