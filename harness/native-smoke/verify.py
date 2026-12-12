@@ -59,6 +59,10 @@ def verify(app, port):
     assert get("ping") == {"id": 1, "name": "pong"}
     assert get("object") == {}
     assert get("enum") == "LOW"
+    assert get("shapes") == dict(greeter="hello UTC", vault="UTC true", region="region UTC",
+                                 job="kept true", audits=["read"], marker=0)
+    assert get("region") == {"id": 2, "name": "region UTC"}
+    assert get("hidden") == {"id": 3, "name": "hello UTC"}
     for n in range(1, 12):
         result = get("rich")
         jobs = result.pop("jobs")
@@ -101,7 +105,7 @@ def run(target, db, command):
                 raise RuntimeError(f"{path} exit {app.returncode}\n{output[-5000:]}")
         peak = usage.ru_maxrss / (1024 if sys.platform == "darwin" else 1)
         print(f"{target} {db} first DB response {elapsed * 1000:.0f} ms, peak RSS {peak:.0f} KiB", flush=True)
-        for expected in ("server-configuration", "Katalyst discovery path: AOT", "1_seed", "1 registration(s)"):
+        for expected in ("server-configuration", "Katalyst discovery path: AOT", "1_seed", "2 registration(s)"):
             assert expected in output, (path, expected)
 
 

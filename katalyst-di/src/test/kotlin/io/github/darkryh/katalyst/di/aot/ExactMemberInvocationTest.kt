@@ -79,8 +79,11 @@ class ExactMemberInvocationTest {
      * The suite's own plan directory is on the test class path and defines the same generated class names, so the
      * plan under test must win for its generated classes instead of resolving to the parent's.
      */
-    private class GeneratedFirstLoader(output: File, parent: ClassLoader) : URLClassLoader(arrayOf(output.toURI().toURL()), parent) {
+    private class GeneratedFirstLoader(
+        output: File, parent: ClassLoader, private val missing: String? = null,
+    ) : URLClassLoader(arrayOf(output.toURI().toURL()), parent) {
         override fun loadClass(name: String, resolve: Boolean): Class<*> {
+            if (name == missing) throw ClassNotFoundException(name)
             val generated = name.startsWith(PlanFormat.GENERATED_PACKAGE + ".") || PlanFormat.ACCESS_HELPER_PREFIX in name
             if (!generated) return super.loadClass(name, resolve)
             return synchronized(getClassLoadingLock(name)) {
@@ -128,8 +131,19 @@ class ExactMemberInvocationTest {
     }
 
     @Test
-    fun `routes with parameters are invoked through their exact member with default masks`() {
+    fun `routes with parameters are called directly with default masks`() {
         val plan = load(generate("routes", "exactmember.fixtures"))
+        val installer = checkNotNull(plan.routeInstaller(plan.data.routes.single { it.name.startsWith("parameterizedRoute") }, engine.container))
+        testApplication {
+            application { routing { installer(this) } }
+            startApplication()
+        }
+        assertEquals<List<List<Any?>>>(listOf(listOf(dependency, "route-default", Tag("bound"))), RouteCalls.seen)
+    }
+
+    @Test
+    fun `a private route is invoked through its exact member`() {
+        val plan = load(generate("private-route", "exactmember.fixtures"))
         val route = plan.data.routes.single { it.name.startsWith("exactRoute") }
         assertEquals(PlanFormat.NO_CALL_SITE, route.installer)
         val installer = LinkedMembers(plan).route(route, engine.container)
@@ -137,7 +151,7 @@ class ExactMemberInvocationTest {
             application { routing { installer(this) } }
             startApplication()
         }
-        assertEquals<List<List<Any?>>>(listOf(listOf(dependency, "route-default", Tag("bound"))), RouteCalls.seen)
+        assertEquals<List<List<Any?>>>(listOf(listOf(dependency, Tag("bound"))), RouteCalls.seen)
     }
 
     @Test
@@ -166,6 +180,16 @@ class ExactMemberInvocationTest {
         val orchestrator = ComponentRegistrationOrchestrator(engine.container, engine)
         val failure = assertFailsWith<Throwable> { orchestrator.registerPlan(broken, setOf(DatabaseTransactionManager::class)) }
         assertTrue(generateSequence(failure) { it.cause }.any { it.message.orEmpty().contains("Missing exact route member") }, failure.toString())
+    }
+
+    @Test
+    fun `a type missing from the launch is reported by name`() {
+        val output = generate("missing-type", "exactmember.fixtures")
+        val type = ExactDep::class.java.name
+        val plan = LoadedPlan(load(output).data, GeneratedFirstLoader(output, javaClass.classLoader, missing = type))
+        assertEquals(type, assertFailsWith<ClassNotFoundException> { plan.type(type) }.message)
+        assertEquals(WithProperty::class, plan.type(WithProperty::class.java.name))
+        assertTrue("Rebuild the Katalyst plan" in assertFailsWith<IllegalStateException> { plan.type("app.Unlinked") }.message.orEmpty())
     }
 
     @Test

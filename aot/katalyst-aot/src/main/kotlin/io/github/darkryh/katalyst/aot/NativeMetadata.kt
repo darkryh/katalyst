@@ -37,7 +37,7 @@ object NativeMetadata {
             val hashes = entries.associateWith(::fingerprint)
             val json = ClassFiles(emptyList(), entries, javaVersion).use { files ->
                 val reflection = NativeReflection(files)
-                reflection.plan(plan, generation.classes)
+                reflection.plan(plan)
                 cache.mkdirs()
                 for ((entry, hash) in hashes) {
                     val index = cache.resolve("v1-$javaVersion-${HexFormat.of().formatHex(hash)}")

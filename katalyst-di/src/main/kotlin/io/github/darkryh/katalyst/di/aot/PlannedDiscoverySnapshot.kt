@@ -51,7 +51,10 @@ object PlannedDiscoverySnapshot {
 
     /** A plan produced in-process for [roots], resolved through [loader]. */
     fun capture(data: PlanData, loader: ClassLoader, container: KatalystContainer? = null): String =
-        render(LoadedPlan(data, loader), data.roots, container)
+        render(object : LoadedPlan(data, loader) {
+            // The generated classes of this plan are not on the launch class path.
+            override fun type(name: String): KClass<*> = Class.forName(name, false, loader).kotlin
+        }, data.roots, container)
 
     private fun render(plan: LoadedPlan, roots: List<String>, container: KatalystContainer?): String {
         val data = plan.data

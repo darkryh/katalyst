@@ -26,10 +26,10 @@ class NativeReflectionTest {
             listOf(direct, private), emptyList(), emptyList(), emptyList(), emptyList())
         ClassFiles(emptyList(), emptyList(), 25).use { files ->
             val metadata = NativeReflection(files)
-            metadata.plan(plan, emptySet())
+            metadata.plan(plan)
             val entries = Json.parseToJsonElement(metadata.json()).jsonObject.getValue("reflection").jsonArray
                 .associate { it.jsonObject.getValue("type").jsonPrimitive.content to it.jsonObject }
-            assertFalse("methods" in entries.getValue("fixture.Direct"))
+            assertFalse("fixture.Direct" in entries)
             val calls = entries.getValue("fixture.Private").getValue("methods").jsonArray
             assertEquals(listOf(
                 listOf("java.lang.String"),

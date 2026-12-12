@@ -7,17 +7,29 @@ import io.github.darkryh.katalyst.di.invocation.resolveParameterValue
 import kotlin.coroutines.Continuation
 
 /**
- * The single generated class of an AOT-linked application: every direct constructor and route call site,
- * addressed by the indexes the boot plan records. One class means one class load, one definition and one
- * verification instead of one per component.
+ * The generated registry of an AOT-linked application: its class literals and direct access to constructors, routes,
+ * tables and injectable properties, addressed by the indexes the boot plan records. A case names only its own class,
+ * so using one loads no other.
  */
 @KatalystInternalApi
 interface AotCallSites {
     /** Constructs the component at [index], resolving each parameter through the container. */
     fun create(index: Int, container: KatalystContainer): Any
 
-    /** Invokes the route function at [index] with the live Ktor receiver. */
-    fun install(index: Int, receiver: Any)
+    /** Invokes the route function at [index] with the live Ktor receiver, resolving any other parameter. */
+    fun install(index: Int, receiver: Any, container: KatalystContainer)
+
+    /** The class at [index], loaded but not initialized. */
+    fun type(index: Int): Class<*>
+
+    /** The instance of the table at [index]. */
+    fun table(index: Int): Any
+
+    /** Reads the injectable property at [index]. */
+    fun read(index: Int, instance: Any): Any?
+
+    /** Assigns the injectable property at [index]. */
+    fun write(index: Int, instance: Any, value: Any)
 }
 
 /**
@@ -59,7 +71,7 @@ fun resolveAotParameter(
     ownerType.qualifiedName ?: ownerType.simpleName ?: "component"
 }
 
-/** Same resolution as above for a call site that reports failures against a fixed description (a scheduler method, say). */
+/** Same resolution as above for a call site that reports failures against a fixed description (a route or a scheduler method). */
 @KatalystInternalApi
 fun resolveAotParameter(
     container: KatalystContainer,

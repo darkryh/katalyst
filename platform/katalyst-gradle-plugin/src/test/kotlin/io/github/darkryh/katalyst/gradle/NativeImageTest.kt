@@ -50,10 +50,12 @@ class NativeImageTest {
             val output = fixture.file("build/generated/katalyst/native/META-INF")
             assertTrue(output.resolve("katalyst/native.stamp").isFile)
             val metadata = output.resolve("native-image/fixture/fixture-app/reachability-metadata.json").readText()
-            for (name in listOf("fixture.app.Greeter", "outside.Message", "outside.Empty", "outside.Kind", "serializer")) {
+            for (name in listOf("KatalystCallSites", "outside.Message", "outside.Empty", "outside.Kind", "serializer")) {
                 assertContains(metadata, name)
             }
             assertFalse("allDeclaredMethods" in metadata)
+            // Generated code names the service directly.
+            assertFalse("fixture.app.Greeter" in metadata)
             java.util.jar.JarFile(fixture.file("build/libs/fixture-app-1.0.jar")).use {
                 assertEquals(null, it.getEntry("META-INF/katalyst/native.stamp"))
             }

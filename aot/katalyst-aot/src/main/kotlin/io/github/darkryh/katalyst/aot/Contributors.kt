@@ -61,7 +61,8 @@ internal class ContributorLoader(companions: List<File>) : AutoCloseable {
             if (result == null) continue
             contributions[id] = result
             for ((name, bytes) in result.classes.toSortedMap()) {
-                require(name.startsWith(PlanFormat.GENERATED_PACKAGE.replace('.', '/') + "/") &&
+                require((name.startsWith(PlanFormat.GENERATED_PACKAGE.replace('.', '/') + "/") ||
+                    name.substringAfterLast('/').startsWith(PlanFormat.ACCESS_HELPER_PREFIX)) &&
                     name.split('/').all { part -> part.isNotEmpty() && part.all { it.isJavaIdentifierPart() } }
                 ) { "AOT contributor '$id' produced invalid generated class name '$name'" }
                 val previous = generated.putIfAbsent(name, id to bytes)

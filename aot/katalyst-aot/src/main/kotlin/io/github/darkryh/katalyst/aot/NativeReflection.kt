@@ -13,9 +13,6 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
-import org.objectweb.asm.tree.ClassNode
-import org.objectweb.asm.tree.LdcInsnNode
-import org.objectweb.asm.tree.MethodInsnNode
 import java.io.File
 
 /** Only retain annotation hits. Never keep a class tree for every class in a dependency. */
@@ -47,29 +44,20 @@ internal class NativeReflection(private val files: ClassFiles) {
         types.getOrPut(condition to name) { Access() }
 
     private fun method(owner: String, name: String, descriptor: String) {
-        val signature = Type.getMethodType(descriptor)
-        type(owner).methods += name to signature.argumentTypes.map { it.className }
-        for (arg in signature.argumentTypes + signature.returnType) {
-            if (arg.sort == Type.OBJECT) type(arg.className)
-            if (arg.sort == Type.ARRAY && arg.elementType.sort == Type.OBJECT) type(arg.elementType.className)
-        }
+        type(owner).methods += name to Type.getArgumentTypes(descriptor).map { it.className }
     }
 
-    fun plan(plan: PlanData, generated: Set<String>) {
+    /** Registers what stays reflective. Generated code names everything else directly, so it needs no metadata. */
+    fun plan(plan: PlanData) {
         type(PlanFormat.CALL_SITES).methods += "<init>" to emptyList<String>()
         if (plan.configBinders.any { it != PlanFormat.NO_CALL_SITE }) {
             type(PlanFormat.CONFIG_BINDERS).methods += "<init>" to emptyList<String>()
         }
-        plan.configs.forEach { type(it) }
-        for (component in plan.components) {
-            type(component.name)
-            (component.aliases + component.analyzerAliases).forEach { type(it) }
-            component.dependencies.forEach { type(it.type) }
-            if (component.factory == PlanFormat.NO_CALL_SITE) constructor(component)
-        }
-        for (table in plan.tables) {
+        plan.components.filter { it.factory == PlanFormat.NO_CALL_SITE }.forEach(::constructor)
+        for ((table, site) in plan.tables.zip(plan.tableSites)) {
+            if (site != PlanFormat.NO_CALL_SITE) continue
             val access = type(table)
-            // isKotlinObject also probes INSTANCE on non-singletons.
+            // The runtime probes INSTANCE on every table it has to reflect on.
             access.fields += "INSTANCE"
             if (files.facts(table)!!.fields.none { it.name == "INSTANCE" }) {
                 if (table in plan.schemaOnlyTables) {
@@ -85,24 +73,24 @@ internal class NativeReflection(private val files: ClassFiles) {
             route.parameters.forEach { argument(it.type) }
         }
         for (property in members.properties.values.flatten()) {
-            val access = type(property.owner)
-            type(property.type)
-            property.getter?.let { access.methods += it to emptyList<String>() }
-            property.setter?.let { access.methods += it to listOf(property.type) }
-            if (property.getter == null || property.setter == null) access.fields += checkNotNull(property.field)
+            if (property.readSite == PlanFormat.NO_CALL_SITE) {
+                property.getter?.let { type(property.owner).methods += it to emptyList<String>() }
+                    ?: type(property.owner).fields.add(checkNotNull(property.field))
+            }
+            if (property.writeSite == PlanFormat.NO_CALL_SITE) {
+                property.setter?.let { type(property.owner).methods += it to listOf(property.type) }
+                    ?: type(property.owner).fields.add(checkNotNull(property.field))
+            }
         }
         plan.sections[SchedulerSection.ID]?.let { bytes ->
-            SchedulerSection.decode(bytes).sitesClass?.let { sites ->
-                type(sites).methods += "<init>" to emptyList<String>()
-                generated.filter { it.startsWith("$sites\$Shard") }.forEach(::schedulerCalls)
-            }
+            SchedulerSection.decode(bytes).sitesClass?.let { type(it).methods += "<init>" to emptyList<String>() }
         }
     }
 
+    /** A value class arrives boxed and is unwrapped before an exact call. */
     private fun argument(name: String) {
-        val access = type(name)
         if (files.facts(name)?.methods?.any { it.name == "unbox-impl" } == true) {
-            access.methods += "unbox-impl" to emptyList<String>()
+            type(name).methods += "unbox-impl" to emptyList<String>()
         }
     }
 
@@ -118,29 +106,8 @@ internal class NativeReflection(private val files: ClassFiles) {
         if (args.any { it.optional }) {
             val params = Type.getArgumentTypes(descriptor).take(args.size).joinToString("") { it.descriptor }
             val masks = "I".repeat((args.size + 31) / 32)
-            val marker = if (value) "java/lang/Object" else "kotlin/jvm/internal/DefaultConstructorMarker"
-            method(owner, if (value) "constructor-impl\$default" else "<init>", "($params${masks}L$marker;)${result.descriptor}")
-        }
-    }
-
-    /** Read the actual indirect targets, including default bridges, from the verified scheduler shards. */
-    private fun schedulerCalls(name: String) {
-        val node = ClassNode()
-        ClassReader(checkNotNull(files.bytes(name))).accept(node, ClassReader.SKIP_FRAMES)
-        for (site in node.methods) {
-            val strings = mutableListOf<String>()
-            for (insn in site.instructions) {
-                if (insn is LdcInsnNode && insn.cst is String) strings += insn.cst as String
-                if (insn !is MethodInsnNode || !insn.owner.endsWith("/SchedulerCallAccess")) continue
-                when (insn.name) {
-                    "parameterType" -> type(strings.last())
-                    "unbox" -> argument(strings[strings.size - 2])
-                    "invokeMember" -> {
-                        val index = strings.indexOfLast { it.startsWith("(") }
-                        method(strings[index - 2], strings[index - 1], strings[index])
-                    }
-                }
-            }
+            method(owner, if (value) "constructor-impl\$default" else "<init>",
+                "($params${masks}Lkotlin/jvm/internal/DefaultConstructorMarker;)${result.descriptor}")
         }
     }
 

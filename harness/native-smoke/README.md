@@ -15,6 +15,10 @@ empty directories. The logs live in `harness/native-smoke/build/{jvm,native}-{po
 Timing includes process creation, polling, the first insert and the JSON response. RSS is the
 process high-water mark through shutdown. Neither number is a performance gate.
 
+`Shapes.kt` and `audit/Audit.kt` hold one declaration for each JVM access shape the linker treats differently. The
+truly private ones (`Vault`, `hiddenRoutes`, the companion in `Markers`) are the only application members in the
+generated metadata.
+
 ## Strict metadata
 
 The image uses `--exact-reachability-metadata` and exits on any missing registration. There are

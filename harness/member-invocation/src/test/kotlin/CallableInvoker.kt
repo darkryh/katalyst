@@ -5,14 +5,7 @@ import kotlin.reflect.KFunction
 import kotlin.reflect.KParameter
 import kotlin.reflect.jvm.isAccessible
 
-/**
- * Shared Kotlin callable invocation helper for framework-owned reflective calls.
- *
- * The first supported use case is invoking member functions while preserving
- * Kotlin default arguments through [KFunction.callBy]. Additional parameter
- * resolution should be added here rather than reimplemented in scheduler, route,
- * lifecycle, or config-loader code paths.
- */
+/** The reflective Kotlin call that the tests use as the expected result of generated and exact JVM calls. */
 object CallableInvoker {
     fun <T> callConstructor(
         constructor: KFunction<T>,

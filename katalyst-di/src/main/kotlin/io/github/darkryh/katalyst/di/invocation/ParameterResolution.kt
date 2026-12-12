@@ -3,59 +3,11 @@ package io.github.darkryh.katalyst.di.invocation
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.exception.DependencyInjectionException
 import io.github.darkryh.katalyst.di.aot.AotSkipped
-import io.github.darkryh.katalyst.di.injection.InjectNamed
-import io.github.darkryh.katalyst.di.injection.internal.parseDependencyRequest
 import org.slf4j.LoggerFactory
 import kotlin.reflect.KClass
-import kotlin.reflect.KFunction
-import kotlin.reflect.KParameter
-import kotlin.reflect.full.findAnnotation
 import io.github.darkryh.katalyst.core.exception.BeanNotFoundException
 
 private val logger = LoggerFactory.getLogger("ParameterResolver")
-
-/**
- * Resolves Kotlin callable parameters for Katalyst-owned reflective invocation.
- *
- * The resolver intentionally supports normal dependency parameters first:
- * supplied framework receivers, direct container bindings, Kotlin defaults, and nullable
- * missing values. Framework call sites should add new behavior here rather than
- * implementing their own parameter rules.
- */
-class ParameterResolver(
-    private val container: KatalystContainer
-) {
-    fun resolveParameters(
-        function: KFunction<*>,
-        suppliedParameters: Map<KParameter, Any?> = emptyMap(),
-        ownerDescription: String
-    ): Map<KParameter, Any?> {
-        val args = suppliedParameters.toMutableMap()
-
-        function.parameters.forEach { parameter ->
-            if (parameter in args) return@forEach
-            if (parameter.kind != KParameter.Kind.VALUE) return@forEach
-
-            val resolved = resolveValueParameter(parameter, ownerDescription)
-            if (resolved !== AotSkipped) {
-                args[parameter] = resolved
-            }
-        }
-
-        return args
-    }
-
-    private fun resolveValueParameter(
-        parameter: KParameter,
-        ownerDescription: String
-    ): Any? {
-        val request = parseDependencyRequest(parameter.type)
-        return resolveParameterValue(
-            container, request.targetType, parameter.name, parameter.findAnnotation<InjectNamed>()?.value,
-            parameter.isOptional, request.targetNullable, { ownerDescription },
-        )
-    }
-}
 
 /** Resolves a live request for either invocation path. [AotSkipped] selects a Kotlin default. */
 internal fun resolveParameterValue(

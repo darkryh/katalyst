@@ -17,6 +17,7 @@ dependencies {
     testImplementation(projects.katalystPersistence)
     testImplementation(projects.katalystTransactions)
     testImplementation(projects.katalystConfigProvider)
+    testImplementation(libs.exposed.core)
     testImplementation(libs.ktor.server.core)
     testImplementation(libs.logback)
     testImplementation(libs.kotlin.test.junit5)
@@ -25,4 +26,5 @@ dependencies {
 
 kotlin.sourceSets.test {
     kotlin.srcDir(rootProject.file("harness/discovery-snapshots/src/test/kotlin"))
+    kotlin.srcDir(rootProject.file("harness/member-invocation/src/test/kotlin"))
 }

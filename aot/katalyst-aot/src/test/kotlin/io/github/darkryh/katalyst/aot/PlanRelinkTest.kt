@@ -61,6 +61,7 @@ class PlanRelinkTest {
             val direct = plan(generate("direct$position", application, dependencies, roots))
             val relinked = PlanRelink.relink(widePlan, index, DiscoveryRules.roots(roots))
             assertEquals(shape(direct), shape(relinked), "re-link for $roots")
+            assertEquals(relinked.tables.map { widePlan.tableSites[widePlan.tables.indexOf(it)] }, relinked.tableSites)
             if (roots.size == 1 && roots.single() == base) assertTrue(relinked.components.isNotEmpty())
         }
     }

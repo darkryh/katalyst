@@ -199,7 +199,6 @@ category shutdown hooks
 category readiness checks
 tables
 configs
-  io.github.darkryh.katalyst.di.lifecycle.ReadinessConfig
 routes
   -50 io.github.darkryh.katalyst.di.internal.RouteFunctionModuleOrderTestKt.configureFilters(Lio/ktor/server/application/Application;)V
   0 io.github.darkryh.katalyst.di.internal.RouteFunctionModuleOrderTestKt.exposeRoutes(Lio/ktor/server/routing/Route;)V

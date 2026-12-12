@@ -24,7 +24,7 @@ import kotlin.reflect.KClass
 
 internal val nativeRuntime: Boolean = System.getProperty("org.graalvm.nativeimage.imagecode") == "runtime"
 
-internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated: Set<String>? = null) {
+internal open class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated: Set<String>? = null) {
     val sections = AotPlanAccess.BootPlan(data.sections, loader, generated)
     val components = data.components.associateBy { it.name }
 
@@ -54,9 +54,22 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
         }, "katalyst-aot-prefetch").apply { isDaemon = true }.start()
     }
 
-    fun type(name: String): KClass<*> = Class.forName(name, false, loader).kotlin
+    private val typeIndices by lazy(LazyThreadSafetyMode.NONE) {
+        HashMap<String, Int>(data.types.size * 2).also { data.types.forEachIndexed { index, name -> it[name] = index } }
+    }
 
-    /** The generated call-site table, defined once on first use. */
+    /** The class literal the linker generated for [name], loaded but not initialized. */
+    open fun type(name: String): KClass<*> {
+        val index = checkNotNull(typeIndices[name]) { "Type $name is not in the generated registry. Rebuild the Katalyst plan." }
+        return try {
+            callSites.type(index)
+        } catch (failure: NoClassDefFoundError) {
+            // Report a class missing from the launch like a lookup by name does.
+            throw (failure.cause as? ClassNotFoundException)?.takeIf { it.message == name } ?: failure
+        }.kotlin
+    }
+
+    /** The generated registry, defined once on first use. */
     private val callSites: AotCallSites by lazy(LazyThreadSafetyMode.NONE) {
         Class.forName(PlanFormat.CALL_SITES, true, loader).asSubclass(AotCallSites::class.java)
             .getDeclaredConstructor().newInstance()
@@ -72,8 +85,16 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
     fun newInstance(component: PlanComponent, container: KatalystContainer): Any? =
         if (component.factory == PlanFormat.NO_CALL_SITE) null else callSites.create(component.factory, container)
 
-    fun routeInstaller(route: PlanRoute): ((Any) -> Unit)? =
-        route.installer.takeIf { it != PlanFormat.NO_CALL_SITE }?.let { index -> { receiver -> callSites.install(index, receiver) } }
+    fun routeInstaller(route: PlanRoute, container: KatalystContainer): ((Any) -> Unit)? =
+        route.installer.takeIf { it != PlanFormat.NO_CALL_SITE }
+            ?.let { index -> { receiver -> callSites.install(index, receiver, container) } }
+
+    /** Reads a table instance from its site. */
+    fun table(site: Int): Any = callSites.table(site)
+
+    fun readProperty(site: Int, instance: Any): Any? = callSites.read(site, instance)
+
+    fun writeProperty(site: Int, instance: Any, value: Any) = callSites.write(site, instance, value)
 
     companion object {
         private val logger = LoggerFactory.getLogger("KatalystAot")

@@ -82,7 +82,7 @@ object KatalystAotCompiler {
             }
             val view = PackageView(files, roots)
             val callables = Callables(files)
-            val emitter = CallSiteEmitter(output)
+            val emitter = CallSiteEmitter(output) { files.facts(it)?.isPublic() != false }
             val categories = PlanLinking.categories(view.model()) { _, name -> view.isComponent(name) }
             val names = categories.values.flatten().toCollection(linkedSetOf())
             val configs = if (files.facts(Names.CONFIG_BINDING) == null) emptyList() else
@@ -132,7 +132,7 @@ object KatalystAotCompiler {
                     constructor?.descriptor,
                     constructor?.takeIf { it.fallback == null }?.let {
                         emitter.constructor(node.name, it.descriptor, it.defaultsDescriptor, it.dependencies, it.helper,
-                            it.accessorDescriptor, it.unboxed)
+                            it.accessorDescriptor)
                     } ?: PlanFormat.NO_CALL_SITE,
                     constructor?.fallback,
                     callables.mayInjectProperties(node),
@@ -140,16 +140,30 @@ object KatalystAotCompiler {
             }
             val linked = if (testPlan) null else PlanLinking.link(components, configs)
             val routes = routes(view, files, roots, callables, emitter)
+            val tableSites = tables.map { callables.table(it, it in markedTables, emitter) }
+            val members = callables.linkedMembers(emitter)
+            val types = buildSet {
+                for (component in components) {
+                    add(component.name)
+                    addAll(component.aliases)
+                    addAll(component.analyzerAliases)
+                    component.dependencies.mapTo(this) { it.type }
+                }
+                addAll(configs)
+                addAll(tables)
+                addAll(callables.exactTypes())
+            }.toList()
+            types.forEach(emitter::type)
             emitter.finish()
             val (contributedSections, contributed) = contribute(files, roots, categories, contributorClasspath, output)
-            val sections = callables.linkedMembers() + contributedSections
+            val sections = members + contributedSections
             val projectSection = if (testPlan && !testProjectPath.isNullOrEmpty()) {
                 mapOf(PlanFormat.TEST_PROJECT_SECTION to testProjectPath.encodeToByteArray())
             } else emptyMap()
             val plan = PlanData(
                 roots, javaVersion, seal(linkedClasspath, javaVersion), categories, linked?.components ?: components,
                 linked?.order.orEmpty(), tables, configs, routes, configBinders, sections + projectSection, mainClass, testPlan,
-                schemaOnlyTables = schemaOnlyTables,
+                schemaOnlyTables = schemaOnlyTables, types = types, tableSites = tableSites,
             )
             output.resolve(PlanFormat.RESOURCE).apply {
                 parentFile.mkdirs()
@@ -260,11 +274,8 @@ object KatalystAotCompiler {
                     DiscoveryRules.routeDslCall(it.owner, it.name)
                 }.mapTo(linkedSetOf()) { it.name.removeSuffix("\$default") }
                 if (calls.isEmpty()) continue
-                val direct = receiverName in Names.ktorReceiverTypes && callables.isSimpleRoute(node, method)
-                if (!direct) callables.recordExactRoute(node, method)
                 add(PlanRoute(name, method.name, method.desc, Names.installOrderFor(calls, method.name),
-                    Names.KTOR_APPLICATION in lineage,
-                    if (direct) emitter.route(node.name, method.name, method.desc) else PlanFormat.NO_CALL_SITE))
+                    Names.KTOR_APPLICATION in lineage, callables.route(node, method, emitter)))
             }
         }
     }

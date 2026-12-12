@@ -4,15 +4,10 @@
     { "glob": "META-INF/katalyst/native.stamp" }
   ],
   "reflection": [
-    { "type": "io.github.darkryh.katalyst.di.feature.ServerConfigurationFeature", "fields": [{ "name": "INSTANCE" }] },
     { "type": "io.github.darkryh.katalyst.telemetry.TelemetryFeature", "fields": [{ "name": "INSTANCE" }] },
     { "type": "io.github.darkryh.katalyst.tui.embedded.EmbeddedTuiFeature", "fields": [{ "name": "INSTANCE" }] },
     { "type": "io.github.darkryh.katalyst.telemetry.store.TelemetryStore" },
     { "type": "io.github.darkryh.katalyst.scheduler.service.SchedulerService" },
-    { "type": "io.github.darkryh.katalyst.di.lifecycle.ReadinessConfig", "methods": [
-      { "name": "<init>", "parameterTypes": ["long"] },
-      { "name": "<init>", "parameterTypes": ["long", "int", "kotlin.jvm.internal.DefaultConstructorMarker"] }
-    ] },
     { "type": "io.ktor.server.application.ServerConfig", "fields": [
       { "name": "watchPaths" }, { "name": "parentCoroutineContext" }
     ] }

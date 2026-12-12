@@ -31,6 +31,7 @@ import io.github.darkryh.katalyst.di.internal.KtorModuleRegistry
 import io.github.darkryh.katalyst.ktor.KtorModule
 import io.github.darkryh.katalyst.di.feature.KatalystBeanEngine
 import io.github.darkryh.katalyst.di.feature.KatalystFeature
+import io.github.darkryh.katalyst.di.feature.ServerConfigurationFeature
 import io.github.darkryh.katalyst.di.lifecycle.lifecycleReadiness
 import io.github.darkryh.katalyst.di.lifecycle.BootstrapLifecycle
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
@@ -211,8 +212,7 @@ class KatalystApplicationBuilder(
 
     init {
         // Always include server configuration feature (part of DI module)
-        loadOptionalFeature("io.github.darkryh.katalyst.di.feature.ServerConfigurationFeature")
-            ?.also { features += it; logger.debug("Registered feature: {}", it.id) }
+        ServerConfigurationFeature.also { features += it; logger.debug("Registered feature: {}", it.id) }
 
         // Auto-attach the observability telemetry feature when katalyst-telemetry is on the classpath.
         // Purely reflective (runCatching-guarded) so katalyst-di keeps NO compile edge to telemetry.
@@ -227,16 +227,12 @@ class KatalystApplicationBuilder(
             ?.also { features += it; logger.debug("Registered feature: {}", it.id) }
     }
 
+    /** Telemetry and the TUI depend on this module, so only their constant names can be used here. */
     private fun loadOptionalFeature(className: String): KatalystFeature? =
         runCatching {
-            val clazz = Class.forName(className)
-            if (nativeRuntime) return@runCatching clazz.getField("INSTANCE").get(null) as KatalystFeature
-            val instance = clazz.kotlin.objectInstance
-                ?: runCatching { clazz.getField("INSTANCE").get(null) }.getOrNull()
-                ?: clazz.getDeclaredConstructor().newInstance()
-            instance as? KatalystFeature
+            Class.forName(className).getField("INSTANCE").get(null) as KatalystFeature
         }.onFailure { error ->
-            if (nativeRuntime && (error !is ClassNotFoundException || className.endsWith(".ServerConfigurationFeature"))) {
+            if (nativeRuntime && error !is ClassNotFoundException) {
                 throw IllegalStateException("Cannot load Katalyst native feature $className", error)
             }
             logger.debug("Optional feature {} not loaded: {}", className, error.message)

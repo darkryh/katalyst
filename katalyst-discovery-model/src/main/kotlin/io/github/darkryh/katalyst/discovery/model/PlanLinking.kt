@@ -89,8 +89,8 @@ object PlanRelink {
         val configSet = plan.configs.toHashSet()
         val configs = PlanLinking.configs(view) { it in configSet }
         val binderOf = plan.configs.zip(plan.configBinders).toMap()
-        val tableSet = plan.tables.toHashSet()
-        val tables = PlanLinking.tables(view) { it in tableSet }
+        val siteOfTable = plan.tables.zip(plan.tableSites).toMap()
+        val tables = PlanLinking.tables(view, siteOfTable::containsKey)
         val routesByOwner = plan.routes.groupBy { it.owner }
         val routes = PlanLinking.routeOwners(view, roots).flatMap { routesByOwner[it].orEmpty() }
         val linked = PlanLinking.link(rows, configs)
@@ -98,6 +98,7 @@ object PlanRelink {
             roots = roots, categories = categories, components = linked.components, order = linked.order,
             tables = tables, schemaOnlyTables = tables.filterTo(linkedSetOf()) { it in plan.schemaOnlyTables },
             configs = configs, routes = routes, configBinders = configs.map { binderOf.getValue(it) },
+            tableSites = tables.map { siteOfTable.getValue(it) },
         )
     }
 }

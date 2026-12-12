@@ -99,11 +99,14 @@ uses the same path), not by speed. The speed comes from native itself.
 
 ### Members that still need metadata
 
-- Private constructors without an accessible synthetic accessor, with their default overload.
-- Private top-level routes, with their default bridge.
+- Private constructors without default arguments and without a synthetic accessor.
+- Private top-level routes without default arguments.
 - Private injectable properties or private setters. Ancestor-private properties are already excluded.
 - Tables with a private constructor, or an inaccessible singleton or companion field.
-- Inaccessible value-class `constructor-impl` and its default.
+- Private value-class `constructor-impl` without default arguments.
+
+A private constructor or function **with** default arguments needs none. The Kotlin compiler gives it a default
+bridge that is package-private in bytecode, so the package helper calls it.
 
 Private scheduler methods are already rejected by the linker, so they need nothing.
 
@@ -212,6 +215,20 @@ If native misses the gates it stays experimental or is dropped. The registry wor
   image built with `--exact-reachability-metadata` stops instead. GraalVM may make that the default later, so
   the user guide must explain `-H:IncludeLocales`, and milestone 4 needs an automated check for it.
 
+- **Optional features (milestone 2).** Telemetry, the TUI inspector, `TelemetryStore` and `SchedulerService` are still
+  found by constant name, because their modules depend on `katalyst-di`. Each has one fixed metadata entry.
+- **Metadata size (milestone 2).** For 500 extra services the generated file went from 1,180 to 162 entries: 3
+  generated classes and 159 serializers. No entry names an application type.
+
+- **PostgreSQL startup varies (open, milestone 5).** Native took 268 to 940 ms to the first PostgreSQL response on macOS
+  with Docker, against a steady 55 ms on H2. The latest pair was 1,002 ms on the JVM and 849 ms native, which misses the
+  30% gate. Find where the time goes, on Linux, before claiming any startup gain with a real database.
+- **Value classes with defaults in configuration (open, milestone 3).** `ConfigBinders` looks for
+  `constructor-impl$default` with a trailing `Object`. The compiler emits `DefaultConstructorMarker`, so the binder falls
+  back to reflection. Components had the same bug, fixed in milestone 2.
+- **Density benchmark (milestone 5).** Besides one against one, compare one JVM instance with as many native instances
+  as fit in the same memory and CPU, with the same total number of database connections.
+
 ## Rules
 
 - JVM behaviour and public user API do not change. Any public API removal is listed here and in the changelog.
@@ -226,7 +243,7 @@ If native misses the gates it stays experimental or is dropped. The registry wor
 | Milestone | State |
 |---|---|
 | 1. Native boot and metadata | Complete on macOS arm64, GraalVM 25.0.4, CIO with PostgreSQL and H2 |
-| 2. Registry and direct calls | Not started |
+| 2. Registry and direct calls | Complete and reviewed on macOS arm64. 3,261 tests on three databases, all engines, 9 of 9 deliberate breaks caught |
 | 3. Real application coverage | Not started |
 | 4. CI and documentation | Not started |
 | 5. Optimization (Round 2) | Not started |

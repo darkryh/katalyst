@@ -4,8 +4,21 @@ Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [
 
 ## Unreleased
 
+### Breaking changes
+
+- Removed public classes that nothing in Katalyst used any more. Applications do not need them, because generated code resolves and passes the parameters:
+  - `io.github.darkryh.katalyst.di.invocation.CallableInvoker`
+  - `io.github.darkryh.katalyst.di.invocation.ParameterResolver`
+  - `io.github.darkryh.katalyst.di.infra.KatalystModuleParametersInjector`. It also filled the parameters of modules listed in `ktor.application.modules`. Katalyst applications never load that list, but a plain Ktor application with Katalyst on its class path did.
+- The boot plan format changed. Rebuild the application after upgrading. An old plan fails at startup with a message that says so.
+
+### Changed
+
+- Routes, tables, scheduler methods and injectable properties are now called directly by generated code, like constructors already were. Reflection is used only for members that are private in the JVM.
+
 ### Fixed
 
+- A value class component whose constructor has default arguments no longer fails the build.
 - Events published by before-commit handlers are no longer lost. They are validated and delivered like other events, in order. A chain can be 100 levels deep. A nested event with no handler now rolls the transaction back, as it already did for events published in the transaction body.
 - Events are no longer lost when a transaction adapter or side effect publishes them before commit, when a side effect runs next to unrelated events, or when the deduplication store fails for one event after commit.
 - Before-commit event handlers and side effects honor `timeoutMs`. The default is `0` for no limit. A timeout fails the handler or side-effect attempt.
