@@ -12,7 +12,8 @@ What it proves:
   starters.
 - The **engine is a swappable, single-coordinate choice**: `katalyst-starter-engine-<netty|jetty|cio>`.
   The two engines you didn't pick never reach the classpath.
-- The full stack (DI, Exposed + H2, kotlinx.serialization, routing) boots and serves a request.
+- The full stack (DI, Exposed + H2, kotlinx.serialization, routing) boots and serves a request, in a
+  test host and, through `run-all-engines.sh`, from the installed app on each real engine.
 
 ## Run
 

@@ -2,6 +2,15 @@ ktor:
   deployment:
     host: ${SERVER_HOST:0.0.0.0}
     port: ${SERVER_PORT:8099}
+    shutdownGracePeriod: 1000
+    shutdownTimeout: 5000
+    connectionGroupSize: 2
+    workerGroupSize: 4
+    callGroupSize: 8
+    maxInitialLineLength: 4096
+    maxHeaderSize: 8192
+    maxChunkSize: 8192
+    connectionIdleTimeoutMs: 180000
 
 # In-memory H2 so the app boots on a real engine via `./gradlew run` with no external database.
 database:

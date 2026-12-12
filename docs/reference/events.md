@@ -61,8 +61,10 @@ Implement it and place the class under a scanned package; it is discovered and r
 automatically. Contract:
 
 - Multiple handlers may listen to the same event type.
-- Handlers run asynchronously and in parallel.
-- A handler that throws is logged, not propagated — other handlers still run.
+- In `SYNC_BEFORE_COMMIT` mode (the default) or inside a transaction, handlers run one after another.
+  Otherwise they run in parallel.
+- A handler that throws does not stop the others. Once all have run, `publish` throws
+  `EventPublishingException` with every failure.
 - Handlers should be idempotent and complete reasonably quickly.
 
 ```kotlin
@@ -85,8 +87,9 @@ interface EventBus {
 }
 ```
 
-Inject the bus to publish. Publishing finds every handler for the event type, runs them
-asynchronously, and returns when they complete; handler exceptions are caught and logged.
+Inject the bus to publish. Outside a transaction, `publish` runs every handler for the event type and
+returns when they complete, or throws `EventPublishingException` if any failed. Inside a
+transaction it queues the event and returns.
 
 ```kotlin
 class AuthService(private val eventBus: EventBus) : Service {
@@ -113,15 +116,18 @@ eventBus.eventsOf<UserRegisteredEvent>().collect { event -> /* … */ }
 
 ## Transaction-aware publishing
 
-When you publish inside `transactionManager.transaction { … }`, delivery is deferred until the
-transaction commits; a rollback discards the pending events. `TransactionAwareEventBus` queues
+When you publish inside `transactionManager.transaction { … }`, the event is held until the block
+completes; if the block throws, pending events are discarded. `TransactionAwareEventBus` queues
 events published inside a transaction; `EventsTransactionAdapter` — a `TransactionAdapter` the
 framework registers automatically once `enableEvents()` is on — flushes them at commit
 (`SYNC_BEFORE_COMMIT`, before commit; a handler failure rolls back the transaction) or after
 commit (`ASYNC_AFTER_COMMIT`), and discards them on rollback. The `publishPendingEvents`
 helper flushes events queued during a transaction.
 
-This is what makes handlers safe: they never react to state that was rolled back.
+Before-commit handlers share the transaction, so their database work rolls back with it. Effects
+outside the database do not: if a later handler or the commit fails, an email already sent stays
+sent. Use `ASYNC_AFTER_COMMIT` for those. See
+[Choose when handlers run](../how-to/publish-and-handle-events.md#choose-when-handlers-run).
 
 ## Side effects
 

@@ -2,7 +2,8 @@
 
 The `katalyst-transactions` module provides transactional execution for services, with
 configurable timeouts, retry, and isolation. It also coordinates with the event bus so events
-published inside a transaction are delivered only after commit. The transaction manager is
+published inside a transaction are held until its block completes: handlers run just before the commit
+by default, or after it for event types set to `ASYNC_AFTER_COMMIT`. The transaction manager is
 injected into every `Service`.
 
 For usage in context, see [Define tables and repositories](../how-to/define-tables-and-repositories.md)
