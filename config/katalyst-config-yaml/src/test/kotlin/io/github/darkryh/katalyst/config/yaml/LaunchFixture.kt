@@ -1,5 +1,7 @@
 package io.github.darkryh.katalyst.config.yaml
 
+import io.github.darkryh.katalyst.di.config.BootstrapArgs
+import io.github.darkryh.katalyst.di.config.BootstrapArgsHolder
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -21,6 +23,7 @@ internal class LaunchFixture(root: Path) {
         profile: String? = null,
         useExternal: Boolean = true,
         properties: Map<String, String> = emptyMap(),
+        args: Array<String>? = null,
         block: () -> T,
     ): T {
         val settings = mapOf(
@@ -33,6 +36,7 @@ internal class LaunchFixture(root: Path) {
         }
         val thread = Thread.currentThread()
         val previousLoader = thread.contextClassLoader
+        val previousArgs = BootstrapArgsHolder.current()
         val packagedResources = object : URLClassLoader(arrayOf(classpath.toUri().toURL()), previousLoader) {
             override fun getResource(name: String) =
                 if (name.startsWith("application") && name.endsWith(".yaml")) findResource(name) else super.getResource(name)
@@ -41,8 +45,10 @@ internal class LaunchFixture(root: Path) {
             try {
                 thread.contextClassLoader = it
                 apply(settings)
+                BootstrapArgsHolder.set(args?.let(BootstrapArgs::parse))
                 block()
             } finally {
+                BootstrapArgsHolder.set(previousArgs)
                 apply(previous)
                 thread.contextClassLoader = previousLoader
             }

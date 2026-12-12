@@ -70,6 +70,7 @@ public final class io/github/darkryh/katalyst/config/yaml/spi/YamlApplicationCon
 	public fun <init> ()V
 	public fun defaultBaseName ()Ljava/lang/String;
 	public fun layeredConfig (Ljava/lang/String;)Lio/ktor/server/config/ApplicationConfig;
+	public fun layeredConfig (Ljava/lang/String;Ljava/util/Map;)Lio/ktor/server/config/ApplicationConfig;
 	public fun load (Ljava/util/List;)Lio/ktor/server/config/ApplicationConfig;
 	public fun profileEnvVar ()Ljava/lang/String;
 	public fun resolveProfiledPaths (Ljava/lang/String;)Ljava/util/List;

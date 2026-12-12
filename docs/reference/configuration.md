@@ -164,9 +164,11 @@ expanded once after the merge:
 - An empty placeholder (`${VAR:}`, `$VAR:`) means unset for application configuration: the key is absent, so
   Kotlin defaults apply (`Int`, `Duration`, `String` with a default) and `String?` is null. The engine keeps
   the empty string as Ktor did; it only reads `ktor.*` keys. A literal `""` in YAML is a value.
-- A value that is exactly `${VAR}` with no default is required. If it is unset and no higher layer
-  replaces the value, startup fails with a message naming the variable, the configuration key and the
-  file, never a value.
+- A whole-value `${VAR}` or packaged Ktor `$VAR` reference with no default is required. A higher YAML
+  file can replace the key before the requirement is checked. If the merged value still needs an
+  unset variable, the highest launch override for that exact key supplies the value verbatim. If
+  there is no replacement, startup fails and names the variable, configuration key and file.
+  Diagnostics record the source of a replacement, such as `command-line:-P`, without its value.
 
 One precedence table covers both, from lowest to highest:
 
@@ -174,13 +176,18 @@ One precedence table covers both, from lowest to highest:
 |------------|--------|--------------------|--------|
 | 1 (lowest) | Packaged YAML, or `application*.yaml` in the working directory when the classpath has none and no external directory is configured | yes | yes |
 | 2 | External directory YAML (`$KATALYST_CONFIG_DIR/application.yaml`, then `application-<profile>.yaml`) | yes | yes |
-| 3 | JVM system properties starting with `ktor.` (`-Dktor.deployment.port=9000`) | no | yes |
+| 3 | JVM system properties starting with `ktor.` (`-Dktor.deployment.port=9000`) | only for unsatisfied required placeholders | yes |
 | 4 | Real `-P:key=value` command-line options (`-P:app.greeting=cli=value`), values kept exactly | yes | yes |
-| 5 (highest) | Ktor's own options (`-port=9200`, `-host=...`, `-sslPort=...`) | no | yes |
+| 5 (highest) | Ktor's own options (`-port`, `-host`, `-sslPort`, `-sslKeyStore`, `-path`, `-watch`) | only for unsatisfied required placeholders | yes |
 
 `-P:` options reach `getString`, `getInt`, typed binding and telemetry (which attributes the key to
 `command-line:-P`) once the provider is installed through `enableYamlConfiguration()` or
-`configuration(source)`. A provider you register as a bean yourself does not see them.
+`configuration(source)`. A raw `YamlConfigurationSource()` sees launch arguments during the
+`katalystApplication` block only when they satisfy a missing required placeholder. A standalone
+source still knows about JVM `ktor.*` properties. A set variable or inline default resolves as
+usual in the YAML source, even when a server option changes the value the engine uses. For example,
+with `-port=0`, the raw provider returns `0` for `port: "${PORT}"` when `PORT` is unset, and
+returns `8080` for `port: "${PORT:8080}"`.
 
 Values in packaged YAML (and a working-directory file) also keep Ktor's own reference syntax:
 `port: $PORT`, `port: "$PORT:8080"`, `$?NAME` (optional), `$$` (a literal `$`) and a reference to
@@ -189,8 +196,9 @@ variable, as in Ktor. Values from the external directory are not interpreted thi
 starts with `$` there is kept as written.
 
 Lists and maps follow the YAML rules above: a list in a higher file replaces the whole list,
-including `[]`. Keys and values are never encoded as command-line text, so `=`, spaces and newlines
-in YAML are preserved.
+including `[]`. A launch override can satisfy a required list element by replacing the whole list
+with comma-separated values or by supplying its exact index, such as `-P:app.tags.0=first`.
+Keys and values written in YAML keep their `=`, spaces and newlines.
 
 An explicit `-config=<file>` option replaces the YAML layers for the server: Katalyst adds no
 packaged or external layer to Ktor, which applies its usual defaults, such as host `0.0.0.0`. The same

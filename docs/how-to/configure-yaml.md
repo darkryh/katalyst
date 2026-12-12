@@ -61,8 +61,10 @@ The full key list is in the [configuration reference](../reference/configuration
 
 Any value may reference an environment variable with `${VAR:default}`. The variable wins
 when set; otherwise the default after the colon is used. An empty default (`${DB_PASSWORD:}`)
-resolves to an empty string. A value that is exactly `${VAR}`, with no default, is required: startup
-fails and names the variable and the key when it is not set.
+resolves to an empty string. A whole-value `${VAR}` or packaged `$VAR` with no default is required.
+When the variable is unset, a higher YAML layer or a launch override for the key can supply the
+value. Otherwise startup fails and names the variable, key and file.
+See [configuration precedence](../reference/configuration.md#precedence-for-the-application-and-the-server).
 
 ```yaml
 jwt:

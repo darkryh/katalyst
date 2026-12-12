@@ -20,6 +20,9 @@ class FakeYamlConfigLoader : ProfileAwareConfigLoader {
     override fun resolveProfiledPaths(baseName: String): List<String> =
         listOf("$baseName.yaml", "$baseName-test.yaml")
 
+    override fun layeredConfig(baseName: String): ApplicationConfig? =
+        if (baseName == "legacy") MapApplicationConfig("loaded.by" to "legacy") else null
+
     companion object {
         @Volatile
         var lastLoadedPaths: List<String> = emptyList()

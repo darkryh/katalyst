@@ -2,6 +2,19 @@
 
 Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [GitHub releases page](https://github.com/darkryh/katalyst/releases).
 
+## Unreleased
+
+### Added
+
+- Profile-aware config loaders can receive launch overrides through `layeredConfig(baseName, launchValues)`
+  and `LaunchValue`. Existing loaders continue to work through the original overload.
+
+### Fixed
+
+- Required `${NAME}` and packaged `$NAME` YAML placeholders accept higher-layer replacements in
+  both the engine and application configuration. Missing placeholders report the variable, key
+  and file.
+
 ## 1.0.0-beta09
 
 Fixes for the problems found in an audit of beta08, plus application readiness. Every fix ships with a test that failed before it. Database tests now run on PostgreSQL, MySQL and MariaDB in CI, and fail instead of skipping when a database is missing.

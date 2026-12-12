@@ -509,17 +509,15 @@ fun katalystApplication(
     val bootStart = System.nanoTime()
 
     val bootstrapArgs = BootstrapArgs.parse(args).also { it.applyProfileOverride() }
-    BootstrapArgsHolder.set(bootstrapArgs)
-    // Constructing the builder loads optional features; a feature that takes over the console
-    // (the embedded TUI) claims the banner too, so print only after they have had that chance.
-    val builder = KatalystApplicationBuilder(bootstrapArgs)
-
-    printKatalystBanner()
-
     // Held outside the try so the finally can still reach the server it started.
     var startedServer: EmbeddedServer<ApplicationEngine, ApplicationEngine.Configuration>? = null
 
+    BootstrapArgsHolder.set(bootstrapArgs)
     try {
+        // Constructing the builder loads optional features; a feature that takes over the console
+        // (the embedded TUI) claims the banner too, so print only after they have had that chance.
+        val builder = KatalystApplicationBuilder(bootstrapArgs)
+        printKatalystBanner()
         logger.info("Starting Katalyst application")
 
         runBlocking {
@@ -697,18 +695,21 @@ fun katalystApplication(
         logger.error("Failed to start Katalyst application", e)
         throw e
     } finally {
-        // Reaching here means this entry point is done. The shipped engines park inside
-        // start(wait = true) until the server stops, but engine(...) takes any EmbeddedServer and
-        // an engine that ignores `wait` returns straight away — stopping first keeps the teardown
-        // ordered (drain, then drop the DI) instead of pulling the DI out from under a live server.
-        KatalystContainerProvider.currentOrNull()?.lifecycleReadiness()?.markStopping()
-        ApplicationShutdown.uninstall()
-        startedServer?.let { server ->
-            runCatching { server.stop() }
-                .onFailure { error -> logger.debug("Error while stopping the embedded server", error) }
+        try {
+            // Reaching here means this entry point is done. The shipped engines park inside
+            // start(wait = true) until the server stops, but engine(...) takes any EmbeddedServer and
+            // an engine that ignores `wait` returns straight away — stopping first keeps the teardown
+            // ordered (drain, then drop the DI) instead of pulling the DI out from under a live server.
+            KatalystContainerProvider.currentOrNull()?.lifecycleReadiness()?.markStopping()
+            ApplicationShutdown.uninstall()
+            startedServer?.let { server ->
+                runCatching { server.stop() }
+                    .onFailure { error -> logger.debug("Error while stopping the embedded server", error) }
+            }
+            stopKatalystStandalone()
+        } finally {
+            BootstrapArgsHolder.clear()
         }
-        stopKatalystStandalone()
-        BootstrapArgsHolder.clear()
     }
 }
 

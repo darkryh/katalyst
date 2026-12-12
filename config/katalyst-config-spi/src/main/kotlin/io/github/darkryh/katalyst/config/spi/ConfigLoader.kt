@@ -44,4 +44,12 @@ interface ProfileAwareConfigLoader : ConfigLoader {
      */
     fun layeredConfig(baseName: String = defaultBaseName()): ApplicationConfig? = null
 
+    /**
+     * Resolves the file layer with the winning launch overrides available for missing required placeholders.
+     * [launchValues] maps dotted keys to their winning [LaunchValue].
+     * Loaders that do not need launch values can continue to implement [layeredConfig] with one argument.
+     */
+    fun layeredConfig(baseName: String, launchValues: Map<String, LaunchValue>): ApplicationConfig? =
+        layeredConfig(baseName)
+
 }

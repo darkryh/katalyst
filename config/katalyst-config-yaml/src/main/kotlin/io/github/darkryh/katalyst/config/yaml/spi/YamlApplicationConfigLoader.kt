@@ -1,10 +1,12 @@
 package io.github.darkryh.katalyst.config.yaml.spi
 
 import io.github.darkryh.katalyst.config.spi.ConfigFormat
+import io.github.darkryh.katalyst.config.spi.LaunchValue
 import io.github.darkryh.katalyst.config.spi.ProfileAwareConfigLoader
 import io.github.darkryh.katalyst.config.spi.applicationConfigOf
 import io.github.darkryh.katalyst.config.yaml.EnvironmentVariableSubstitutor
 import io.github.darkryh.katalyst.config.yaml.YamlProfileLoader
+import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics
 import io.ktor.server.config.*
 import io.ktor.server.config.yaml.*
 
@@ -33,9 +35,19 @@ class YamlApplicationConfigLoader : ProfileAwareConfigLoader {
      * directory when the classpath has none. Only the default base name is layered; another base name is
      * left to Ktor.
      */
-    override fun layeredConfig(baseName: String): ApplicationConfig? {
+    override fun layeredConfig(baseName: String): ApplicationConfig? = layeredConfig(baseName, emptyMap())
+
+    override fun layeredConfig(baseName: String, launchValues: Map<String, LaunchValue>): ApplicationConfig? {
         if (baseName != defaultBaseName()) return null
-        return applicationConfigOf(YamlProfileLoader().loadResolved(EnvironmentVariableSubstitutor(), resolution = YamlProfileLoader.Resolution.Engine).data)
+        val resolved = YamlProfileLoader().loadResolved(
+            EnvironmentVariableSubstitutor(),
+            resolution = YamlProfileLoader.Resolution.Engine,
+            launchValues = launchValues,
+        )
+        val config = applicationConfigOf(resolved.data)
+        return object : ApplicationConfig by config, ConfigSourceDiagnostics {
+            override fun sourceDiagnostics(): ConfigSourceDiagnostics.Snapshot = resolved.diagnostics
+        }
     }
 }
 
