@@ -120,7 +120,7 @@ When you publish inside `transactionManager.transaction { … }`, the event is h
 completes; if the block throws, pending events are discarded. `TransactionAwareEventBus` queues
 events published inside a transaction; `EventsTransactionAdapter` — a `TransactionAdapter` the
 framework registers automatically once `enableEvents()` is on — flushes them at commit
-(`SYNC_BEFORE_COMMIT`, before commit; a handler failure rolls back the transaction) or after
+(`SYNC_BEFORE_COMMIT`, before commit) or after
 commit (`ASYNC_AFTER_COMMIT`), and discards them on rollback. The `publishPendingEvents`
 helper flushes events queued during a transaction.
 
@@ -129,12 +129,33 @@ outside the database do not: if a later handler or the commit fails, an email al
 sent. Use `ASYNC_AFTER_COMMIT` for those. See
 [Choose when handlers run](../how-to/publish-and-handle-events.md#choose-when-handlers-run).
 
+### Time limits and failures
+
+`EventHandlerConfig.timeoutMs` sets a time limit in milliseconds for each handler in
+`SYNC_BEFORE_COMMIT` mode. It defaults to `0` for no limit and rejects negative values.
+A handler that runs past the limit fails with a `java.util.concurrent.TimeoutException`
+that names the handler and the limit. Cancellation is cooperative. Blocking code runs to
+completion, and a late return still counts as a timeout. The enclosing transaction can
+cancel the handler independently. The default transaction retry policy does not retry
+handler timeouts.
+
+`failOnHandlerError` defaults to `true`, so a before-commit handler failure rolls back the
+transaction. Set it to `false` to log the failure and continue. A JDBC savepoint rolls back the
+failed handler's database work, and any events it queued or deferred are dropped. Earlier events
+are kept. A failed savepoint rollback aborts the transaction. Outside a transaction,
+`publish()` throws `EventPublishingException` for handler failures regardless of this setting.
+
 ## Side effects
 
 `EventSideEffect` wraps a `DomainEvent` for the generic transactional side-effect framework
 (`TransactionalSideEffect`), so publishing can be scheduled as a `SYNC_BEFORE_COMMIT` or
 `ASYNC_AFTER_COMMIT` side effect alongside other transactional work. It is a thin wrapper that
 delegates to the event bus for the actual publish.
+
+`SideEffectConfig` uses the same defaults. Its time limit applies to each before-commit
+attempt. With `failOnHandlerError = false`, each attempt has its own savepoint so a retry can
+proceed after a failed SQL statement. A final failure rolls back the side effect and lets the
+transaction continue. `ASYNC_AFTER_COMMIT` work ignores both settings.
 
 ## Deduplication
 
@@ -144,6 +165,10 @@ The bus deduplicates by `eventId` through an `EventDeduplicationStore`:
 |----------------|----------|
 | `InMemoryEventDeduplicationStore` | Tracks seen event ids in memory. |
 | `NoOpEventDeduplicationStore` | Disables deduplication. |
+
+A before-commit event with a tolerated failure is skipped if it is queued again in the same
+transaction. The store records successful publishes, so a later transaction can publish the
+failed event again.
 
 ## Interception, modes, and topology
 

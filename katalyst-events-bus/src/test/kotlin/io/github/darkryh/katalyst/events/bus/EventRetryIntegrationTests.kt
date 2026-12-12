@@ -312,7 +312,7 @@ class EventRetryIntegrationTests {
 
         // Should have defaults applied
         assertEquals(EventHandlingMode.SYNC_BEFORE_COMMIT, eventConfig.handlingMode)
-        assertEquals(5000, eventConfig.timeoutMs)  // Default
+        assertEquals(0, eventConfig.timeoutMs)  // Default
         assertEquals(true, eventConfig.failOnHandlerError)  // Default
     }
 

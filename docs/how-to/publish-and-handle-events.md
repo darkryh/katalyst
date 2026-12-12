@@ -61,7 +61,7 @@ until the block completes. If the block throws, the event is discarded and no ha
 
 | Mode | Handlers run | A handler that throws |
 |------|--------------|-----------------------|
-| `SYNC_BEFORE_COMMIT` (default) | Before the commit, one after another, inside the transaction | Rolls the transaction back |
+| `SYNC_BEFORE_COMMIT` (default) | Before the commit, one after another, inside the transaction | Rolls the transaction back by default |
 | `ASYNC_AFTER_COMMIT` | After the commit, in parallel | Is logged; the committed change stays |
 
 Keep the default for database work that belongs to the same change. Use `ASYNC_AFTER_COMMIT` for
@@ -90,6 +90,16 @@ class EventModes(eventBus: ApplicationEventBus) : Component {
 
 The mode applies to the exact event class, not to its subtypes.
 
+### Limit before-commit handlers
+
+Set `EventHandlerConfig.timeoutMs` to give each handler a time limit. The default is `0`
+for no limit. A timeout cancels suspending work. Blocking work finishes and still counts
+as a timeout if it returns late.
+
+Set `failOnHandlerError = false` to continue after a failed handler. Its database writes
+are rolled back and its queued events are dropped. The other handlers still run. Outside
+a transaction, `publish()` still throws `EventPublishingException` on handler failure.
+
 ## Handle an event
 
 Implement `EventHandler<T>`. Declare the event type and the `handle` function. Constructor
@@ -111,9 +121,9 @@ class UserRegistrationHandler(
 
 Handlers are discovered under your scanned packages and registered automatically. Several
 handlers can listen to the same event, and one that throws does not stop the others. Once all have
-run, a failure is reported as an `EventPublishingException`: it rolls the transaction back in the
-default mode, is logged in `ASYNC_AFTER_COMMIT`, and reaches the caller when you publish outside a
-transaction. Make handlers **idempotent**, since a retried transaction publishes its events again.
+run, failures roll back the transaction by default and are logged in `ASYNC_AFTER_COMMIT`.
+Outside a transaction, `EventPublishingException` reaches the caller. Make handlers
+**idempotent**, since a retried transaction publishes its events again.
 
 ## Observe events as a stream
 

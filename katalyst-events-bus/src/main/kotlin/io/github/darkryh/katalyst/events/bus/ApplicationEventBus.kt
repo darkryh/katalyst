@@ -1,31 +1,38 @@
 package io.github.darkryh.katalyst.events.bus
 
+import io.github.darkryh.katalyst.transactions.InternalTransactionApi
 import io.github.darkryh.katalyst.events.DomainEvent
 import io.github.darkryh.katalyst.events.EventHandler
 import io.github.darkryh.katalyst.events.bus.exception.EventPublishingException
+import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
 import io.github.darkryh.katalyst.transactions.context.isInTransactionContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.async
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.reflect.KClass
 import kotlin.reflect.full.safeCast
 import kotlin.system.measureTimeMillis
+import kotlin.time.TimeSource
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * In-memory event bus implementation.
@@ -213,7 +220,7 @@ class ApplicationEventBus(
      * Configure the handling mode for a specific event type.
      *
      * Allows per-event-type configuration of when handlers execute:
-     * - SYNC_BEFORE_COMMIT: Handlers execute before transaction commits (failures cause rollback)
+     * - SYNC_BEFORE_COMMIT: Handlers run before commit. By default, failures cause rollback.
      * - ASYNC_AFTER_COMMIT: Handlers execute after commit (eventual consistency)
      *
      * Default: SYNC_BEFORE_COMMIT for transactional consistency
@@ -266,6 +273,20 @@ class ApplicationEventBus(
      * @param event The event to publish
      */
     override suspend fun publish(event: DomainEvent) {
+        publish(event, getHandlerConfig(event), isolationContext = null)
+    }
+
+    internal suspend fun publishBeforeCommit(event: DomainEvent, context: TransactionEventContext): Boolean {
+        val config = getHandlerConfig(event)
+        val tolerateFailures = config.handlingMode == EventHandlingMode.SYNC_BEFORE_COMMIT && !config.failOnHandlerError
+        return publish(event, config, isolationContext = context.takeIf { tolerateFailures })
+    }
+
+    private suspend fun publish(
+        event: DomainEvent,
+        config: EventHandlerConfig,
+        isolationContext: TransactionEventContext?,
+    ): Boolean {
         logger.debug("Publishing event: {}", event.eventType())
 
         val startTime = System.currentTimeMillis()
@@ -278,7 +299,7 @@ class ApplicationEventBus(
                     val result = interceptor.beforePublish(event)
                     if (result is InterceptResult.Abort) {
                         logger.info("Event publishing aborted: {}", result.reason)
-                        return
+                        return true
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -291,7 +312,7 @@ class ApplicationEventBus(
             // Step 2: Publish to local handlers and measure duration
             val handlerReport: HandlerExecutionReport
             publishDuration = measureTimeMillis {
-                handlerReport = publishToHandlers(event)
+                handlerReport = publishToHandlers(event, config, isolationContext)
             }
 
             // Step 3: Call afterPublish interceptors
@@ -317,9 +338,10 @@ class ApplicationEventBus(
 
             emitToFlow(event)
 
-            if (result.handlersFailed > 0) {
+            if (result.handlersFailed > 0 && isolationContext == null) {
                 throw EventPublishingException(event, result.failures)
             }
+            return result.handlersFailed == 0
 
         } catch (e: CancellationException) {
             throw e
@@ -331,6 +353,7 @@ class ApplicationEventBus(
                 try {
                     interceptor.onPublishError(event, e)
                 } catch (ie: Exception) {
+                    currentCoroutineContext().ensureActive()
                     logger.warn("Interceptor.onPublishError failed: {}", ie.message, ie)
                 }
             }
@@ -343,7 +366,12 @@ class ApplicationEventBus(
      *
      * Uses supervisorScope to ensure all handlers execute even if some fail.
      */
-    private suspend fun publishToHandlers(event: DomainEvent): HandlerExecutionReport {
+    @OptIn(InternalTransactionApi::class)
+    private suspend fun publishToHandlers(
+        event: DomainEvent,
+        config: EventHandlerConfig,
+        isolationContext: TransactionEventContext?,
+    ): HandlerExecutionReport {
         val handlers = handlersFor(event::class)
 
         if (handlers.isEmpty()) {
@@ -356,32 +384,45 @@ class ApplicationEventBus(
         val failures = mutableListOf<HandlerFailure>()
 
         val publisherContext = currentCoroutineContext()
-        val sequential = publisherContext.isInTransactionContext() ||
-            getHandlerConfig(event).handlingMode == EventHandlingMode.SYNC_BEFORE_COMMIT
+        val beforeCommit = config.handlingMode == EventHandlingMode.SYNC_BEFORE_COMMIT
+        val sequential = publisherContext.isInTransactionContext() || beforeCommit
+        val timeoutMs = if (beforeCommit) config.timeoutMs else 0
         fun recordFailure(handler: RegisteredHandler, error: Exception) {
             logger.error("Event handler failed for {}: {}", event.eventType(), handler.handlerClassName, error)
             failures.add(HandlerFailure(handler.handlerClassName, error))
         }
 
-        supervisorScope {
-            suspend fun awaitHandler(handler: RegisteredHandler, task: Deferred<Unit>) {
-                try {
-                    task.await()
-                } catch (e: CancellationException) {
-                    publisherContext.ensureActive()
-                    recordFailure(handler, e)
-                } catch (e: Exception) {
-                    recordFailure(handler, e)
+        if (isolationContext != null) {
+            for (handler in handlers) {
+                val result = isolationContext.withSavepoint {
+                    try {
+                        Result.success(coroutineScope { handler.invoke(event, timeoutMs) })
+                    } catch (e: Exception) {
+                        publisherContext.ensureActive()
+                        Result.failure(e)
+                    }
                 }
+                (result.exceptionOrNull() as? Exception)?.let { recordFailure(handler, it) }
             }
-            val tasks = handlers.map { handler ->
-                val task = async(if (sequential) EmptyCoroutineContext else dispatcher) {
-                    handler.invoker(event)
+        } else {
+            supervisorScope {
+                suspend fun awaitHandler(handler: RegisteredHandler, task: Deferred<Unit>) {
+                    try {
+                        task.await()
+                    } catch (e: Exception) {
+                        publisherContext.ensureActive()
+                        recordFailure(handler, e)
+                    }
                 }
-                if (sequential) awaitHandler(handler, task)
-                handler to task
+                val tasks = handlers.map { handler ->
+                    val task = async(if (sequential) EmptyCoroutineContext else dispatcher) {
+                        handler.invoke(event, timeoutMs)
+                    }
+                    if (sequential) awaitHandler(handler, task)
+                    handler to task
+                }
+                if (!sequential) tasks.forEach { (handler, task) -> awaitHandler(handler, task) }
             }
-            if (!sequential) tasks.forEach { (handler, task) -> awaitHandler(handler, task) }
         }
 
         return HandlerExecutionReport(
@@ -422,7 +463,18 @@ private const val DROPPED_LOG_INTERVAL = 1_000L
 private data class RegisteredHandler(
     val handlerClassName: String,
     val invoker: suspend (DomainEvent) -> Unit
-)
+) {
+    suspend fun invoke(event: DomainEvent, timeoutMs: Long) {
+        if (timeoutMs == 0L) return invoker(event)
+
+        val started = TimeSource.Monotonic.markNow()
+        val result = withTimeoutOrNull(timeoutMs) { invoker(event) }
+        currentCoroutineContext().ensureActive()
+        if (result == null || started.elapsedNow() >= timeoutMs.milliseconds) {
+            throw TimeoutException("Event handler $handlerClassName exceeded its $timeoutMs ms limit")
+        }
+    }
+}
 
 /** A dispatch resolution together with the registration generation it was computed under. */
 private data class ResolvedHandlers(

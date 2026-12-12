@@ -79,6 +79,8 @@ class TransactionAwareEventBus(
      *
      * If called outside a transaction context:
      * - Event is published immediately to all handlers
+     * - Handler failures throw [io.github.darkryh.katalyst.events.bus.exception.EventPublishingException]
+     *   regardless of [EventHandlerConfig.failOnHandlerError]
      *
      * @param event The event to publish
      */

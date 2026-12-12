@@ -2,6 +2,13 @@
 
 Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [GitHub releases page](https://github.com/darkryh/katalyst/releases).
 
+## Unreleased
+
+### Fixed
+
+- Before-commit event handlers and side effects honor `timeoutMs`. The default is `0` for no limit. A timeout fails the handler or side-effect attempt.
+- With `failOnHandlerError = false`, a failed before-commit handler or side effect rolls back its own writes and drops the events it queued. The remaining work can commit.
+
 ## 1.0.0-beta10
 
 Fixes required YAML placeholders that could not be set from the command line.
