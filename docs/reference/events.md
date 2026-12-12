@@ -116,13 +116,20 @@ eventBus.eventsOf<UserRegisteredEvent>().collect { event -> /* … */ }
 
 ## Transaction-aware publishing
 
-When you publish inside `transactionManager.transaction { … }`, the event is held until the block
-completes; if the block throws, pending events are discarded. `TransactionAwareEventBus` queues
-events published inside a transaction; `EventsTransactionAdapter` — a `TransactionAdapter` the
-framework registers automatically once `enableEvents()` is on — flushes them at commit
-(`SYNC_BEFORE_COMMIT`, before commit) or after
-commit (`ASYNC_AFTER_COMMIT`), and discards them on rollback. The `publishPendingEvents`
-helper flushes events queued during a transaction.
+`TransactionAwareEventBus` queues events published inside a transaction. When events are enabled,
+`EventsTransactionAdapter` validates the queue and delivers `SYNC_BEFORE_COMMIT` events inside
+the transaction. It defers `ASYNC_AFTER_COMMIT` events until commit succeeds. Rollback discards
+queued and deferred events.
+
+Before-commit handlers can publish events through the injected `EventBus`. The adapter drains
+the queue in FIFO waves. Each wave contains the events waiting when it starts. Events published
+by handlers follow the same validation, deduplication, and handling mode as events from the
+transaction body. Events published by later before-commit adapters follow those rules too.
+A transaction that needs more than 100 waves rolls back with an error naming the event types
+still being published. The default retry policy does not retry this error.
+
+With no active transaction, publishing from a handler delivers the event immediately. The
+`publishPendingEvents` helper also drains in waves and logs individual failures before continuing.
 
 Before-commit handlers share the transaction, so their database work rolls back with it. Effects
 outside the database do not: if a later handler or the commit fails, an email already sent stays

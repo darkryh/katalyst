@@ -35,6 +35,7 @@ dependencies {
     testImplementation(libs.exposed.core)
     testImplementation(libs.exposed.jdbc)
     testImplementation(project(":katalyst-migrations"))
+    testImplementation(project(":katalyst-transactions"))
     // On the compile classpath (not just runtime) so BeanEngineContractTest can assert the
     // test double and the production Koin engine agree on lookup semantics.
     testImplementation(project(":katalyst-koin-bean"))

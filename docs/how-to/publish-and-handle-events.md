@@ -90,6 +90,14 @@ class EventModes(eventBus: ApplicationEventBus) : Component {
 
 The mode applies to the exact event class, not to its subtypes.
 
+Handlers can publish more events through the injected `EventBus`. Before commit, the bus
+processes the queued events in order, then processes the events their handlers published in
+the next wave. Asynchronous events wait for a successful commit. When a handler publishes
+with no active transaction, the bus delivers the new event immediately.
+
+If before-commit processing needs more than 100 waves, the transaction rolls back. Each wave
+can contain any number of events. The error lists the event types to check for a cycle.
+
 ### Limit before-commit handlers
 
 Set `EventHandlerConfig.timeoutMs` to give each handler a time limit. The default is `0`

@@ -2,9 +2,9 @@ package io.github.darkryh.katalyst.events.bus
 
 import io.github.darkryh.katalyst.events.DomainEvent
 import io.github.darkryh.katalyst.events.EventHandler
+import io.github.darkryh.katalyst.transactions.InternalTransactionApi
 import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
 import io.github.darkryh.katalyst.transactions.context.getTransactionEventContext
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -13,11 +13,11 @@ import org.slf4j.LoggerFactory
 import kotlin.reflect.KClass
 
 /**
- * Transaction-aware event bus that defers event publishing until after transaction commit.
+ * Transaction-aware event bus that queues events for delivery in the appropriate commit phase.
  *
  * This wrapper around ApplicationEventBus ensures that:
  * - Events published during transaction execution are queued
- * - Queued events are published after transaction commits
+ * - Queued events are published before or after commit according to their handling mode
  * - Queued events are discarded if transaction rolls back
  * - Application code remains unchanged
  *
@@ -38,7 +38,7 @@ import kotlin.reflect.KClass
  *     // Events published here are queued
  *     eventBus.publish(UserCreatedEvent(...))
  * }
- * // After transaction commits: queued events are published
+ * // Queued events are delivered during commit processing
  * ```
  *
  * **Key Features:**
@@ -75,7 +75,7 @@ class TransactionAwareEventBus(
      *
      * If called within a transaction context (TransactionEventContext):
      * - Event is queued for later publication
-     * - Event will be published after transaction commits
+     * - The event's handling mode determines when it is delivered
      *
      * If called outside a transaction context:
      * - Event is published immediately to all handlers
@@ -106,53 +106,47 @@ class TransactionAwareEventBus(
 }
 
 /**
- * Publishes all pending events from a transaction context.
- *
- * This is called by DatabaseTransactionManager after a successful transaction commit.
- * It publishes all queued events and clears the queue.
- *
- * **Error Handling:**
- * - Individual event publication errors are logged but don't affect other events
- * - All pending events are attempted to be published
- * - The queue is cleared even if some publications fail
+ * Publishes pending events in FIFO waves, including events queued during delivery.
+ * Individual publication failures are logged and delivery continues. Cancellation propagates.
+ * If handlers keep publishing beyond the wave limit, the remaining wave is discarded and logged.
  *
  * @param eventBus The underlying ApplicationEventBus to publish with
  * @param context The TransactionEventContext containing queued events
  * @param logger The logger for recording publication details
  */
+@OptIn(InternalTransactionApi::class)
 suspend fun publishPendingEvents(
     eventBus: ApplicationEventBus,
     context: TransactionEventContext,
     logger: org.slf4j.Logger
 ) {
-    val pendingEvents = context.getPendingEvents()
-
-    if (pendingEvents.isEmpty()) {
-        logger.debug("No pending events to publish")
-        return
-    }
-
-    logger.debug("Publishing {} pending events after transaction commit", pendingEvents.size)
-
-    coroutineScope {
-        pendingEvents.forEach { event ->
+    var waves = 0
+    while (true) {
+        val wave = context.drainPendingEvents()
+        if (wave.isEmpty()) return
+        val events = wave.map { it.event }
+        val limitError = eventWaveLimitError(++waves, events)
+        if (limitError != null) {
+            logger.error(limitError)
+            return
+        }
+        for (event in events) {
             try {
-                logger.debug("Publishing queued event: {}", event.eventType())
                 eventBus.publish(event)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                logger.error(
-                    "Failed to publish pending event {}: {}",
-                    event.eventType(),
-                    e.message,
-                    e
-                )
-                // Continue publishing other events
+                logger.error("Failed to publish pending event {}: {}", event.eventType(), e.message, e)
             }
         }
     }
-
-    context.clearPendingEvents()
-    logger.debug("Finished publishing pending events")
 }
+
+internal fun eventWaveLimitError(waves: Int, events: List<DomainEvent>): String? {
+    if (waves <= MAX_EVENT_WAVES) return null
+    val types = events.map { it.eventType() }.distinct().joinToString()
+    return "Event publication exceeded $MAX_EVENT_WAVES waves. Event types still being published: $types. " +
+        "Handlers are probably publishing in a cycle."
+}
+
+private const val MAX_EVENT_WAVES = 100
