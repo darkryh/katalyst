@@ -19,6 +19,7 @@ dependencies {
     testImplementation(libs.h2)
     testImplementation(libs.hikari)
     testImplementation(libs.logback)
+    testImplementation(libs.exposed.dao)
 }
 
 tasks.test {

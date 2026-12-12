@@ -1,21 +1,29 @@
 package io.github.darkryh.katalyst.transactions.sideeffects
 
+import io.github.darkryh.katalyst.transactions.InternalTransactionApi
 import io.github.darkryh.katalyst.transactions.adapter.TransactionAdapter
 import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
 import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeoutException
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.time.TimeSource
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Generic transaction adapter for executing side-effects.
  *
  * Handles side-effect-specific transaction lifecycle:
  * - Validating pending side-effects before commit
- * - Executing SYNC_BEFORE_COMMIT side-effects (failures rollback)
+ * - Executing SYNC_BEFORE_COMMIT side-effects
  * - Queueing ASYNC_AFTER_COMMIT side-effects for later execution
  * - Compensating on rollback
  * - Cleanup
@@ -71,7 +79,7 @@ open class TransactionalSideEffectAdapter<T>(
      *
      * Orchestrates side-effect execution across transaction lifecycle:
      * 1. BEFORE_COMMIT_VALIDATION: Validate all side-effects
-     * 2. BEFORE_COMMIT: Execute SYNC side-effects (failures rollback)
+     * 2. BEFORE_COMMIT: Execute SYNC side-effects
      * 3. AFTER_COMMIT: Execute ASYNC side-effects (failures isolated)
      * 4. ON_ROLLBACK: Discard all pending side-effects
      */
@@ -118,8 +126,8 @@ open class TransactionalSideEffectAdapter<T>(
      * Execute SYNC_BEFORE_COMMIT side-effects.
      *
      * These execute within the transaction context with retry support.
-     * If a side-effect fails, the exception bubbles up and causes transaction rollback.
-     * This provides strong consistency: all-or-nothing.
+     * By default a side-effect failure rolls back the transaction. Tolerated failures roll
+     * back the side-effect's database work and continue with the next side effect.
      *
      * Transient errors are retried automatically with exponential backoff.
      * Permanent errors fail fast without retry.
@@ -127,8 +135,9 @@ open class TransactionalSideEffectAdapter<T>(
      * ASYNC_AFTER_COMMIT side-effects are queued for later execution in AFTER_COMMIT phase.
      *
      * @param context The transaction context containing pending side-effects
-     * @throws Exception If a SYNC side-effect fails (causes transaction rollback)
+     * @throws Exception If a side-effect fails and its configuration requires rollback
      */
+    @OptIn(InternalTransactionApi::class)
     private suspend fun executeSyncSideEffects(context: TransactionEventContext) {
         val sideEffects = getSideEffectsFromContext(context)
         if (sideEffects.isEmpty()) {
@@ -161,7 +170,6 @@ open class TransactionalSideEffectAdapter<T>(
             )
         }
 
-        // Execute SYNC side-effects with retry logic (failures bubble up and rollback transaction)
         var executedCount = 0
         for (sideEffect in syncSideEffects) {
             logger.debug(
@@ -174,41 +182,27 @@ open class TransactionalSideEffectAdapter<T>(
             val typedSideEffect = sideEffect as TransactionalSideEffect<Any>
             val config = configRegistry.getConfig(sideEffect.sideEffectId)
 
-            try {
-                // Execute side-effect with retry logic
-                val result = executeWithRetry(typedSideEffect, config)
-
-                if (result is SideEffectResult.Success) {
-                    executedCount++
-                    logger.debug(
-                        "[{}] SYNC side-effect executed successfully: {}",
-                        name,
-                        sideEffect.sideEffectId
-                    )
-                } else if (result is SideEffectResult.Failed) {
-                    logger.error(
-                        "[{}] SYNC side-effect failed after {} attempt(s): {} - {}",
-                        name,
-                        result.retryCount + 1,
-                        sideEffect.sideEffectId,
-                        result.error.message,
-                        result.error
-                    )
-                    // Rethrow to rollback transaction
-                    throw result.error
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            val result = if (config.failOnHandlerError) {
+                executeWithRetry(typedSideEffect, config, context)
+            } else {
+                context.withSavepoint(shouldRollback = { it is SideEffectResult.Failed }) {
+                    Result.success(executeWithRetry(typedSideEffect, config, context))
+                }.getOrElse { SideEffectResult.Failed(it as Exception) }
+            }
+            if (result is SideEffectResult.Success) {
+                executedCount++
+                logger.debug("[{}] SYNC side-effect executed successfully: {}", name, sideEffect.sideEffectId)
+            } else if (result is SideEffectResult.Failed) {
+                currentCoroutineContext().ensureActive()
                 logger.error(
-                    "[{}] SYNC side-effect failed before commit: {} - {}",
+                    "[{}] SYNC side-effect failed after {} attempt(s): {} - {}",
                     name,
+                    result.retryCount + 1,
                     sideEffect.sideEffectId,
-                    e.message,
-                    e
+                    result.error.message,
+                    result.error
                 )
-                // Exception bubbles up - transaction will rollback
-                throw e
+                if (config.failOnHandlerError) throw result.error
             }
         }
 
@@ -231,63 +225,77 @@ open class TransactionalSideEffectAdapter<T>(
      *
      * @param sideEffect The side-effect to execute
      * @param config The configuration with retry parameters
+     * @param context The event context for this transaction
      * @return Result of execution (Success, Failed, or Skipped)
      */
+    @OptIn(InternalTransactionApi::class)
     private suspend fun executeWithRetry(
         sideEffect: TransactionalSideEffect<Any>,
-        config: SideEffectConfig
+        config: SideEffectConfig,
+        context: TransactionEventContext,
     ): SideEffectResult {
         var lastError: Exception? = null
 
         for (attempt in 1..config.maxRetries) {
-            try {
-                // Execute side-effect
-                val result = sideEffect.execute(Unit)
-                return result
-            } catch (e: Exception) {
-                lastError = e
-                val isTransient = config.isTransientError(e)
-
-                logger.warn(
-                    "[{}] Side-effect {} attempt {}/{} failed: {} - {}",
-                    name,
-                    sideEffect.sideEffectId,
-                    attempt,
-                    config.maxRetries,
-                    if (isTransient) "retrying (transient error)" else "permanent error",
-                    e.message
-                )
-
-                // Permanent error: fail immediately without retry
-                if (!isTransient) {
-                    logger.error(
-                        "[{}] Permanent error for side-effect {}, failing immediately",
-                        name,
-                        sideEffect.sideEffectId
-                    )
-                    return SideEffectResult.Failed(error = e, retryCount = attempt - 1)
+            val result = if (config.failOnHandlerError) {
+                tryAttempt(sideEffect, config)
+            } else {
+                context.withSavepoint(shouldRollback = { it is SideEffectResult.Failed }) {
+                    tryAttempt(sideEffect, config)
                 }
+            }
+            val failure = result.exceptionOrNull() as? Exception ?: return result.getOrThrow()
+            lastError = failure
+            val isTransient = failure !is CancellationException && config.isTransientError(failure)
 
-                // Transient error: wait and retry if attempts remain
-                if (attempt < config.maxRetries) {
-                    val delayMs = calculateBackoffDelay(attempt, config)
-                    logger.debug(
-                        "[{}] Waiting {}ms before retry attempt {} for side-effect {}",
-                        name,
-                        delayMs,
-                        attempt + 1,
-                        sideEffect.sideEffectId
-                    )
-                    delay(delayMs)
-                }
+            logger.warn(
+                "[{}] Side-effect {} attempt {}/{} failed: {} - {}",
+                name,
+                sideEffect.sideEffectId,
+                attempt,
+                config.maxRetries,
+                if (isTransient && attempt < config.maxRetries) "retrying" else "failed",
+                failure.message,
+            )
+
+            if (!isTransient) return SideEffectResult.Failed(error = failure, retryCount = attempt - 1)
+            if (attempt < config.maxRetries) {
+                delay(calculateBackoffDelay(attempt, config))
             }
         }
 
         // Max retries exceeded
         return SideEffectResult.Failed(
             error = lastError ?: Exception("Max retries exceeded"),
-            retryCount = config.maxRetries
+            retryCount = (config.maxRetries - 1).coerceAtLeast(0),
         )
+    }
+
+    private suspend fun tryAttempt(
+        sideEffect: TransactionalSideEffect<Any>,
+        config: SideEffectConfig,
+    ): Result<SideEffectResult> = try {
+        val result = if (config.failOnHandlerError) {
+            executeAttempt(sideEffect, config.timeoutMs)
+        } else {
+            coroutineScope { executeAttempt(sideEffect, config.timeoutMs) }
+        }
+        Result.success(result)
+    } catch (failure: Exception) {
+        currentCoroutineContext().ensureActive()
+        Result.failure(failure)
+    }
+
+    private suspend fun executeAttempt(sideEffect: TransactionalSideEffect<Any>, timeoutMs: Long): SideEffectResult {
+        if (timeoutMs == 0L) return sideEffect.execute(Unit)
+
+        val started = TimeSource.Monotonic.markNow()
+        val result = withTimeoutOrNull(timeoutMs) { sideEffect.execute(Unit) }
+        currentCoroutineContext().ensureActive()
+        if (result == null || started.elapsedNow() >= timeoutMs.milliseconds) {
+            throw TimeoutException("Side effect ${sideEffect.sideEffectId} exceeded its $timeoutMs ms limit")
+        }
+        return result
     }
 
     /**
@@ -465,7 +473,6 @@ object SideEffectConfigs {
     val TRANSACTIONAL_EVENT = SideEffectConfig(
         sideEffectId = "TRANSACTIONAL_EVENT",
         handlingMode = SideEffectHandlingMode.SYNC_BEFORE_COMMIT,
-        timeoutMs = 5000,
         failOnHandlerError = true,
         maxRetries = 3,
         retryDelayMs = 100,
@@ -473,7 +480,7 @@ object SideEffectConfigs {
     )
 
     /**
-     * Critical side-effect: SYNC with 5 retries, moderate backoff.
+     * Critical side-effect: SYNC with 5 attempts, 10 seconds per attempt, and moderate backoff.
      * Suitable for: Critical operations requiring reliability.
      */
     val CRITICAL_SIDE_EFFECT = SideEffectConfig(
@@ -493,7 +500,6 @@ object SideEffectConfigs {
     val NO_RETRY = SideEffectConfig(
         sideEffectId = "NO_RETRY",
         handlingMode = SideEffectHandlingMode.SYNC_BEFORE_COMMIT,
-        timeoutMs = 5000,
         failOnHandlerError = true,
         maxRetries = 1,
         retryDelayMs = 0,
@@ -507,7 +513,6 @@ object SideEffectConfigs {
     val ASYNC_NOTIFICATION = SideEffectConfig(
         sideEffectId = "ASYNC_NOTIFICATION",
         handlingMode = SideEffectHandlingMode.ASYNC_AFTER_COMMIT,
-        timeoutMs = 30000,
         failOnHandlerError = false,
         maxRetries = 1,
         retryDelayMs = 0
@@ -520,7 +525,6 @@ object SideEffectConfigs {
     val ASYNC_WITH_RETRIES = SideEffectConfig(
         sideEffectId = "ASYNC_WITH_RETRIES",
         handlingMode = SideEffectHandlingMode.ASYNC_AFTER_COMMIT,
-        timeoutMs = 15000,
         failOnHandlerError = false,
         maxRetries = 3,
         retryDelayMs = 100,

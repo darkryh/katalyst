@@ -1,3 +1,6 @@
+public abstract interface annotation class io/github/darkryh/katalyst/transactions/InternalTransactionApi : java/lang/annotation/Annotation {
+}
+
 public final class io/github/darkryh/katalyst/transactions/adapter/AdapterExecutionResult {
 	public fun <init> (Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapter;Lio/github/darkryh/katalyst/transactions/hooks/TransactionPhase;ZLjava/lang/Exception;J)V
 	public synthetic fun <init> (Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapter;Lio/github/darkryh/katalyst/transactions/hooks/TransactionPhase;ZLjava/lang/Exception;JILkotlin/jvm/internal/DefaultConstructorMarker;)V

@@ -14,9 +14,10 @@ plugins {
 }
 
 apiValidation {
-    // Declarations annotated with this marker are framework-internal infrastructure that must be
+    // Declarations annotated with these markers are framework-internal infrastructure that must be
     // `public` for cross-module visibility but are excluded from the committed public API surface.
     nonPublicMarkers += "io.github.darkryh.katalyst.core.annotation.KatalystInternalApi"
+    nonPublicMarkers += "io.github.darkryh.katalyst.transactions.InternalTransactionApi"
 
     // Exclude aggregator / test-helper / sample modules from public API tracking — most of these
     // ARE published to Maven Central (starters, testing-core/ktor, the BOM);

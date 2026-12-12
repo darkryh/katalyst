@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.transactions.adapter
 
+import io.github.darkryh.katalyst.transactions.context.TransactionSavepointException
 import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
 import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
 import kotlinx.coroutines.CancellationException
@@ -134,6 +135,7 @@ class TransactionAdapterRegistry {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException && !currentCoroutineContext().isActive) throw e
+                if (e is TransactionSavepointException) throw e
                 val duration = System.currentTimeMillis() - startTime
                 logger.error(
                     "Error in transaction adapter {} during {} ({}ms): {}",

@@ -1,10 +1,16 @@
 package io.github.darkryh.katalyst.transactions.context
 
+import io.github.darkryh.katalyst.transactions.InternalTransactionApi
 import io.github.darkryh.katalyst.events.DomainEvent
-import kotlin.coroutines.AbstractCoroutineContextElement
-import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Manages pending domain events within a transaction context.
@@ -98,6 +104,76 @@ class TransactionEventContext : AbstractCoroutineContextElement(Key) {
 
     internal fun deferredCount(): Int = deferredItems.values.sumOf { it.size }
 
+    /**
+     * Isolates work on the active JDBC transaction. Failed results roll back database changes and
+     * restore the event queues. Savepoint failures escape so the enclosing transaction can abort.
+     */
+    @InternalTransactionApi
+    suspend fun <T> withSavepoint(
+        shouldRollback: (T) -> Boolean = { false },
+        block: suspend () -> Result<T>,
+    ): Result<T> {
+        val coroutineContext = currentCoroutineContext()
+        val scope = coroutineContext[TransactionScopeContext]
+        val transaction = scope?.transaction
+        if (transaction == null || scope.state != TransactionScopeState.ACTIVE) return block()
+
+        // Use Exposed's DAO lifecycle only when Exposed loaded it. A nested transaction flushes
+        // DAO work on success and invalidates pending writes and cached entities on rollback.
+        val dao = JdbcTransaction.globalInterceptors.firstOrNull {
+            it.javaClass.name == "org.jetbrains.exposed.v1.dao.EntityLifecycleInterceptor"
+        }
+        val connection = transaction.connection
+        val savepoint = try {
+            dao?.beforeCommit(transaction) // Preserve pending DAO writes from earlier work.
+            connection.setSavepoint("katalyst_${UUID.randomUUID().toString().replace("-", "")}")
+        } catch (failure: Exception) {
+            coroutineContext.ensureActive()
+            throw TransactionSavepointException("Could not create handler savepoint", failure)
+        }
+        val pending = getPendingEvents()
+        val deferred = deferredItems.mapValues { (_, items) -> items.toList() }
+        var succeeded = false
+        var handlerFailure: Throwable? = null
+        try {
+            val result = block()
+            coroutineContext.ensureActive()
+            handlerFailure = result.exceptionOrNull()
+            if (result.isSuccess && !shouldRollback(result.getOrThrow())) {
+                try {
+                    dao?.beforeCommit(transaction) // Force deferred SQL inside the savepoint.
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (failure: Exception) {
+                    handlerFailure = failure
+                    return Result.failure(failure)
+                }
+                coroutineContext.ensureActive()
+                succeeded = true
+            }
+            return result
+        } catch (failure: Throwable) {
+            handlerFailure = failure
+            throw failure
+        } finally {
+            try {
+                if (!succeeded) {
+                    connection.rollback(savepoint)
+                    dao?.beforeRollback(transaction)
+                    clear()
+                    pendingEvents.addAll(pending)
+                    deferred.forEach { (owner, items) -> items.forEach { defer(owner, it) } }
+                }
+                connection.releaseSavepoint(savepoint)
+            } catch (failure: Exception) {
+                coroutineContext.ensureActive()
+                throw TransactionSavepointException("Could not clean up handler savepoint", failure).apply {
+                    handlerFailure?.let(::addSuppressed)
+                }
+            }
+        }
+    }
+
     /** Clears every payload retained by this transaction context. */
     fun clear() {
         pendingEvents.clear()
@@ -106,6 +182,8 @@ class TransactionEventContext : AbstractCoroutineContextElement(Key) {
 
     override fun toString(): String = "TransactionEventContext(pending=${getPendingEventCount()})"
 }
+
+internal class TransactionSavepointException(message: String, cause: Exception) : IllegalStateException(message, cause)
 
 /**
  * Gets the transaction event context from the current coroutine context.

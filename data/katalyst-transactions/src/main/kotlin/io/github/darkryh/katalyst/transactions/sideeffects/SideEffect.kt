@@ -17,7 +17,7 @@ import java.time.Instant
  * - Executing callbacks
  *
  * **Execution Modes:**
- * - SYNC_BEFORE_COMMIT: Execute before transaction commits (failures rollback)
+ * - SYNC_BEFORE_COMMIT: Execute before commit. By default, failures roll back the transaction.
  * - ASYNC_AFTER_COMMIT: Execute after transaction commits (failures isolated)
  *
  * **Type Parameter T:**
@@ -67,7 +67,7 @@ interface TransactionalSideEffect<T> {
      *
      * For SYNC_BEFORE_COMMIT:
      * - Runs within transaction context
-     * - Exceptions cause transaction rollback
+     * - By default, exceptions cause transaction rollback
      * - Timing-critical operations (cache invalidation, search indexing)
      *
      * For ASYNC_AFTER_COMMIT:
@@ -77,7 +77,7 @@ interface TransactionalSideEffect<T> {
      *
      * @param context The side-effect context (event, cache key, document, etc.)
      * @return Result of execution for tracking and compensation
-     * @throws Exception If side-effect fails (SYNC mode will rollback)
+     * @throws Exception If the side effect fails
      */
     suspend fun execute(context: T): SideEffectResult
 
@@ -340,7 +340,6 @@ class DefaultTransientErrorClassifier(
  * val notificationConfig = SideEffectConfig(
  *     sideEffectId = "SendEmailNotification",
  *     handlingMode = SideEffectHandlingMode.ASYNC_AFTER_COMMIT,
- *     timeoutMs = 30000,
  *     failOnHandlerError = false,
  *     maxRetries = 1  // No retries for async
  * )
@@ -360,22 +359,16 @@ data class SideEffectConfig(
     val handlingMode: SideEffectHandlingMode = SideEffectHandlingMode.SYNC_BEFORE_COMMIT,
 
     /**
-     * Maximum timeout for side-effect execution (ms).
-     *
-     * Only applies to SYNC_BEFORE_COMMIT mode.
-     * If side-effect takes longer, throws TimeoutException.
-     *
-     * Default: 5000ms
+     * Time limit in milliseconds for each attempt in [SideEffectHandlingMode.SYNC_BEFORE_COMMIT].
+     * Zero means no limit. Cancellation is cooperative. Blocking code runs to completion,
+     * and a late return counts as a [java.util.concurrent.TimeoutException].
      */
-    val timeoutMs: Long = 5000,
+    val timeoutMs: Long = 0,
 
     /**
-     * Whether to fail transaction if side-effect fails.
-     *
-     * - true: Side-effect failure = transaction rollback (SYNC_BEFORE_COMMIT only)
-     * - false: Side-effect failure = logged but transaction continues
-     *
-     * Default: true (fail fast)
+     * Whether a before-commit side-effect failure rolls back the transaction. When false,
+     * failed attempts roll back their database work and queued events. A final failure is
+     * logged and the transaction continues.
      */
     val failOnHandlerError: Boolean = true,
 
@@ -432,7 +425,11 @@ data class SideEffectConfig(
     val isTransientError: (Exception) -> Boolean = { e ->
         DefaultTransientErrorClassifier().isTransient(e)
     }
-)
+) {
+    init {
+        require(timeoutMs >= 0) { "timeoutMs must be non-negative" }
+    }
+}
 
 /**
  * Tracks retry context for a side-effect.

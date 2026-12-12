@@ -23,7 +23,7 @@ import org.slf4j.LoggerFactory
  *
  * **SYNC_BEFORE_COMMIT (Default):**
  * - Handlers execute BEFORE transaction commits
- * - Handler failures cause transaction rollback (strong consistency)
+ * - By default, handler failures roll back the transaction
  * - No Saga pattern needed - automatic "under the hood" rollback
  * - Suitable for events that require transactional guarantees
  *
@@ -35,7 +35,7 @@ import org.slf4j.LoggerFactory
  * **Execution Priority**: 5 (medium priority - runs after persistence)
  *
  * **Phases Handled:**
- * - BEFORE_COMMIT: Publish SYNC_BEFORE_COMMIT events (failures cause rollback)
+ * - BEFORE_COMMIT: Publish SYNC_BEFORE_COMMIT events
  * - AFTER_COMMIT: Publish ASYNC_AFTER_COMMIT events (failures don't rollback)
  * - ON_ROLLBACK: Discard all pending events
  *
@@ -118,8 +118,8 @@ class EventsTransactionAdapter(
      * Publishes SYNC_BEFORE_COMMIT events before transaction commits.
      *
      * These events are published within the transaction context.
-     * If a handler fails, the exception bubbles up and causes transaction rollback.
-     * This provides strong consistency: all-or-nothing with respect to handlers.
+     * By default a handler failure rolls back the transaction. Tolerated failures skip the
+     * deduplication store, so a later transaction can publish the event again.
      *
      * ASYNC_AFTER_COMMIT events are queued for later publishing in AFTER_COMMIT phase.
      *
@@ -174,9 +174,8 @@ class EventsTransactionAdapter(
                 event.eventId
             )
 
-            // Let exceptions bubble up - this will cause transaction rollback
-            eventBus.publish(event)
             staged.add(event.eventId)
+            if (!eventBus.publishBeforeCommit(event, context)) continue
             context.defer(this, StagedEventId(event.eventId))
             publishedCount++
 

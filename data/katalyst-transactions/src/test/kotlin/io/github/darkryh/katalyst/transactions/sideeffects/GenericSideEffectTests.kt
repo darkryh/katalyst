@@ -142,7 +142,7 @@ class GenericSideEffectTests {
         val config = SideEffectConfig(sideEffectId = "default-op")
 
         assertEquals(SideEffectHandlingMode.SYNC_BEFORE_COMMIT, config.handlingMode)
-        assertEquals(5000, config.timeoutMs)
+        assertEquals(0, config.timeoutMs)
         assertEquals(true, config.failOnHandlerError)
     }
 
@@ -269,7 +269,7 @@ class GenericSideEffectTests {
 
         assertEquals("unknown-operation", defaultConfig.sideEffectId)
         assertEquals(SideEffectHandlingMode.SYNC_BEFORE_COMMIT, defaultConfig.handlingMode)
-        assertEquals(5000, defaultConfig.timeoutMs)
+        assertEquals(0, defaultConfig.timeoutMs)
     }
 
     /**
