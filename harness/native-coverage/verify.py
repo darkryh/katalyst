@@ -1,6 +1,6 @@
-"""Runs the same feature checks against the installed JVM app and the strict native image.
+"""Runs the same feature checks against the installed JVM app and the native image.
 
-Usage: verify.py [--engine netty|jetty] [--only jvm|native|jar] [--scenario name]... [--check name]...
+Usage: verify.py [--engine netty|cio|jetty] [--only jvm|native|jar] [--scenario name]... [--check name]...
 """
 
 import argparse
@@ -298,6 +298,14 @@ def check_data(app, _):
     print(f"    {version}")
 
 
+def check_locale(app, _):
+    # Prove the process picked up the host locale and the image lacks that language.
+    locale = app.get("locale")
+    assert locale == "de-DE bundled=false", locale
+    version = app.get(f"accounts/{uuid.uuid4().hex}@x")
+    assert version.startswith("PostgreSQL "), version
+
+
 def check_config(app, _):
     values = json.loads(app.get("config"))
     assert values == ["packaged", "profile", "external", "external-profile", "command=line", "variable", "one", "two"], values
@@ -314,15 +322,19 @@ def check_logging(app, _):
     assert record["level"] == "WARN" and record["throwable"]["cause"]["message"] == "cause", record
 
 
-def check_protocols(app, _):
+def check_protocols(app, engine):
     def protocol(url, *flags):
         return tool("curl", "-sSk", "--max-time", "10", "-w", " %{http_version}", *flags, f"{url}/protocol") \
             .decode().replace("HTTP/2.0", "HTTP/2")
 
     plain, tls = f"http://localhost:{app.port}", f"https://localhost:{app.ssl_port}"
-    results = [protocol(plain, "--http1.1"), protocol(tls, "--http1.1"), protocol(tls, "--http2"),
-               protocol(plain, "--http2-prior-knowledge")]
-    assert results == ["HTTP/1.1 1.1", "HTTP/1.1 1.1", "HTTP/2 2", "HTTP/2 2"], results
+    http = protocol(plain, "--http1.1")
+    assert http == "HTTP/1.1 1.1", http
+    if engine == "cio":
+        print("    HTTP/1.1 only (CIO has no HTTPS or HTTP/2)")
+        return
+    results = [protocol(tls, "--http1.1"), protocol(tls, "--http2"), protocol(plain, "--http2-prior-knowledge")]
+    assert results == ["HTTP/1.1 1.1", "HTTP/2 2", "HTTP/2 2"], results
 
 
 def check_transport(app, expected):
@@ -467,17 +479,17 @@ def main():
     if not __debug__:
         sys.exit("Run this harness with Python assertions enabled")
     options = argparse.ArgumentParser()
-    options.add_argument("--engine", default="netty")
+    options.add_argument("--engine", choices=("netty", "cio", "jetty"), default="netty")
     options.add_argument("--only", action="append")
     options.add_argument("--scenario", action="append")
     options.add_argument("--check", action="append", help="run only these checks, for example json")
     options.add_argument("--warn", action="store_true", help="log every missing registration instead of stopping at the first")
     options = options.parse_args()
-    # Strict mode needs the locale that the image always contains, see harness/native-smoke.
-    strict = ["-Duser.language=en", "-Duser.country=US", f"-XX:MissingRegistrationReportingMode={'Warn' if options.warn else 'Exit'}"]
+    image = [BUILD / f"native/nativeCompile/coverage-{options.engine}",
+             f"-XX:MissingRegistrationReportingMode={'Warn' if options.warn else 'Exit'}"]
     targets = dict(
         jvm=[BUILD / "install/app/bin/app"],
-        native=[BUILD / f"native/nativeCompile/coverage-{options.engine}", *strict],
+        native=[*image, "-Duser.language=en", "-Duser.country=US"],
         jar=[Path(os.environ["JAVA_HOME"]) / "bin/java", "-jar", BUILD / "libs/app-all.jar"],
     )
     failures = []
@@ -493,7 +505,11 @@ def main():
         def scenario(target, name, settings, checks, stop, properties=()):
             if options.scenario and name not in options.scenario:
                 return
-            with launch(targets[target], {**settings, **common}, f"{options.engine}-{target}-{name}", properties) as app:
+            command = targets[target]
+            if name == "locale":
+                command = image  # Let the host choose the locale, keeping registration reporting on.
+                settings = dict(settings, LANG="de_DE.UTF-8", LC_ALL="de_DE.UTF-8")
+            with launch(command, {**settings, **common}, f"{options.engine}-{target}-{name}", properties) as app:
                 app.wait_ready()
                 for check, argument in checks:
                     if options.check and check.__name__[6:] not in options.check:
@@ -526,8 +542,10 @@ def main():
         for target in options.only or ["jvm", "native"]:
             full = [(check_json, None), (check_jwt, keys), (check_columns, None), (check_driver_types, None),
                     (check_data, None), (check_config, None), (check_logging, None), (check_telemetry, None)]
-            attempt(target, "postgres", postgres(), full + [(check_protocols, None), (check_transport, transport)],
+            attempt(target, "postgres", postgres(), full + [(check_protocols, options.engine), (check_transport, transport)],
                     stop_by_signal)
+            if target == "native" and options.engine == "jetty":
+                attempt(target, "locale", postgres(), [(check_locale, None)], stop_by_signal)
             for name, driver in (("mysql", "com.mysql.cj.jdbc.Driver"), ("mariadb", "org.mariadb.jdbc.Driver")):
                 settings = mysql_family(f"{name.upper()}_URL", driver)
                 if settings:

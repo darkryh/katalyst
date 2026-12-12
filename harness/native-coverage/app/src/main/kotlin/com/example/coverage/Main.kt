@@ -35,6 +35,7 @@ import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
+import java.util.Locale
 
 private val log = LoggerFactory.getLogger("coverage")
 
@@ -105,6 +106,11 @@ fun Route.coverageRoutes() = katalystRouting {
     get("/driver-types") { val accounts by call.ktInject<AccountService>(); call.respond(accounts.driverTypes()) }
     get("/driver-arrays") { val accounts by call.ktInject<AccountService>(); call.respond(accounts.driverArrays()) }
     get("/connection") { val accounts by call.ktInject<AccountService>(); call.respondText(accounts.connection()) }
+    get("/locale") {
+        val locale = Locale.getDefault(Locale.Category.FORMAT)
+        val bundled = Locale.getAvailableLocales().any { it.language == locale.language }
+        call.respondText("${locale.toLanguageTag()} bundled=$bundled")
+    }
     get("/events") { val orders by call.ktInject<OrderService>(); call.respond(orders.run()) }
     get("/config") {
         val config by call.ktInject<CoverageConfig>()

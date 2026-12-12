@@ -4,16 +4,26 @@ plugins {
     id("com.gradleup.shadow") version "9.2.1"
 }
 
-/** One engine per image: `-Pengine=netty` (default) or `jetty`. */
+/** One engine per image: `-Pengine=netty` (default), `cio` or `jetty`. */
 val engine = providers.gradleProperty("engine").getOrElse("netty")
 
 /** The Jetty image is an ordinary one, as users build it. Shared metadata that Jetty needs does not load in a strict build. */
-val strict = engine == "netty"
+val strict = engine != "jetty"
 
 val netty = "4.2.20.Final"
 
 application { mainClass = "com.example.coverage.MainKt" }
 kotlin.sourceSets.main { kotlin.srcDir("src/$engine/kotlin") }
+
+// CIO serves HTTP/1.1 only. Keep the same profile and database configuration for all engines.
+tasks.processResources {
+    inputs.property("engine", engine)
+    if (engine == "cio") filesMatching("application.yaml") {
+        filter { line: String ->
+            line.takeUnless { it.trimStart().substringBefore(':') in setOf("sslPort", "enableHttp2", "enableH2c") }
+        }
+    }
+}
 
 dependencies {
     implementation(project(":model"))
@@ -36,9 +46,9 @@ dependencies {
     testImplementation("io.github.darkryh.katalyst:katalyst-starter-test")
 }
 
-// With H2 in this image the strict flag makes GraalVM 25.0.4 fail in MathUtils.generateAlternativeSeed ("unpublished
-// allocations", a compiler error). The same image builds without the flag. harness/native-smoke covers H2 strictly.
-if (strict) configurations.runtimeClasspath { exclude(group = "com.h2database", module = "h2") }
+// Only the strict Netty build failed in MathUtils.generateAlternativeSeed ("unpublished allocations" on
+// GraalVM 25.0.4). Keep H2 in the strict CIO image. native-smoke also exercises H2 at run time.
+if (engine == "netty") configurations.runtimeClasspath { exclude(group = "com.h2database", module = "h2") }
 
 tasks.test { useJUnitPlatform() }
 

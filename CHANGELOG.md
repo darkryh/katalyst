@@ -4,6 +4,10 @@ Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [
 
 ## Unreleased
 
+### Added
+
+- [Experimental GraalVM native images](docs/how-to/build-native-image.md) for CIO, Netty and Jetty. Apply the GraalVM Gradle plugin and run `nativeCompile` to build an executable with the same application code.
+
 ### Breaking changes
 
 - Removed public classes that nothing in Katalyst used any more. Applications do not need them, because generated code resolves and passes the parameters:

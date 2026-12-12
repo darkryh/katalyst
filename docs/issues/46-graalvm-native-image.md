@@ -162,7 +162,7 @@ Every milestone starts with a test that fails first, and ends with the full JVM 
 
 ### Milestone 3: real application coverage
 
-None of this has been tried natively. It is the largest risk, ranked by how likely it is to break:
+The harness exercises the following features, listed in the original risk order.
 
 1. JSON: generics, sealed and polymorphic types, named companions, objects, enums, contextual serializers,
    over HTTP **and** WebSocket.
@@ -177,10 +177,20 @@ Also: multi-module applications, fat JARs, test plans, and nested before-commit 
 
 ### Milestone 4: CI and documentation
 
-- A CI job builds and runs the native harness. It fails on any missing registration.
-- `docs/how-to/build-native-image.md`: how to build, the supported engines and drivers, known limits.
-  Marked **experimental**.
-- Changelog entry under Unreleased.
+- `.github/workflows/native.yml` checks pull requests that touch linking, native metadata, DI, events, the scheduler, engines,
+  persistence, configuration, observability, starter builds, dependency versions or the native checks themselves.
+  Other pull requests avoid the cost. Weekly and manual runs cover changes outside the filters.
+- Four independent Linux jobs run CIO smoke and full coverage on CIO, Netty and Jetty. Each uses Oracle GraalVM
+  25.0.4, an isolated Maven repository, four compiler threads, a 6 GB builder heap and a 45-minute timeout.
+  CIO and Netty use strict metadata and exit on missing registrations. Jetty relies on feature checks alone.
+- CIO checks HTTP/1.1 because the server has no HTTPS or HTTP/2. It runs the same database tests, including
+  PostgreSQL over TLS, as the other engines.
+- Jetty also starts under a German host locale. The test checks that the process uses `de-DE`, that the image
+  contains no German locale and that a PostgreSQL write and read succeed.
+- Both scripts passed on macOS arm64 with these limits, including TLS, 21 native checks each on CIO and Netty
+  and 23 on Jetty. The largest builder process peaked at 6.80 GB. The GitHub Linux matrix has not run yet.
+- [Build a native image](../how-to/build-native-image.md) covers the experimental target and its limits.
+  The changelog links to it under Unreleased.
 
 ## Round 2: optimization (milestone 5)
 
@@ -230,7 +240,7 @@ If native misses the gates it stays experimental or is dropped. The registry wor
   load data for the host language. An image holds only the locales chosen at build time. An ordinary image falls
   back to neutral formatting and works; checked on PostgreSQL with `en-EC`, `es-EC`, `de-DE` and `ar-EG`. An
   image built with `--exact-reachability-metadata` stops instead. GraalVM may make that the default later, so
-  the user guide must explain `-H:IncludeLocales`, and milestone 4 needs an automated check for it.
+  the user guide explains `-H:IncludeLocales`. The Jetty check above covers the ordinary fallback.
 
 - **Optional features (milestone 2).** Telemetry, the TUI inspector, `TelemetryStore` and `SchedulerService` are still
   found by constant name, because their modules depend on `katalyst-di`. Each has one fixed metadata entry.
@@ -251,20 +261,25 @@ If native misses the gates it stays experimental or is dropped. The registry wor
   "Bulk queries can only be set with 'name'" when a conditional entry names a constructor or method that does not exist. The
   shared metadata for JNA, protobuf 2.5 and Jetty has such entries on JDK 25. Ordinary images accept them. A strict
   build must exclude those modules through `metadataRepository.excludedModules`.
+- **Ordinary images (milestone 4).** A probe looked up a method by a name supplied at run time. The JVM invoked it.
+  With `-XX:MissingRegistrationReportingMode=Exit`, an ordinary image caught `NoSuchMethodException` and exited 0.
+  The strict image reported `MissingReflectionRegistrationError` and exited 172. The runtime flag alone cannot
+  enforce registration coverage on Jetty.
 - **Coverage (milestone 3).** `harness/native-coverage` runs 21 native checks on Netty (strict) and on Jetty (an ordinary image
   with the official metadata) on macOS arm64. The strict Netty image was also built and checked by hand in a Linux arm64
   container, with epoll, HTTP/2, PostgreSQL and MySQL. Image: 134 MB, 3 to 4 minutes and up to 9 GB of RAM on macOS; 11 minutes with a
   5 GB heap in the container.
 - **Strict images and external files.** Logback looks for an external file on the class path first. A strict image stops
   there, because no entry can name a path chosen at run time. An ordinary image continues and reads the file.
-- **Strict images with H2 (open).** The large coverage application with H2 on its class path stops the strict build with a
-  compiler error ("unpublished allocations" in `MathUtils.generateAlternativeSeed`). It builds without the flag, and
-  the small native-smoke application builds with it. Report it to GraalVM.
+- **Strict Netty with H2 (open).** The large Netty coverage build with H2 failed with a compiler error
+  ("unpublished allocations" in `MathUtils.generateAlternativeSeed`). It builds without the strict flag.
+  The strict CIO coverage image built with H2 2.5.252 on its classpath, so only Netty excludes it.
+  The CIO smoke test exercises H2 at run time. Report the Netty build failure to GraalVM.
 
 - **Density benchmark (milestone 5).** Besides one against one, compare one JVM instance with as many native instances
   as fit in the same memory and CPU, with the same total number of database connections.
 
-### For the user guide (milestone 4)
+### User guide findings (milestone 4)
 
 - Apply `org.graalvm.buildtools.native` and run `nativeCompile`. A dependency excluded from `runtimeClasspath` is left out of
   the image too. With `katalyst-starter-observability` the build needs the `google()` repository, as on the JVM.
@@ -284,8 +299,8 @@ If native misses the gates it stays experimental or is dropped. The registry wor
 
 - JVM behaviour and public user API do not change. Any public API removal is listed here and in the changelog.
 - Every fix and feature has a test that was seen failing first and that runs in CI.
-- Native tests use strict missing-registration reporting. A missing entry fails the test; it is never logged
-  and skipped. A feature must not disappear silently.
+- CIO and Netty tests use strict missing-registration reporting. A missing entry fails the test. Jetty uses
+  an ordinary image because of the shared metadata issue above. All engines must pass their feature checks.
 - Never publish this branch to the shared `~/.m2` under a released version. Use an isolated local repository.
 - No merge and no release from this branch without the maintainer's decision.
 
@@ -296,8 +311,8 @@ If native misses the gates it stays experimental or is dropped. The registry wor
 | 1. Native boot and metadata | Complete on macOS arm64, GraalVM 25.0.4, CIO with PostgreSQL and H2 |
 | 2. Registry and direct calls | Complete and reviewed on macOS arm64. Over 3,100 tests on three databases, all engines, 9 of 9 deliberate breaks caught |
 | 3. Real application coverage | Complete and reviewed on macOS arm64: 3,159 tests, 21 native checks each on Netty (strict) and Jetty (ordinary). Linux arm64 checked once by hand |
-| 4. CI and documentation | Not started |
-| 5. Optimization (Round 2) | Not started |
+| 4. CI and documentation | Complete and reviewed on macOS arm64: CIO and Netty 21 of 21 (strict), Jetty 23 of 23 (ordinary). The GitHub Linux jobs have not run yet |
+| 5. Optimization (Round 2) | In progress: step 1, the Linux benchmark |
 
 ## To resume
 
