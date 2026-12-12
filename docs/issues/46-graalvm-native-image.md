@@ -203,6 +203,8 @@ than 3%. The order:
    compact object headers, trained AOT cache) and native. Measure total requests per second, p99, errors and memory, one
    against one and as many instances as fit, with the same total number of database connections. Use a database route
    whose cost does not grow with the data (`/smoke` and `/rich` do).
+   `harness/native-benchmark` runs CIO and Netty with ten pooled connections across the group.
+   Done; see [the baseline](#linux-baseline-2026-12-12).
 2. **Connections and threads per host.** The defaults are 10 connections and at least 64 JDBC threads per instance.
 3. **Lighter transactions.** Each root transaction creates up to two random UUIDs, takes the global locks of
    `activeAttempts` and `TransactionTelemetry`, builds adapter reports and prepares event state even without events.
@@ -220,6 +222,32 @@ Rejected: replacing Koin, and a snapshot of the built container in the image. Bo
 A first rough probe on macOS (small application, two runs, busy machine) gave this memory after load: JVM default 400 to
 450 MB, JVM with `-Xmx48m`, SerialGC, compact headers and C1 only about 155 MB, native about 95 MB, native with
 `-Xmx64m` about 75 MB. The earlier comparison above had no JVM heap limit, so it overstates the gain.
+
+### Linux baseline, 2026-12-12
+
+`harness/native-benchmark/run.sh full` on a Linux arm64 Docker VM (Apple M4). Each group shares 2 CPUs, 768 MiB and
+10 PostgreSQL connections. Start is the median of 30 runs with an existing schema. The rest are medians of 3 rounds.
+
+| | Start to first DB response | Idle memory, one instance | Requests/s, one instance | Instances that fit | Their memory under load | Their total requests/s |
+|---|---|---|---|---|---|---|
+| CIO, default JVM | 623 ms | 108 MiB | 19,503 | 4 | 576 MiB | 11,283 |
+| CIO, small JVM + trained cache | 255 ms | 116 MiB | 14,196 | 7 | 656 MiB | 6,755 |
+| **CIO, native** | **66 ms** | **69 MiB** | **21,809** | **10 or more** | **207 MiB** | **10,955** |
+| Netty, default JVM | 713 ms | 122 MiB | 33,768 | 4 | 589 MiB | 21,019 |
+| Netty, small JVM + trained cache | 286 ms | 125 MiB | 22,574 | 7 | 655 MiB | 11,086 |
+| **Netty, native** | **72 ms** | **80 MiB** | **32,192** | **10 or more** | **206 MiB** | **19,092** |
+
+- The start, idle memory and throughput gates pass. Start is 74 to 75% faster and idle memory 36 to 40% lower than the
+  trained JVM. Netty native serves 5% fewer requests than the default JVM, its fastest fair rival. This benchmark does
+  not test the JVM regression gate or a real application.
+- Ten is the limit of the test (one connection each), not of native memory.
+- **More instances do not add traffic when the CPU is the limit.** Every variant served fewer requests in total as a
+  group than alone. Netty native lost 41% from 1 to 10 instances. Step 2 looks for the cause.
+- The slow PostgreSQL start seen on macOS does not happen on Linux. Of the 66 ms, SCRAM authentication costs about 10.
+- Two single-instance trials (Netty native, CIO default JVM) dropped 30 and 246 of 15,000 arrivals at the fixed rate and
+  were measured again. The cause is unknown; both runtimes were affected once. The table contains only the retries.
+- Samples taken while a game was running on the host were discarded and repeated: all of the interrupted second round
+  and the last groups of the first. This was decided by time, not by result.
 
 Gates, measured over at least 30 cold starts plus sustained load, in a Linux container with limited CPU
 and memory, against the JVM **with** its trained AOT cache:
