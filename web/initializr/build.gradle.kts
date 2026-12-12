@@ -20,7 +20,7 @@ val libraryVersion = providers.fileContents(layout.projectDirectory.file("../../
 val katalystVersion = providers.gradleProperty("katalystVersion")
     .filter { it.isNotBlank() }
     .orElse(libraryVersion)
-    .orElse("1.0.0-beta08")
+    .orElse("1.0.0-beta09")
 
 // Emits BuildInfo.KATALYST_VERSION into commonMain so StarterTemplate reads the injected value.
 val generateInitializrBuildInfo = tasks.register("generateInitializrBuildInfo") {

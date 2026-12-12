@@ -1,0 +1,46 @@
+# Changelog
+
+Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [GitHub releases page](https://github.com/darkryh/katalyst/releases).
+
+## 1.0.0-beta09
+
+Fixes for the problems found in an audit of beta08, plus application readiness. Every fix ships with a test that failed before it. Database tests now run on PostgreSQL, MySQL and MariaDB in CI, and fail instead of skipping when a database is missing.
+
+### Breaking changes
+
+- **`externalOverrides` is removed.** Use `layeredConfig(baseName)` on `ProfileAwareConfigLoader`, which applies the same layers DI and the engine use: packaged YAML, then the external directory (`KATALYST_CONFIG_DIR` / `-Dkatalyst.config.dir`), then `-P:` options. `applicationConfigOf(map)` builds an `ApplicationConfig` from a map for tests.
+- **Referenced tables are no longer created silently.** `ensureSchema` and `createMissing` used to create a table just because a managed table had a foreign key to it. Now startup fails and names the table: create it with a migration, mark it as a `SchemaTable`, or pass it to `ensureSchema` too. Schema validation reports the same case as an unresolved reference.
+- `withCommandLineOptions` is marked `@KatalystInternalApi` and is no longer part of the public API.
+
+### Added
+
+- **Readiness.** `ApplicationReadiness` reports `STARTING`, `READY` or `STOPPING`, plus the result of every `ReadinessCheck` component. `katalystReadiness(path = "/readiness")` serves it as JSON: 200 when ready, 503 otherwise, never cached. Each check is bounded by `readiness.check-timeout-ms` (default 1000). During shutdown, readiness turns `STOPPING` before Netty, Jetty or CIO stop accepting requests. See `docs/how-to/configure-readiness.md`.
+- `KatalystMigration.migrationContext()` gives a migration the database the runner opened it on.
+
+### Fixed
+
+**Schema**
+- `ensureSchema` and `createMissing` add missing foreign keys and CHECK constraints to existing tables, and a retry after a failed run restores the indexes, unique constraints, foreign keys and CHECKs that run left out.
+- PostgreSQL identifiers keep their exact case: a quoted `"Code"` column is no longer satisfied by `code`. Names longer than 63 bytes match the name PostgreSQL actually stored.
+- Column lookups escape `_` and `%`, so `user_x` is no longer matched by `userAx`.
+- Drift detection compares primary keys in column order, compares CHECK and partial-index predicates on PostgreSQL, finds sequences that no column owns, and continues a converted key from its current maximum. It also warns when a changed primary key is referenced by a foreign key.
+- Schema work fails fast when it is given a transaction that is finished or belongs to another database.
+- Schema operations read the catalog fresh. Exposed caches table names per database. A later transaction could see a dropped table as present or miss a new one. On a database without a connection pool, it failed with "connection has been closed".
+
+**Transactions**
+- `SqlExecutor` and `DatabaseTransactionManager` join an ambient transaction only when it belongs to their own database, instead of running SQL on another database's connection.
+- A failing `ReadyHook` now fails startup, instead of being logged and ignored.
+
+**Configuration**
+- A `-P:key=value` option reaches application config, not only the engine.
+- `${NAME}` without a default is required again: startup fails naming the variable, the key and the file, never the value.
+- Placeholders read the JVM property with the exact name before the environment variable.
+- Ktor `$VAR` references in packaged files work, and so does `application.yaml` in the working directory.
+- A blank `-Dkatalyst.profile=` falls back to `KATALYST_PROFILE`.
+- `-port=0` binds any free port instead of failing validation.
+- The packaged, external and command-line layers resolve once, in the same order, for DI and for the engine. See the precedence table in `docs/reference/configuration.md`.
+
+**Build and tooling**
+- Routes declared through functions with default arguments (`$default` bridges) are found by the build-time plan.
+- The IntelliJ plugin no longer counts a `SchemaTable` that is not an Exposed object as used code, matching the build-time plan, which rejects it.
+- A linked run accepts extra resource-only directories on its classpath and names any extra entry that carries classes or Katalyst metadata. Shadow is 9.2.1.

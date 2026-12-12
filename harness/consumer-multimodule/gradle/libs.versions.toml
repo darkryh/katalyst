@@ -1,5 +1,5 @@
 [versions]
-katalyst = "1.0.0-beta08"
+katalyst = "1.0.0-beta09"
 
 [libraries]
 katalyst-aot-plugin = { module = "io.github.darkryh.katalyst:katalyst-aot-gradle-plugin", version.ref = "katalyst" }
