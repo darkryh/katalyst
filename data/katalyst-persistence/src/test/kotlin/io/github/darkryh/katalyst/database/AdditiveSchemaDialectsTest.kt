@@ -157,7 +157,10 @@ abstract class AdditiveSchemaDialectsTest {
 
         execute("DROP TABLE ref_child", "DROP TABLE ref_parent", "CREATE TABLE ref_parent (id INT PRIMARY KEY)")
         val statements = transaction(factory.database) { ensureAdditiveSchema(arrayOf(Child)) }
-        assertTrue(statements.none { it.contains("ref_parent", ignoreCase = true) && it.startsWith("CREATE") }, statements.toString())
+        // Pins: the dropped child was still listed in a catalog cache from an earlier transaction, so it was never recreated.
+        val creates = Regex("""^CREATE TABLE (IF NOT EXISTS )?\W?(\w+)""", RegexOption.IGNORE_CASE)
+        val created = statements.mapNotNull { creates.find(it)?.groupValues?.get(2)?.lowercase() }
+        assertEquals(listOf("ref_child"), created, statements.toString())
     }
 
     private object Guarded : Table("guarded_items") {

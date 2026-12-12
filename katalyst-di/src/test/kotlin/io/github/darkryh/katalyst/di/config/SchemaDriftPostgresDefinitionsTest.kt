@@ -161,6 +161,34 @@ class SchemaDriftPostgresDefinitionsTest {
         assertTrue(inspect(Child, Parent).unresolvedReferences.isEmpty())
     }
 
+    @Test
+    fun `validation in a later transaction notices a referenced table dropped since an earlier one`() {
+        // Pins: a table list cached by an earlier transaction still reported the dropped parent as present.
+        execute("CREATE TABLE parent_items (id BIGSERIAL PRIMARY KEY)")
+        assertTrue(inspect(Child).unresolvedReferences.isEmpty())
+
+        execute("DROP TABLE parent_items")
+
+        assertEquals(1, inspect(Child).unresolvedReferences.size)
+    }
+
+    private object RemoteParent : LongIdTable("katalyst_drift_refs.remote_parent")
+    private object RemoteChild : LongIdTable("remote_child") {
+        val parent = reference("parent_id", RemoteParent)
+    }
+
+    @Test
+    fun `validation runs again in a new transaction when the referenced table is in another schema`() {
+        // Pins: the second inspection read the other schema through the first transaction's closed connection.
+        try {
+            execute("CREATE SCHEMA katalyst_drift_refs", "CREATE TABLE katalyst_drift_refs.remote_parent (id BIGSERIAL PRIMARY KEY)")
+
+            repeat(2) { assertTrue(inspect(RemoteChild).unresolvedReferences.isEmpty()) }
+        } finally {
+            execute("DROP SCHEMA IF EXISTS katalyst_drift_refs CASCADE")
+        }
+    }
+
     private fun inspect(vararg tables: Table): SchemaDrift = transaction(database) { inspectSchema(tables) }
 
     private fun execute(vararg statements: String) {

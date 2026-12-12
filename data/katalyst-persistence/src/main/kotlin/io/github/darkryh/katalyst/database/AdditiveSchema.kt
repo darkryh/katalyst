@@ -35,6 +35,7 @@ fun JdbcTransaction.ensureAdditiveSchema(
 ): List<String> {
     requireCurrentForItsDatabase("ensureAdditiveSchema")
     if (tables.isEmpty()) return emptyList()
+    readCatalogFresh()
     unresolvedReferences(tables.asList()).firstOrNull()?.let { throw IllegalStateException(it.describe()) }
     trackMetadataResetOnRollback()
 
@@ -122,6 +123,22 @@ fun JdbcTransaction.unresolvedReferences(tables: Collection<Table>): List<Unreso
 }
 
 /**
+ * Drops Exposed's catalog caches so the rest of this transaction reads the catalog through its own
+ * connection, as it is now.
+ *
+ * Exposed keeps those caches per database, bound to the connection of whichever transaction filled
+ * them. Read from a later transaction they describe the catalog as it was then, and once that
+ * connection is closed (always, on an unpooled database) the next lookup they have not answered
+ * yet fails. Every schema operation calls this before its first catalog lookup.
+ */
+@KatalystInternalApi
+fun JdbcTransaction.readCatalogFresh() {
+    requireCurrentForItsDatabase("readCatalogFresh")
+    currentDialectMetadata.resetCaches()
+    currentDialectMetadata.resetSchemaCaches()
+}
+
+/**
  * Fails fast when schema work is aimed at a transaction that is not the one currently active for
  * its own database, such as a finished transaction or one belonging to another database. Schema
  * statements and the catalog caches they reset must never run against a different database than
@@ -166,6 +183,7 @@ internal fun JdbcTransaction.addMissingTableColumns(
     timingEnabled: Boolean = true,
 ): List<String> {
     if (!db.supportsAlterTableWithAddColumn) return emptyList()
+    readCatalogFresh()
 
     val existingTables = measureStartup("schema-table-exists", timingEnabled) {
         tables.filter { it.exists() }

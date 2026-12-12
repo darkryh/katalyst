@@ -2,6 +2,7 @@ package io.github.darkryh.katalyst.di.config
 
 import io.github.darkryh.katalyst.database.liveColumnName
 import io.github.darkryh.katalyst.database.liveColumns
+import io.github.darkryh.katalyst.database.readCatalogFresh
 import io.github.darkryh.katalyst.database.requireCurrentForItsDatabase
 import io.github.darkryh.katalyst.database.unresolvedReferences
 import org.jetbrains.exposed.v1.core.Column
@@ -103,6 +104,7 @@ private fun formatStatement(sql: String): String {
 
 internal fun JdbcTransaction.inspectSchema(tables: Array<out Table>): SchemaDrift {
     requireCurrentForItsDatabase("inspectSchema")
+    readCatalogFresh()
     return SchemaInspection(this, SchemaUtils.sortTablesByReferences(tables.asList()).filter { it in tables }).inspect()
 }
 
