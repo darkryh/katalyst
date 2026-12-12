@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 /** The framework runtime a fixture links against: project artifacts listed by the plugin's own build. */
 internal object Runtime {
     private val directory = File(checkNotNull(System.getProperty("katalyst.fixture.directory")) { "fixture directory" })
+    val nativePlugin = directory.resolve("native.txt").readText().split(File.pathSeparator).map(::File)
     val main: List<String> = directory.resolve("runtime.txt").readLines().filter(String::isNotBlank)
     val testing: List<String> = directory.resolve("testing.txt").readLines().filter(String::isNotBlank)
     val scheduler: List<String> = directory.resolve("scheduler.txt").readLines().filter(String::isNotBlank)
@@ -55,7 +56,7 @@ internal class Fixture(val directory: File, private val buildCache: File? = null
         val copy = Files.createTempDirectory("katalyst-fixture-$name").toFile()
         directory.walkTopDown().onEnter { it.name != "build" && it.name != ".gradle" && it.name != ".kotlin" }
             .filter(File::isFile).forEach { it.copyTo(copy.resolve(it.relativeTo(directory)), overwrite = true) }
-        return Fixture(copy, buildCache)
+        return Fixture(copy, buildCache).also { it.withNativePlugin = withNativePlugin }
     }
 
     fun write(path: String, content: String): Fixture {
@@ -63,9 +64,12 @@ internal class Fixture(val directory: File, private val buildCache: File? = null
         return this
     }
 
+    var withNativePlugin = false
+
     private fun runner(arguments: Array<out String>): GradleRunner = GradleRunner.create()
         .withProjectDir(directory)
         .withPluginClasspath()
+        .apply { if (withNativePlugin) withPluginClasspath(pluginClasspath + Runtime.nativePlugin) }
         .withTestKitDir(Runtime.testKitDir)
         .withEnvironment(System.getenv() + ("GRADLE_RO_DEP_CACHE" to Runtime.readOnlyDependencyCache))
         .withArguments(buildList {

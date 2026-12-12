@@ -1,0 +1,58 @@
+{
+  "resources": [
+    { "condition": { "typeReached": "org.jetbrains.exposed.v1.core.transactions.TransactionsHolderProvider" },
+      "glob": "META-INF/services/org.jetbrains.exposed.v1.core.transactions.TransactionsHolder" }
+  ],
+  "reflection": [
+    { "condition": { "typeReached": "com.zaxxer.hikari.util.PropertyElf" },
+      "type": "com.zaxxer.hikari.HikariConfig", "methods": [
+        { "name": "isAllowPoolSuspension", "parameterTypes": [] },
+        { "name": "isAutoCommit", "parameterTypes": [] },
+        { "name": "getCatalog", "parameterTypes": [] },
+        { "name": "getConnectionInitSql", "parameterTypes": [] },
+        { "name": "getConnectionTestQuery", "parameterTypes": [] },
+        { "name": "getConnectionTimeout", "parameterTypes": [] },
+        { "name": "getCredentials", "parameterTypes": [] },
+        { "name": "getCredentialsProvider", "parameterTypes": [] },
+        { "name": "getCredentialsProviderClassName", "parameterTypes": [] },
+        { "name": "getDataSource", "parameterTypes": [] },
+        { "name": "getDataSourceClassName", "parameterTypes": [] },
+        { "name": "getDataSourceJNDI", "parameterTypes": [] },
+        { "name": "getDataSourceProperties", "parameterTypes": [] },
+        { "name": "getDriverClassName", "parameterTypes": [] },
+        { "name": "getExceptionOverride", "parameterTypes": [] },
+        { "name": "getExceptionOverrideClassName", "parameterTypes": [] },
+        { "name": "getHealthCheckProperties", "parameterTypes": [] },
+        { "name": "getHealthCheckRegistry", "parameterTypes": [] },
+        { "name": "getIdleTimeout", "parameterTypes": [] },
+        { "name": "getInitializationFailTimeout", "parameterTypes": [] },
+        { "name": "isIsolateInternalQueries", "parameterTypes": [] },
+        { "name": "getJdbcUrl", "parameterTypes": [] },
+        { "name": "getKeepaliveTime", "parameterTypes": [] },
+        { "name": "getLeakDetectionThreshold", "parameterTypes": [] },
+        { "name": "getMaxLifetime", "parameterTypes": [] },
+        { "name": "getMaximumPoolSize", "parameterTypes": [] },
+        { "name": "getMetricRegistry", "parameterTypes": [] },
+        { "name": "getMetricsTrackerFactory", "parameterTypes": [] },
+        { "name": "getMinimumIdle", "parameterTypes": [] },
+        { "name": "getPassword", "parameterTypes": [] },
+        { "name": "getPoolName", "parameterTypes": [] },
+        { "name": "isReadOnly", "parameterTypes": [] },
+        { "name": "isRegisterMbeans", "parameterTypes": [] },
+        { "name": "getScheduledExecutor", "parameterTypes": [] },
+        { "name": "getSchema", "parameterTypes": [] },
+        { "name": "getThreadFactory", "parameterTypes": [] },
+        { "name": "getTransactionIsolation", "parameterTypes": [] },
+        { "name": "getUsername", "parameterTypes": [] },
+        { "name": "getValidationTimeout", "parameterTypes": [] }
+      ] },
+    { "condition": { "typeReached": "org.h2.value.ValueToObjectConverter" }, "type": "org.locationtech.jts.geom.Geometry" },
+    { "condition": { "typeReached": "org.jetbrains.exposed.v1.core.Table" },
+      "type": "org.jetbrains.exposed.v1.core.LongColumnType", "methods": [{ "name": "<init>", "parameterTypes": [] }] },
+    { "condition": { "typeReached": "org.jetbrains.exposed.v1.core.Table" },
+      "type": "org.jetbrains.exposed.v1.core.ColumnType", "methods": [
+        { "name": "getNullable", "parameterTypes": [] },
+        { "name": "setNullable", "parameterTypes": ["boolean"] }
+      ] }
+  ]
+}

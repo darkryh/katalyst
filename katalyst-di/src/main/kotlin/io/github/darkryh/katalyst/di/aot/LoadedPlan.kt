@@ -6,6 +6,7 @@ import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
 import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.discovery.model.GenerationManifest
+import io.github.darkryh.katalyst.discovery.model.NativeStamp
 import io.github.darkryh.katalyst.discovery.model.PlanComponent
 import io.github.darkryh.katalyst.discovery.model.PlanData
 import io.github.darkryh.katalyst.discovery.model.PlanRoute
@@ -20,6 +21,8 @@ import java.io.File
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import kotlin.reflect.KClass
+
+internal val nativeRuntime: Boolean = System.getProperty("org.graalvm.nativeimage.imagecode") == "runtime"
 
 internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated: Set<String>? = null) {
     val sections = AotPlanAccess.BootPlan(data.sections, loader, generated)
@@ -111,12 +114,13 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
                 throw IllegalStateException("Katalyst AOT plan is required: ${failure.message}", failure)
             }
             // `-Dkatalyst.aot.prefetch=false` turns the class pre-loading thread off (diagnostics, one-CPU hosts).
-            if (!System.getProperty("katalyst.aot.prefetch").equals("false", true)) plan.prefetchClasses()
+            if (!nativeRuntime && !System.getProperty("katalyst.aot.prefetch").equals("false", true)) plan.prefetchClasses()
             logger.info("Katalyst discovery path: AOT")
             return plan
         }
 
         fun load(packages: List<String>? = null, verifyMain: Boolean = false): LoadedPlan {
+            if (nativeRuntime) return loadNative(LoadedPlan::class.java.classLoader, packages, verifyMain)
             val loader = Thread.currentThread().contextClassLoader
             check(loader == ClassLoader.getSystemClassLoader() && loader == LoadedPlan::class.java.classLoader) {
                 "unsupported launch classloader"
@@ -196,6 +200,19 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             logger.debug("Katalyst AOT seal of {} dependencies checked in {} ms", data.classpath.dependencies.size,
                 sealNanos / 1_000_000.0)
             return selectedView()
+        }
+
+        internal fun loadNative(loader: ClassLoader, packages: List<String>?, verifyMain: Boolean): LoadedPlan {
+            val bytes = checkNotNull(loader.getResourceAsStream(PlanFormat.RESOURCE)) {
+                "No Katalyst boot plan in native image. Rebuild with nativeCompile."
+            }.use { it.readBytes() }
+            NativeStamp.requireVerified(bytes, loader.getResourceAsStream(NativeStamp.RESOURCE)?.use { it.readBytes() })
+            val data = DataInputStream(bytes.inputStream()).use(PlanFormat::read)
+            check(!data.testPlan && !data.mainClass.isNullOrBlank()) { "Native boot requires a production plan" }
+            // nativeCompile checked the entry point against this stamped plan. There is no JVM launcher frame.
+            productionRoots(data, packages, verifyMain = false)
+            if (verifyMain) BootstrapInventory.select(data, null)
+            return LoadedPlan(data, loader)
         }
 
         private fun verifyResourceOverlay(entry: File) {

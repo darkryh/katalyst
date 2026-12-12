@@ -8,6 +8,7 @@ import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.core.di.getAll
 import io.github.darkryh.katalyst.core.dsl.KatalystDslMarker
+import io.github.darkryh.katalyst.di.aot.nativeRuntime
 import io.github.darkryh.katalyst.di.config.CommandLineConfigProvider
 import io.github.darkryh.katalyst.di.config.BootstrapArgs
 import io.github.darkryh.katalyst.di.config.BootstrapArgsHolder
@@ -229,11 +230,15 @@ class KatalystApplicationBuilder(
     private fun loadOptionalFeature(className: String): KatalystFeature? =
         runCatching {
             val clazz = Class.forName(className)
+            if (nativeRuntime) return@runCatching clazz.getField("INSTANCE").get(null) as KatalystFeature
             val instance = clazz.kotlin.objectInstance
                 ?: runCatching { clazz.getField("INSTANCE").get(null) }.getOrNull()
                 ?: clazz.getDeclaredConstructor().newInstance()
             instance as? KatalystFeature
         }.onFailure { error ->
+            if (nativeRuntime && (error !is ClassNotFoundException || className.endsWith(".ServerConfigurationFeature"))) {
+                throw IllegalStateException("Cannot load Katalyst native feature $className", error)
+            }
             logger.debug("Optional feature {} not loaded: {}", className, error.message)
         }.getOrNull()
 
@@ -378,7 +383,7 @@ class KatalystApplicationBuilder(
         // The optional feature registers this bean only after telemetry attaches successfully.
         val telemetryStoreType = if (features.any { it.id == "telemetry" }) runCatching {
             Class.forName("io.github.darkryh.katalyst.telemetry.store.TelemetryStore").kotlin
-        }.getOrNull() else null
+        }.onFailure { if (nativeRuntime) throw it }.getOrNull() else null
         if (telemetryStoreType != null && container.getOrNull(telemetryStoreType) != null) {
             io.github.darkryh.katalyst.ktor.telemetry.installKatalystHttpTelemetry(application)
         }

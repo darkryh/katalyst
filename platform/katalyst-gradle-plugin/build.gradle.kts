@@ -64,6 +64,7 @@ val fixtureScheduler = configurations.create("fixtureScheduler") {
 // Dependencies the fixtures declare by coordinates, such as the Shadow plugin of the fat-archive fixtures and the
 // JUnit Jupiter of a test suite. Resolving them here puts them in the dependency cache that the TestKit builds
 // read offline, so a fixture never depends on the network while other tasks are running.
+val fixtureNative = configurations.create("fixtureNative")
 val fixtureExternal = configurations.create("fixtureExternal") {
     isCanBeConsumed = false
     isCanBeResolved = true
@@ -87,6 +88,7 @@ dependencies {
     fixtureExternalApi(libs.junit.jupiter)
     fixtureExternal(libs.shadow.gradle.plugin)
     fixtureExternal(libs.shadow.plugin.marker)
+    fixtureNative("org.graalvm.buildtools:native-gradle-plugin:1.1.21")
     fixtureExternal(libs.junit.jupiter)
     fixtureExternal(libs.junit.platform.launcher)
     testImplementation(gradleTestKit())
@@ -104,14 +106,16 @@ val fixtureClasspath = tasks.register("fixtureClasspath") {
     val scheduler = files(fixtureScheduler)
     val testing = files(fixtureTesting)
     val companion = files(fixtureCompanion)
+    val nativePlugin = files(fixtureNative)
     val external = files(fixtureExternal, fixtureExternalApi)
     val companionVersion = project.version.toString()
     val directory = layout.buildDirectory.dir("fixture")
-    inputs.files(runtime, scheduler, testing, companion, external)
+    inputs.files(runtime, scheduler, testing, companion, external, nativePlugin)
     inputs.property("companionVersion", companionVersion)
     outputs.dir(directory)
     doLast {
         val out = directory.get().asFile.apply { mkdirs() }
+        out.resolve("native.txt").writeText(nativePlugin.asPath)
         out.resolve("runtime.txt").writeText(runtime.files.joinToString("\n") { it.absolutePath })
         out.resolve("testing.txt").writeText(testing.files.joinToString("\n") { it.absolutePath })
         out.resolve("companion.txt").writeText(companionVersion + "\n" + companion.singleFile.absolutePath)

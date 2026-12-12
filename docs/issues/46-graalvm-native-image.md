@@ -35,8 +35,8 @@ The first supported combination is **CIO + PostgreSQL**. CIO has no HTTPS, so TL
 | **Round 1: full implementation** | Milestones 1 to 4 below | Every feature listed in milestone 3 works in a real binary without agent files, and the JVM suite still passes |
 | **Round 2: optimization** | Milestone 5 | Measured against the gates, on Linux as well as macOS |
 
-One Codex agent (`gpt-6.3-astra`, a single resumed session, no sub-agents) implements and validates.
-Claude owns the architecture, reviews each milestone, re-runs the checks independently and commits.
+One agent implements and validates: Codex `gpt-6.3-astra` for milestone 1, then a single Claude Opus sub-agent
+from milestone 2, because the Codex credits ran out. Claude owns the architecture, reviews each milestone, re-runs the checks independently and commits.
 Correctness comes first: Round 1 does not trade it for speed, and speed ideas go to the Round 2 list.
 
 ## What the spike proved
@@ -204,6 +204,14 @@ and memory, against the JVM **with** its trained AOT cache:
 
 If native misses the gates it stays experimental or is dropped. The registry work can still ship for the JVM.
 
+## Findings along the way
+
+- **Locales (milestone 1 review).** The PostgreSQL driver formats a number while connecting, which makes the JDK
+  load data for the host language. An image holds only the locales chosen at build time. An ordinary image falls
+  back to neutral formatting and works; checked on PostgreSQL with `en-EC`, `es-EC`, `de-DE` and `ar-EG`. An
+  image built with `--exact-reachability-metadata` stops instead. GraalVM may make that the default later, so
+  the user guide must explain `-H:IncludeLocales`, and milestone 4 needs an automated check for it.
+
 ## Rules
 
 - JVM behaviour and public user API do not change. Any public API removal is listed here and in the changelog.
@@ -217,7 +225,7 @@ If native misses the gates it stays experimental or is dropped. The registry wor
 
 | Milestone | State |
 |---|---|
-| 1. Native boot and metadata | In progress |
+| 1. Native boot and metadata | Complete on macOS arm64, GraalVM 25.0.4, CIO with PostgreSQL and H2 |
 | 2. Registry and direct calls | Not started |
 | 3. Real application coverage | Not started |
 | 4. CI and documentation | Not started |

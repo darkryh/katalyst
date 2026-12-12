@@ -8,6 +8,7 @@ plugins {
 dependencies {
     implementation(projects.katalystAot)
     implementation(projects.katalystDiscoveryModel)
+    compileOnly("org.graalvm.buildtools:native-gradle-plugin:1.1.21")
 }
 
 gradlePlugin {
