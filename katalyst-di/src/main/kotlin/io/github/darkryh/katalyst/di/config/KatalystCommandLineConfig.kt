@@ -1,7 +1,10 @@
 package io.github.darkryh.katalyst.di.config
 
 import io.github.darkryh.katalyst.config.spi.ConfigLoaderResolver
+import io.github.darkryh.katalyst.config.spi.LaunchValue
 import io.github.darkryh.katalyst.config.spi.applicationConfigOf
+import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
+import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics
 import io.ktor.server.application.*
 import io.ktor.server.config.ApplicationConfig
 import io.ktor.server.config.ApplicationConfigValue
@@ -47,6 +50,16 @@ object KatalystCommandLineConfig {
         ConfigKeys.developmentModeKey,
     )
 
+    // CommandLineConfig in Ktor 3.6.2 uses these options over the corresponding application config keys.
+    internal val engineOptions = mapOf(
+        "-port" to ConfigKeys.hostPortPath,
+        "-host" to ConfigKeys.hostConfigPath,
+        "-sslPort" to ConfigKeys.hostSslPortPath,
+        "-sslKeyStore" to ConfigKeys.hostSslKeyStore,
+        "-path" to ConfigKeys.rootPathPath,
+        "-watch" to ConfigKeys.hostWatchPaths,
+    )
+
     private const val APPLICATION_MODULES = "ktor.application.modules"
 
     /**
@@ -65,7 +78,17 @@ object KatalystCommandLineConfig {
      * profile, malformed YAML, an invalid directory) are thrown from here.
      */
     internal fun layeredConfig(ktorArgs: Array<String>): ApplicationConfig? =
-        if (hasExplicitConfig(ktorArgs)) null else ConfigLoaderResolver.layeredConfig()
+        if (hasExplicitConfig(ktorArgs)) null else ConfigLoaderResolver.layeredConfig(launchValues(ktorArgs))
+
+    /** Winning launch values and their source labels for resolving missing required file placeholders. */
+    @KatalystInternalApi
+    fun launchValues(ktorArgs: Array<String>): Map<String, LaunchValue> = buildMap {
+        systemProperties().forEach { (key, value) -> put(key, LaunchValue(value, "system-property:$key")) }
+        commandLineProperties(ktorArgs).forEach { (key, value) -> put(key, LaunchValue(value, "command-line:-P")) }
+        ktorArgs.mapNotNull(::argumentPair).forEach { (option, value) ->
+            engineOptions[option]?.let { key -> put(key, LaunchValue(value, "command-line:$option")) }
+        }
+    }
 
     /** Creates the engine configuration from arguments and the already resolved [layered] file layer. */
     internal fun build(ktorArgs: Array<String>, layered: ApplicationConfig?, force: Boolean): CommandLineConfig {
@@ -75,12 +98,20 @@ object KatalystCommandLineConfig {
             return if (force || hasModules) withConfig(config, config.environment.config) else config
         }
 
+        // Resolved placeholders already carry the winning launch value. Reapplying a list option
+        // would turn its comma-split list into a scalar or truncate it to the supplied indices.
+        val resolvedKeys = (layered as? ConfigSourceDiagnostics)?.sourceDiagnostics()?.provenance.orEmpty()
+            .filterValues { it.startsWith("command-line:") || it.startsWith("system-property:") }.keys
+        val replacedLists = resolvedKeys.filter { layered.propertyOrNull(it)?.type == ApplicationConfigValue.Type.LIST }
+        fun alreadyResolved(key: String): Boolean = key in resolvedKeys || replacedLists.any { key.startsWith("$it.") }
+
         val config = layered
-            .mergeWith(MapApplicationConfig(systemProperties()))
-            .mergeWith(MapApplicationConfig(commandLineProperties(ktorArgs)))
+            .mergeWith(MapApplicationConfig(systemProperties().filterNot { (key, _) -> alreadyResolved(key) }))
+            .mergeWith(MapApplicationConfig(commandLineProperties(ktorArgs).filterNot { (key, _) -> alreadyResolved(key) }))
+        val engineArgs = ktorArgs.filterNot { arg -> commandLineProperty(arg)?.first?.let(::alreadyResolved) == true }
         // The empty `-config=` stops Ktor from loading a default file of its own; its connectors are
         // derived from the forwarded settings and the real arguments, which come last and win.
-        val ktor = CommandLineConfig(arrayOf("-config=") + engineArguments(config) + ktorArgs)
+        val ktor = CommandLineConfig(arrayOf("-config=") + engineArguments(config) + engineArgs)
         return withConfig(ktor, config)
     }
 
@@ -94,9 +125,15 @@ object KatalystCommandLineConfig {
     }
 
     /** Ktor splits each argument at its first `=`; every `-P:` option is a property. */
-    internal fun commandLineProperties(ktorArgs: Array<String>): List<Pair<String, String>> = ktorArgs.mapNotNull { arg ->
+    internal fun commandLineProperties(ktorArgs: Array<String>): List<Pair<String, String>> =
+        ktorArgs.mapNotNull(::commandLineProperty)
+
+    private fun commandLineProperty(arg: String): Pair<String, String>? =
+        if (arg.startsWith("-P:")) argumentPair(arg)?.let { (key, value) -> key.removePrefix("-P:") to value } else null
+
+    private fun argumentPair(arg: String): Pair<String, String>? {
         val separator = arg.indexOf('=')
-        if (separator < 0 || !arg.startsWith("-P:")) null else arg.substring(3, separator) to arg.substring(separator + 1)
+        return if (separator < 0) null else arg.substring(0, separator) to arg.substring(separator + 1)
     }
 
     private fun engineArguments(config: ApplicationConfig): List<String> = engineKeys.flatMap { key ->

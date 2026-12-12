@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.config.yaml
 
+import io.github.darkryh.katalyst.config.spi.LaunchValue
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics
 import org.slf4j.LoggerFactory
@@ -77,38 +78,40 @@ class YamlProfileLoader(
         substitutor: EnvironmentVariableSubstitutor,
         profileOverride: String? = null,
         resolution: Resolution = Resolution.Application,
+        launchValues: Map<String, LaunchValue> = emptyMap(),
     ): Resolved {
         val launch = resolution != Resolution.Plain
         val omitEmpty = resolution == Resolution.Application
-        val ktor = if (launch) KtorReferences() else null
-        val loaded = loadMerged(profileOverride, ktor, workingDirectory = launch)
+        val loaded = loadMerged(profileOverride, launch)
         val placeholders = mutableListOf<ConfigSourceDiagnostics.Placeholder>()
         val unset = linkedSetOf<String>()
-        val substituted = try {
+        val launchOrigins = linkedMapOf<String, String>()
+        val data = try {
             substitutor.substituteConfig(
                 loaded.data, placeholders, unset, omitEmptySubstitutions = omitEmpty, requireWholeValues = launch,
+                launchValues = launchValues, launchOrigins = launchOrigins,
             )
         } catch (error: EnvironmentVariableSubstitutor.MissingPlaceholderException) {
-            val origin = loaded.origins[error.path]?.let { " (from $it)" }.orEmpty()
+            val origin = (error.file ?: loaded.origins[error.path])?.let { " (from $it)" }.orEmpty()
             throw ConfigException(
                 "Required environment variable \"${error.variable}\" not found for configuration key '${error.path}'$origin. " +
                     "Set the variable or give the placeholder a default, for example \${${error.variable}:default}.",
             )
         }
-        val data = ktor?.unmark(substituted, omitEmpty) ?: substituted
         return Resolved(
             data,
             ConfigSourceDiagnostics.Snapshot(
-                loaded.profile, loaded.profileSource, loaded.files, loaded.origins, unset.toSet(), placeholders.toList(),
+                loaded.profile, loaded.profileSource, loaded.files, loaded.origins + launchOrigins,
+                unset.toSet(), placeholders.toList(),
             ),
         )
     }
 
     /**
      * How the merged documents are resolved. [Application] and [Engine] are what the application's configuration
-     * provider and the Ktor engine read: placeholders expand once after the merge, a whole-value `${NAME}` without
-     * a default must be set so a missing secret fails the boot, and the packaged files also keep Ktor's own `$VAR`
-     * references and its working-directory fallback. They differ only in an empty result. For the application an
+     * provider and the Ktor engine read. After merging the files, an unset whole-value `${NAME}` or packaged
+     * `$NAME` requires a launch override of the key. Packaged files keep Ktor's references and its
+     * working-directory fallback. The only difference in file resolution is how an empty result is handled. For the application an
      * empty placeholder (`${VAR:}`, `$VAR:`) means unset: the key is absent, so Kotlin defaults apply. The engine
      * keeps the empty string, as Ktor did, and only reads `ktor.*` keys. [Plain] only expands placeholders.
      */
@@ -132,15 +135,14 @@ class YamlProfileLoader(
 
     private fun loadMerged(
         profileOverride: String?,
-        ktor: KtorReferences? = null,
-        workingDirectory: Boolean = false,
+        launch: Boolean = false,
     ): Loaded {
         log.debug("Loading YAML configuration...")
         val directory = resolveConfigDirectory()
         if (directory != null) log.info("Using external YAML configuration directory: {}", directory)
         // Ktor read a packaged file from the working directory when the classpath had none, unless an
-        // external directory was configured. Only the engine's configuration ever included it.
-        val packaged = PackagedYaml(ktor, workingDirectory && directory == null)
+        // external directory was configured.
+        val packaged = PackagedYaml(launch, launch && directory == null)
         val baseFile = packaged.load(baseConfigFile)
         val base = baseFile.orEmpty()
         val (profile, source) = selectProfile(profileOverride) ?: (null to null)
@@ -214,7 +216,7 @@ class YamlProfileLoader(
     }
 
     /** Reads packaged documents, and distinguishes a missing resource from an empty document. */
-    private inner class PackagedYaml(private val ktor: KtorReferences?, private val workingDirectory: Boolean) {
+    private inner class PackagedYaml(private val launch: Boolean, private val workingDirectory: Boolean) {
         fun load(filename: String): Map<String, Any>? {
             val resource = Thread.currentThread().contextClassLoader?.getResource(filename)
                 ?: this@YamlProfileLoader::class.java.classLoader.getResource(filename)
@@ -226,7 +228,7 @@ class YamlProfileLoader(
                 }
                 else -> null
             }
-            return if (document == null || ktor == null) document else ktor.mark(document)
+            return if (document == null || !launch) document else KtorReferences(filename).mark(document)
         }
     }
 

@@ -1,10 +1,13 @@
 package io.github.darkryh.katalyst.config.yaml
 
+import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
 import io.github.darkryh.katalyst.core.component.Component
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics
 import io.github.darkryh.katalyst.core.config.StableConfigProvider
+import io.github.darkryh.katalyst.di.config.BootstrapArgsHolder
+import io.github.darkryh.katalyst.di.config.KatalystCommandLineConfig
 import org.slf4j.LoggerFactory
 
 /**
@@ -18,7 +21,7 @@ import org.slf4j.LoggerFactory
  * [YamlProfileLoader] combines classpath base and profile files with higher-precedence
  * overrides from the optional external configuration directory.
  *
- * There is no third layer. **Environment variables are not a precedence layer** and never
+ * **Environment variables are not a precedence layer** and never
  * override a value that the YAML file states literally. They are consulted only to fill
  * `${VAR}` / `${VAR:default}` placeholders that the YAML author wrote. If `application.yaml`
  * contains `url: jdbc:h2:mem:test`, setting `DATABASE_URL` in the environment changes nothing
@@ -34,8 +37,10 @@ import org.slf4j.LoggerFactory
  *   password: ${DB_PASSWORD:}
  * ```
  * Resolution order per placeholder: JVM system property or environment variable → inline default → empty string.
- * A value that is exactly `${VAR}` with no default is required and fails startup when unset. A placeholder that
- * resolves to an empty string (`${VAR:}`) means unset: the key is absent, so Kotlin defaults apply.
+ * A whole-value `${VAR}` or packaged `$VAR` with no default is required after the files merge.
+ * A replacement for its exact key from JVM `ktor.*` properties or the current application's launch
+ * arguments satisfies the requirement. Other values still resolve from the YAML and its variables.
+ * An empty placeholder default (`${VAR:}`) means unset, so Kotlin defaults apply.
  * Substitution runs **exactly once**, after the base and profile documents have been merged.
  * A resolved value that itself contains a literal `${...}` sequence (a password such as
  * `abc${d}ef`, for example) is therefore preserved verbatim and never re-expanded.
@@ -71,6 +76,7 @@ import org.slf4j.LoggerFactory
  * Uses YamlProfileLoader for profile-based loading and YamlParser for parsing.
  * This separation allows reusing these components independently.
  */
+@OptIn(KatalystInternalApi::class)
 class YamlConfigurationSource(
     profileLoader: YamlProfileLoader = YamlProfileLoader(),
     substitutor: EnvironmentVariableSubstitutor = EnvironmentVariableSubstitutor()
@@ -89,7 +95,10 @@ class YamlConfigurationSource(
             log.info("Loading YAML configuration...")
             // Documents are merged raw and placeholders expanded once, so a resolved value that
             // contains a literal `${...}` (e.g. a password `abc${d}ef`) is never expanded again.
-            val resolved = profileLoader.loadResolved(substitutor)
+            val args = BootstrapArgsHolder.current()?.ktorArgs ?: emptyArray()
+            val resolved = profileLoader.loadResolved(
+                substitutor, launchValues = KatalystCommandLineConfig.launchValues(args),
+            )
             data = resolved.data
             diagnostics = resolved.diagnostics
             log.info("✓ Configuration loaded successfully (${data.size} keys)")

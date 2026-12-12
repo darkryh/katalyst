@@ -1,13 +1,14 @@
 package io.github.darkryh.katalyst.config.yaml
 
+import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.di.config.KatalystCommandLineConfig
 import io.ktor.server.config.ApplicationConfig
 import io.ktor.server.engine.EngineSSLConnectorConfig
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Path
+import org.junit.jupiter.api.assertAll
 import kotlin.test.Test
-import io.github.darkryh.katalyst.core.config.ConfigException
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -30,6 +31,170 @@ class YamlLaunchConfigurationTest {
     private fun ApplicationConfig.string(path: String) = property(path).getString()
 
     private val packagedPort = "ktor:\n  deployment:\n    port: 8080\n"
+
+    private val missing = generateSequence("KATALYST_TEST_LAUNCH_UNSET") { "${it}_" }
+        .filter { System.getProperty(it) == null && System.getenv(it) == null }.take(2).toList()
+    private val portKey = "ktor.deployment.port"
+    private val secretKey = "app.secret"
+
+    private fun requiredForms(test: ((String) -> String) -> Unit) = assertAll(
+        "YAML required placeholder and Ktor required reference",
+        { test { name -> "\${$name}" } },
+        { test { name -> "\$$name" } },
+    )
+
+    private fun portPlaceholder(value: String) =
+        fixture.packaged("application.yaml", "ktor:\n  deployment:\n    port: \"$value\"\n")
+
+    private fun replacedPort(expected: String, source: String, vararg args: String) = assertAll(
+        { assertEquals(expected.toInt(), engine(*args).engineConfig.connectors.single().port) },
+        {
+            val provider = YamlConfigurationSource()
+            assertEquals(expected, provider.getString(portKey))
+            assertEquals(source, provider.sourceDiagnostics().provenance[portKey])
+        },
+    )
+
+    @Test
+    fun `an external file satisfies a required packaged port`() = requiredForms { reference ->
+        portPlaceholder(reference(missing[0]))
+        val external = fixture.external("application.yaml", "ktor:\n  deployment:\n    port: 0\n")
+        fixture.launch { replacedPort("0", "file:$external") }
+    }
+
+    @Test
+    fun `the port command line property satisfies a required packaged port`() = requiredForms { reference ->
+        portPlaceholder(reference(missing[0]))
+        val args = arrayOf("-P:$portKey=8080", "-P:$portKey=0")
+        fixture.launch(args = args) { replacedPort("0", "command-line:-P", *args) }
+    }
+
+    @Test
+    fun `the ktor system property satisfies a required packaged port without launch args`() = requiredForms { reference ->
+        portPlaceholder(reference(missing[0]))
+        fixture.launch(properties = mapOf(portKey to "0")) { replacedPort("0", "system-property:$portKey") }
+    }
+
+    @Test
+    fun `the port option satisfies a required packaged port`() = requiredForms { reference ->
+        portPlaceholder(reference(missing[0]))
+        val args = arrayOf("-port=8080", "-port=0")
+        fixture.launch(args = args) { replacedPort("0", "command-line:-port", *args) }
+    }
+
+    @Test
+    fun `launch precedence applies to the required port and host`() = requiredForms { reference ->
+        val hostKey = "ktor.deployment.host"
+        fixture.packaged(
+            "application.yaml",
+            "ktor:\n  deployment:\n    port: \"${reference(missing[0])}\"\n    host: \"${reference(missing[1])}\"\n",
+        )
+        val properties = mapOf(portKey to "8080", hostKey to "system-host")
+        val options = arrayOf("-P:$portKey=1", "-P:$hostKey=property-host")
+        val args = options + arrayOf("-port=0", "-host=first", "-host=127.0.0.1")
+        fixture.launch(properties = properties, args = options) { replacedPort("1", "command-line:-P", *options) }
+        fixture.launch(properties = properties, args = args) {
+            assertAll(
+                { replacedPort("0", "command-line:-port", *args) },
+                { assertEquals("127.0.0.1", engine(*args).engineConfig.connectors.single().host) },
+                {
+                    val provider = YamlConfigurationSource()
+                    assertEquals("127.0.0.1", provider.getString(hostKey))
+                    assertEquals("command-line:-host", provider.sourceDiagnostics().provenance[hostKey])
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `a command line property satisfies a non ktor key and preserves its exact value`() = requiredForms { reference ->
+        fixture.packaged("application.yaml", packagedPort + "app:\n  secret: \"${reference(missing[0])}\"\n")
+        assertAll(listOf("", "lead=\${${missing[1]}}=end").map { replacement ->
+            {
+                val args = arrayOf("-P:$secretKey=$replacement")
+                fixture.launch(args = args) {
+                    assertAll(
+                        { assertEquals(replacement, engine(*args).environment.config.string(secretKey)) },
+                        {
+                            val provider = YamlConfigurationSource()
+                            assertEquals(replacement, provider.getString(secretKey, "absent"))
+                            assertEquals("command-line:-P", provider.sourceDiagnostics().provenance[secretKey])
+                            assertFalse(secretKey in provider.sourceDiagnostics().unsetKeys)
+                        },
+                    )
+                }
+            }
+        })
+    }
+
+    @Test
+    fun `a command line property can replace a list or satisfy its exact index`() = requiredForms { reference ->
+        fixture.packaged("application.yaml", packagedPort + "app:\n  tags: ['${reference(missing[0])}', literal]\n")
+        val key = "app.tags"
+        fun checkList(option: String, expected: List<String>, provenanceKey: String) {
+            val args = arrayOf("-P:$option")
+            fixture.launch(args = args) {
+                assertAll(
+                    { assertEquals(expected, engine(*args).environment.config.property(key).getList()) },
+                    {
+                        val provider = YamlConfigurationSource()
+                        assertEquals(expected, provider.getList(key))
+                        assertEquals("command-line:-P", provider.sourceDiagnostics().provenance[provenanceKey])
+                    },
+                )
+            }
+        }
+        assertAll(
+            { checkList("$key=one, two, three", listOf("one", "two", "three"), key) },
+            { checkList("$key.0=replaced", listOf("replaced", "literal"), "$key.0") },
+        )
+    }
+
+    @Test
+    fun `unreplaced placeholders fail with their original path and no override value`() = requiredForms { reference ->
+        fixture.packaged(
+            "application.yaml",
+            packagedPort + "app:\n  secret: \"${reference(missing[0])}\"\n  tags: ['${reference(missing[1])}']\n",
+        )
+        val sensitive = "launch-sentinel-2e951"
+        val secretArgs = arrayOf("-P:$secretKey=$sensitive")
+        fun rejects(expectedKey: String, variable: String, args: Array<String>) = assertAll(
+            { checkMissing(assertFailsWith<ConfigException> { engine(*args) }, expectedKey, variable, sensitive) },
+            { checkMissing(assertFailsWith<ConfigException> { YamlConfigurationSource() }, expectedKey, variable, sensitive) },
+        )
+        assertAll(
+            { fixture.launch { rejects(secretKey, missing[0], emptyArray()) } },
+            {
+                fixture.launch(properties = mapOf(secretKey to sensitive), args = arrayOf("-P:app.other=$sensitive")) {
+                    rejects(secretKey, missing[0], arrayOf("-P:app.other=$sensitive"))
+                }
+            },
+            { fixture.launch(args = secretArgs) { rejects("app.tags", missing[1], secretArgs) } },
+        )
+    }
+
+    private fun checkMissing(error: ConfigException, key: String, variable: String, sensitive: String) {
+        val expected = "Required environment variable \"$variable\" not found for configuration key '$key' (from application.yaml). " +
+            "Set the variable or give the placeholder a default, for example \${$variable:default}."
+        assertEquals(expected, (error.cause ?: error).message)
+        assertFalse(sensitive in error.stackTraceToString())
+    }
+
+    @Test
+    fun `set variables and defaults still resolve in the raw provider before server overrides`() = requiredForms { reference ->
+        val key = missing[0]
+        val args = arrayOf("-port=0")
+        portPlaceholder(reference(key))
+        fixture.launch(properties = mapOf(key to "8080", portKey to "8081"), args = args) {
+            assertEquals("8080", YamlConfigurationSource().getString(portKey))
+            assertEquals(0, engine(*args).engineConfig.connectors.single().port)
+        }
+        portPlaceholder(reference("$key:8080"))
+        fixture.launch(properties = mapOf(portKey to "8081"), args = args) {
+            assertEquals("8080", YamlConfigurationSource().getString(portKey))
+            assertEquals(0, engine(*args).engineConfig.connectors.single().port)
+        }
+    }
 
     // Pins finding 5: an unrelated external override used to turn the packaged port into a -P option that beat -Dktor.deployment.port.
     @Test

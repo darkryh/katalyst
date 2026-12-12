@@ -18,8 +18,15 @@ internal object CommandLineConfigProvider {
     /** Wraps [source] when the arguments carry `-P:` options; otherwise returns it unchanged. */
     fun overlay(source: ConfigProvider, ktorArgs: Array<String>): ConfigProvider {
         if (source is CommandLineLayer) return source
-        val options = KatalystCommandLineConfig.commandLineProperties(ktorArgs)
-        return if (options.isEmpty()) source else layer(source, options.toMap())
+        val options = KatalystCommandLineConfig.commandLineProperties(ktorArgs).toMap()
+        if (options.isEmpty()) return source
+        // A Ktor option can win over -P when YAML needed it to satisfy a required placeholder.
+        val provenance = (source as? ConfigSourceDiagnostics)?.sourceDiagnostics()?.provenance.orEmpty()
+        val overrides = options.filterKeys { key ->
+            val origin = provenance[key]
+            origin == null || !origin.startsWith("command-line:-") || origin == "command-line:-P"
+        }
+        return if (overrides.isEmpty()) source else layer(source, overrides)
     }
 
     // An anonymous object, not a class: a ConfigProvider class would be discovered as a bean of its own.

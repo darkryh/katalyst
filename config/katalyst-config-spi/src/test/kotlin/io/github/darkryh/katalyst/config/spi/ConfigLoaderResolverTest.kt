@@ -48,6 +48,15 @@ class ConfigLoaderResolverTest {
     }
 
     @Test
+    fun `a loader implementing the one argument layered method supplies the file layer`() {
+        val config = checkNotNull(ConfigLoaderResolver.layeredConfig(
+            baseName = "legacy",
+            launchValues = mapOf("app.secret" to LaunchValue("replacement", "command-line:-P")),
+        ))
+        assertEquals("legacy", config.property("loaded.by").getString())
+    }
+
+    @Test
     fun `profile-aware loaders can omit a layered configuration`() {
         assertNull(ConfigLoaderResolver.layeredConfig())
     }

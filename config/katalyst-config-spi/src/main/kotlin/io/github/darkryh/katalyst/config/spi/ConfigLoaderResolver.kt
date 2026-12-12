@@ -42,6 +42,14 @@ object ConfigLoaderResolver {
     fun layeredConfig(baseName: String = "application", formatHint: ConfigFormat? = null): ApplicationConfig? =
         profileAwareLoader(formatHint ?: ConfigFormat.YAML)?.layeredConfig(baseName)
 
+    /** Resolves the file layer with launch overrides available for missing required placeholders. */
+    fun layeredConfig(
+        launchValues: Map<String, LaunchValue>,
+        baseName: String = "application",
+        formatHint: ConfigFormat? = null,
+    ): ApplicationConfig? =
+        profileAwareLoader(formatHint ?: ConfigFormat.YAML)?.layeredConfig(baseName, launchValues)
+
     private fun profileAwareLoader(format: ConfigFormat): ProfileAwareConfigLoader? =
         loaders.filterIsInstance<ProfileAwareConfigLoader>().firstOrNull { it.supports(format) }
 }

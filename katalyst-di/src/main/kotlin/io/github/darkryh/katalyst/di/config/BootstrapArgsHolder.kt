@@ -1,9 +1,8 @@
 package io.github.darkryh.katalyst.di.config
 
 /**
- * Thread-local storage for parsed [BootstrapArgs] so engine factories can
- * access CLI information without requiring args to be threaded through
- * every call site.
+ * Thread-local launch arguments for engine factories and configuration sources constructed
+ * during the application bootstrap block.
  */
 object BootstrapArgsHolder {
     private val holder = ThreadLocal<BootstrapArgs?>()

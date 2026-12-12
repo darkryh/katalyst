@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.config.yaml
 
+import io.github.darkryh.katalyst.config.spi.LaunchValue
 import io.github.darkryh.katalyst.core.config.ConfigException
 import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics.Outcome
 import io.github.darkryh.katalyst.core.config.ConfigSourceDiagnostics.Placeholder
@@ -54,62 +55,95 @@ open class EnvironmentVariableSubstitutor(
      * @return Map with environment variables substituted
      */
     fun substitute(map: Map<String, Any>): Map<String, Any> =
-        substituteMap(map, omitEmptySubstitutions = false)
+        Substitution(omitEmpty = false).map(map)
 
     internal fun substituteConfig(
         map: Map<String, Any>,
         placeholders: MutableList<Placeholder>,
         unset: MutableSet<String>,
-        omitEmptySubstitutions: Boolean = true,
-        requireWholeValues: Boolean = false,
-    ): Map<String, Any> = substituteMap(
-        map, omitEmptySubstitutions = omitEmptySubstitutions, placeholders = placeholders, unset = unset,
-        requireWholeValues = requireWholeValues,
-    )
+        omitEmptySubstitutions: Boolean,
+        requireWholeValues: Boolean,
+        launchValues: Map<String, LaunchValue>,
+        launchOrigins: MutableMap<String, String>,
+    ): Map<String, Any> = Substitution(
+        omitEmptySubstitutions, placeholders, unset, requireWholeValues, launchValues, launchOrigins,
+    ).map(map)
 
-    /** A required `${NAME}` placeholder, the whole value of [path], that has no value and no default. */
-    internal class MissingPlaceholderException(val variable: String, val path: String) :
+    /** A required placeholder with no variable, default or replacement. */
+    internal class MissingPlaceholderException(val variable: String, val path: String, val file: String?) :
         RuntimeException("Required environment variable \"$variable\" not found for configuration key '$path' and no default value is present")
 
-    @Suppress("UNCHECKED_CAST")
-    private fun substituteMap(
-        map: Map<*, *>,
-        omitEmptySubstitutions: Boolean,
-        prefix: String = "",
-        placeholders: MutableList<Placeholder>? = null,
-        unset: MutableSet<String>? = null,
-        requireWholeValues: Boolean = false,
-    ): Map<String, Any> = buildMap<Any?, Any?> {
-        for ((key, value) in map) {
-            val path = if (prefix.isEmpty()) key.toString() else "$prefix.$key"
-            val resolved = substituteValue(value, omitEmptySubstitutions, path, placeholders, unset, requireWholeValues)
-            if (resolved == "" && value is String && "\${" in value) {
-                unset?.add(path)
-                if (omitEmptySubstitutions) continue
-            }
-            put(key, resolved)
-        }
-    } as Map<String, Any>
+    private inner class Substitution(
+        private val omitEmpty: Boolean,
+        private val placeholders: MutableList<Placeholder>? = null,
+        private val unset: MutableSet<String>? = null,
+        private val requireWholeValues: Boolean = false,
+        private val launchValues: Map<String, LaunchValue> = emptyMap(),
+        private val launchOrigins: MutableMap<String, String> = mutableMapOf(),
+    ) {
+        @Suppress("UNCHECKED_CAST")
+        fun map(data: Map<*, *>, path: String = "", launchPath: String = path): Map<String, Any> =
+            buildMap<Any?, Any?> {
+                for ((key, value) in data) {
+                    val child = if (path.isEmpty()) key.toString() else "$path.$key"
+                    val launchKey = if (launchPath.isEmpty()) key.toString() else "$launchPath.$key"
+                    if (value is KtorReferences.Resolved && (value.value == null || omitEmpty && value.value.isEmpty())) continue
+                    val resolved = resolve(value, child, launchKey)
+                    if (resolved == "" && value is String && "\${" in value && launchKey !in launchOrigins) {
+                        // List entries have no individual unset records.
+                        if (path == launchPath) unset?.add(child)
+                        if (omitEmpty) continue
+                    }
+                    put(key, resolved)
+                }
+            } as Map<String, Any>
 
-    private fun substituteValue(
-        value: Any?,
-        omitEmptySubstitutions: Boolean,
-        path: String,
-        placeholders: MutableList<Placeholder>?,
-        unset: MutableSet<String>?,
-        requireWholeValues: Boolean,
-    ): Any? = when (value) {
-        is String -> {
-            if (requireWholeValues) wholeValuePlaceholder(value)?.let { name ->
-                if (envProvider(name) == null) throw MissingPlaceholderException(name, path)
+        // Lists keep their historical error path. Only launch lookup and provenance use indices.
+        private fun resolve(value: Any?, path: String, launchKey: String): Any? = when (value) {
+            is String -> {
+                val missing = missingVariable(value)
+                if (missing != null) replacement(missing, path, launchKey)
+                else substitute(value) { variable, outcome -> placeholders?.add(Placeholder(path, variable, outcome)) }
             }
-            substitute(value) { variable, outcome -> placeholders?.add(Placeholder(path, variable, outcome)) }
+            is KtorReferences.Required -> replacement(value.variable, path, launchKey, value.file)
+            is KtorReferences.Resolved -> value.value
+            is Map<*, *> -> map(value, path, launchKey)
+            is List<*> -> list(value, path, launchKey)
+            else -> value
         }
-        is Map<*, *> -> substituteMap(value, omitEmptySubstitutions, path, placeholders, unset, requireWholeValues)
-        is List<*> -> value.map {
-            substituteValue(it, omitEmptySubstitutions, path, placeholders, unset = null, requireWholeValues = requireWholeValues)
+
+        private fun list(items: List<*>, path: String, launchKey: String): List<Any?> {
+            val replacement = launchValues[launchKey]
+            if (replacement != null && items.any(::containsMissing)) {
+                launchOrigins[launchKey] = replacement.source
+                return replacement.value.split(',').map(String::trim)
+            }
+
+            return buildList {
+                items.forEachIndexed { index, item ->
+                    if (item !is KtorReferences.Resolved || item.value != null) {
+                        add(resolve(item, path, "$launchKey.$index"))
+                    }
+                }
+            }
         }
-        else -> value
+
+        private fun containsMissing(value: Any?): Boolean = when (value) {
+            is String -> missingVariable(value) != null
+            is KtorReferences.Required -> true
+            is Map<*, *> -> value.values.any(::containsMissing)
+            is List<*> -> value.any(::containsMissing)
+            else -> false
+        }
+
+        private fun missingVariable(value: String): String? =
+            if (requireWholeValues) wholeValuePlaceholder(value)?.takeIf { envProvider(it) == null } else null
+
+        private fun replacement(variable: String, path: String, launchKey: String, file: String? = null): String {
+            val replacement = launchValues[launchKey] ?: throw MissingPlaceholderException(variable, path, file)
+            launchOrigins[launchKey] = replacement.source
+            return replacement.value
+        }
     }
 
     /** The variable of a value that is exactly one `${NAME}` placeholder without a default, else `null`. */
