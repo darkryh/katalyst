@@ -2,18 +2,18 @@
 
 Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [GitHub releases page](https://github.com/darkryh/katalyst/releases).
 
-## Unreleased
+## 1.0.0-beta10
 
-### Added
-
-- Profile-aware config loaders can receive launch overrides through `layeredConfig(baseName, launchValues)`
-  and `LaunchValue`. Existing loaders continue to work through the original overload.
+Fixes required YAML placeholders that could not be set from the command line.
 
 ### Fixed
 
-- Required `${NAME}` and packaged `$NAME` YAML placeholders accept higher-layer replacements in
-  both the engine and application configuration. Missing placeholders report the variable, key
-  and file.
+- A required `${NAME}` placeholder whose variable is not set now takes its value from `-P:key=value`, `-Dktor.*` or Ktor options such as `-port`. Before, startup failed before those values were read, so `port: ${PORT}` could not be launched with `-port=8080`. Ktor's `$NAME` references in packaged files work the same way, and an external file can replace them too.
+- A required placeholder that nothing replaces still fails startup, naming the variable, the key and the file.
+
+### Added
+
+- Custom `ProfileAwareConfigLoader` implementations can receive launch values through `layeredConfig(baseName, launchValues)` and `LaunchValue`. Existing loaders keep working without changes.
 
 ## 1.0.0-beta09
 
