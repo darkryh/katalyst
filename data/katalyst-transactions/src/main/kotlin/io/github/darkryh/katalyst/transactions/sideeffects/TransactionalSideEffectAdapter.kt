@@ -139,6 +139,7 @@ open class TransactionalSideEffectAdapter<T>(
      */
     @OptIn(InternalTransactionApi::class)
     private suspend fun executeSyncSideEffects(context: TransactionEventContext) {
+        val pending = context.pendingEventEntries()
         val sideEffects = getSideEffectsFromContext(context)
         if (sideEffects.isEmpty()) {
             logger.debug("[{}] No side-effects to execute before transaction commit", name)
@@ -206,8 +207,11 @@ open class TransactionalSideEffectAdapter<T>(
             }
         }
 
-        // Clear pending side-effects after processing
-        context.clearPendingEvents()
+        // Remove only the events these side effects stand for. Other events still belong to their handlers.
+        val consumedIds = sideEffects.mapTo(hashSetOf()) { it.sideEffectId }
+        val extracted: Set<Any> = sideEffects.toSet()
+        val consumed = pending.filter { it.event.eventId in consumedIds || it.event in extracted }
+        context.removePendingEvents(consumed)
 
         logger.debug(
             "[{}] Finished executing SYNC side-effects: {} executed, {} queued for async",
@@ -446,7 +450,9 @@ open class TransactionalSideEffectAdapter<T>(
     /**
      * Get side-effects from transaction context.
      *
-     * Subclasses can override to extract side-effects from context.
+     * Subclasses can override to extract side-effects from context. A side effect that replaces the
+     * delivery of a pending event uses that event's `eventId` as its `sideEffectId`. The event is then
+     * removed from the queue. All other pending events are still delivered to their handlers.
      * Default implementation returns empty list.
      */
     protected open fun getSideEffectsFromContext(context: TransactionEventContext): List<TransactionalSideEffect<*>> {

@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory
  * - All prerequisites for publishing are met
  *
  * **Usage:**
- * Used automatically in EventsTransactionAdapter during BEFORE_COMMIT_VALIDATION phase
+ * Used by EventsTransactionAdapter during initial validation and for events queued afterward.
  *
  * **Error Handling:**
  * If validation fails, throws EventPublishingValidationException which will rollback the transaction

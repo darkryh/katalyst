@@ -51,20 +51,27 @@ abstract class EventHandlerConfigDatabaseTest(private val dialect: TestDialect?)
         bus.configureHandlers(config())
         val rootEvent = ConfigEvent("root")
         val earlier = ConfigEvent("earlier")
-        bus.register(ConfigHandler {
+        bus.register(ConfigHandler { event ->
+            if (event != rootEvent) return@ConfigHandler
             write(2)
             context().queueEvent(earlier)
             context().defer(owner, "keep")
         })
-        bus.register(ConfigHandler {
+        bus.register(ConfigHandler { event ->
+            if (event != rootEvent) return@ConfigHandler
             write(3)
             context().queueEvent(ConfigEvent("discard"))
             context().defer(owner, "discard")
             write(1)
         })
-        bus.register(ConfigHandler {
-            assertEquals(listOf(rootEvent, earlier), context().getPendingEvents())
-            write(4)
+        bus.register(ConfigHandler { event ->
+            if (event == rootEvent) {
+                assertEquals(listOf(earlier), context().getPendingEvents())
+                write(4)
+            } else {
+                assertEquals(earlier, event)
+                write(5)
+            }
         })
 
         manager.transaction {
@@ -72,7 +79,7 @@ abstract class EventHandlerConfigDatabaseTest(private val dialect: TestDialect?)
             injectedBus.publish(rootEvent)
         }
 
-        assertEquals(listOf(1, 2, 4), rows())
+        assertEquals(listOf(1, 2, 4, 5), rows())
         assertEquals(listOf<Any>("keep"), seenDeferred)
     }
 
@@ -169,23 +176,8 @@ abstract class EventHandlerConfigDatabaseTest(private val dialect: TestDialect?)
         assertEquals(emptyList(), rows())
     }
 
-    private fun withDatabase(test: suspend Fixture.() -> Unit) = runTest {
-        val server = dialect?.let { TestDatabase.open(it) }
-        server.use {
-            val database = if (server == null) {
-                Database.connect("jdbc:h2:mem:event_config_${UUID.randomUUID()};DB_CLOSE_DELAY=-1", "org.h2.Driver")
-            } else {
-                Database.connect(server.url, server.dialect.driver, server.user, server.password)
-            }
-            try {
-                transaction(database) { exec("CREATE TABLE handler_writes (id INT PRIMARY KEY)") }
-                Fixture(database, StandardTestDispatcher(testScheduler)).test()
-            } finally {
-                transaction(database) { exec("DROP TABLE IF EXISTS handler_writes") }
-                TransactionManager.closeAndUnregister(database)
-            }
-        }
-    }
+    private fun withDatabase(test: suspend Fixture.() -> Unit) =
+        withEventTestDatabase(dialect) { database, dispatcher -> Fixture(database, dispatcher).test() }
 
     private class Fixture(private val database: Database, dispatcher: CoroutineDispatcher) {
         val bus = ApplicationEventBus()
@@ -207,6 +199,27 @@ abstract class EventHandlerConfigDatabaseTest(private val dialect: TestDialect?)
             exec("SELECT id FROM handler_writes ORDER BY id") { result ->
                 buildList { while (result.next()) add(result.getInt(1)) }
             }!!
+        }
+    }
+}
+
+internal fun withEventTestDatabase(
+    dialect: TestDialect?,
+    test: suspend (Database, CoroutineDispatcher) -> Unit,
+) = runTest {
+    val server = dialect?.let { TestDatabase.open(it) }
+    server.use {
+        val database = if (server == null) {
+            Database.connect("jdbc:h2:mem:event_test_${UUID.randomUUID()};DB_CLOSE_DELAY=-1", "org.h2.Driver")
+        } else {
+            Database.connect(server.url, server.dialect.driver, server.user, server.password)
+        }
+        try {
+            transaction(database) { exec("CREATE TABLE handler_writes (id INT PRIMARY KEY)") }
+            test(database, StandardTestDispatcher(testScheduler))
+        } finally {
+            transaction(database) { exec("DROP TABLE IF EXISTS handler_writes") }
+            TransactionManager.closeAndUnregister(database)
         }
     }
 }

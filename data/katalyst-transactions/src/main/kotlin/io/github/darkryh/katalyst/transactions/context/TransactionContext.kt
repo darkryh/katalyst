@@ -2,6 +2,8 @@ package io.github.darkryh.katalyst.transactions.context
 
 import io.github.darkryh.katalyst.transactions.InternalTransactionApi
 import io.github.darkryh.katalyst.events.DomainEvent
+import io.github.darkryh.katalyst.transactions.adapter.TransactionAdapterException
+import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -16,7 +18,7 @@ import kotlin.coroutines.CoroutineContext
  * Manages pending domain events within a transaction context.
  *
  * This context element allows events to be queued during transaction execution
- * and published after the transaction commits. State belongs to this context
+ * and published in the appropriate commit phase. State belongs to this context
  * instance, so it remains stable when a coroutine resumes on another thread.
  *
  * **Usage:**
@@ -26,7 +28,7 @@ import kotlin.coroutines.CoroutineContext
  *     // Events published here are queued
  *     eventBus.publish(UserCreatedEvent(...))
  *
- *     // After transaction commits, events are auto-published
+ *     // The transaction manager publishes these during commit processing
  *     val events = transactionContext.getPendingEvents()
  * }
  * ```
@@ -37,19 +39,22 @@ import kotlin.coroutines.CoroutineContext
  * - No manual event handling required
  * - Transparent to application code
  */
+@OptIn(InternalTransactionApi::class)
 class TransactionEventContext : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<TransactionEventContext>
 
-    private val pendingEvents = ConcurrentLinkedQueue<DomainEvent>()
+    private val pendingLock = Any()
+    private var pendingEvents = ArrayDeque<PendingEvent>()
     private val deferredItems = ConcurrentHashMap<Any, ConcurrentLinkedQueue<Any>>()
+    private val beforeCommitDrains = mutableListOf<Pair<String, suspend () -> Unit>>()
 
     /**
-     * Queues an event to be published after the transaction commits.
+     * Queues an event for commit processing.
      *
      * @param event The domain event to queue
      */
     fun queueEvent(event: DomainEvent) {
-        pendingEvents.add(event)
+        synchronized(pendingLock) { pendingEvents.addLast(PendingEvent(event)) }
     }
 
     /**
@@ -58,15 +63,15 @@ class TransactionEventContext : AbstractCoroutineContextElement(Key) {
      * @return List of queued events
      */
     fun getPendingEvents(): List<DomainEvent> {
-        return pendingEvents.toList()
+        return synchronized(pendingLock) { pendingEvents.map { it.event } }
     }
 
     /**
      * Clears all pending events from the queue.
-     * Called after events are published or transaction rolls back.
+     * Called when the transaction rolls back.
      */
     fun clearPendingEvents() {
-        pendingEvents.clear()
+        synchronized(pendingLock) { pendingEvents.clear() }
     }
 
     /**
@@ -75,7 +80,7 @@ class TransactionEventContext : AbstractCoroutineContextElement(Key) {
      * @return true if events are queued, false otherwise
      */
     fun hasPendingEvents(): Boolean {
-        return pendingEvents.isNotEmpty()
+        return synchronized(pendingLock) { pendingEvents.isNotEmpty() }
     }
 
     /**
@@ -84,7 +89,55 @@ class TransactionEventContext : AbstractCoroutineContextElement(Key) {
      * @return Number of queued events
      */
     fun getPendingEventCount(): Int {
-        return pendingEvents.size
+        return synchronized(pendingLock) { pendingEvents.size }
+    }
+
+    /** Identifies one enqueue operation, even when callers publish the same event instance twice. */
+    @InternalTransactionApi
+    class PendingEvent internal constructor(val event: DomainEvent)
+
+    /** Takes a snapshot of the current queue entries for validation or removal. */
+    @InternalTransactionApi
+    fun pendingEventEntries(): List<PendingEvent> =
+        synchronized(pendingLock) { pendingEvents.toList() }
+
+    /** Detaches the current wave atomically, leaving later publications queued for the next wave. */
+    @InternalTransactionApi
+    fun drainPendingEvents(): List<PendingEvent> = synchronized(pendingLock) {
+        if (pendingEvents.isEmpty()) emptyList() else pendingEvents.also { pendingEvents = ArrayDeque() }
+    }
+
+    internal fun removePendingEvents(entries: List<PendingEvent>) {
+        val removed = entries.toHashSet()
+        synchronized(pendingLock) { pendingEvents.removeAll(removed) }
+    }
+
+    /** Registers an adapter's final drain after all before-commit adapters have run. */
+    @InternalTransactionApi
+    fun drainAgainBeforeCommit(adapterName: String, drain: suspend () -> Unit) {
+        beforeCommitDrains.add(adapterName to drain)
+    }
+
+    /** Runs the final drains. Failures are reported like any other critical before-commit failure. */
+    internal suspend fun finishBeforeCommit() {
+        val drains = beforeCommitDrains.toList()
+        beforeCommitDrains.clear()
+        for ((adapterName, drain) in drains) {
+            try {
+                drain()
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (failure is TransactionSavepointException) throw failure
+                throw TransactionAdapterException(
+                    "Critical adapter(s) failed during ${TransactionPhase.BEFORE_COMMIT}: $adapterName",
+                    failure,
+                )
+            }
+        }
+    }
+
+    internal fun discardBeforeCommitDrains() {
+        beforeCommitDrains.clear()
     }
 
     /** Stores work owned by an adapter until a later transaction phase. */
@@ -131,7 +184,7 @@ class TransactionEventContext : AbstractCoroutineContextElement(Key) {
             coroutineContext.ensureActive()
             throw TransactionSavepointException("Could not create handler savepoint", failure)
         }
-        val pending = getPendingEvents()
+        val pending = pendingEventEntries()
         val deferred = deferredItems.mapValues { (_, items) -> items.toList() }
         var succeeded = false
         var handlerFailure: Throwable? = null
@@ -160,8 +213,8 @@ class TransactionEventContext : AbstractCoroutineContextElement(Key) {
                 if (!succeeded) {
                     connection.rollback(savepoint)
                     dao?.beforeRollback(transaction)
-                    clear()
-                    pendingEvents.addAll(pending)
+                    synchronized(pendingLock) { pendingEvents = ArrayDeque(pending) }
+                    deferredItems.clear()
                     deferred.forEach { (owner, items) -> items.forEach { defer(owner, it) } }
                 }
                 connection.releaseSavepoint(savepoint)
@@ -176,7 +229,7 @@ class TransactionEventContext : AbstractCoroutineContextElement(Key) {
 
     /** Clears every payload retained by this transaction context. */
     fun clear() {
-        pendingEvents.clear()
+        clearPendingEvents()
         deferredItems.clear()
     }
 

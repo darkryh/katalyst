@@ -3,11 +3,13 @@ package io.github.darkryh.katalyst.events.bus.adapter
 import io.github.darkryh.katalyst.events.DomainEvent
 import io.github.darkryh.katalyst.events.bus.ApplicationEventBus
 import io.github.darkryh.katalyst.events.bus.EventHandlingMode
+import io.github.darkryh.katalyst.events.bus.eventWaveLimitError
 import io.github.darkryh.katalyst.events.bus.deduplication.EventDeduplicationStore
 import io.github.darkryh.katalyst.events.bus.deduplication.NoOpEventDeduplicationStore
 import io.github.darkryh.katalyst.events.bus.validation.DefaultEventPublishingValidator
 import io.github.darkryh.katalyst.events.bus.validation.EventPublishingValidator
 import io.github.darkryh.katalyst.events.bus.validation.EventPublishingValidationException
+import io.github.darkryh.katalyst.transactions.InternalTransactionApi
 import io.github.darkryh.katalyst.transactions.adapter.TransactionAdapter
 import io.github.darkryh.katalyst.transactions.context.TransactionEventContext
 import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
@@ -35,7 +37,7 @@ import org.slf4j.LoggerFactory
  * **Execution Priority**: 5 (medium priority - runs after persistence)
  *
  * **Phases Handled:**
- * - BEFORE_COMMIT: Publish SYNC_BEFORE_COMMIT events
+ * - BEFORE_COMMIT: Drain waves of events, publishing synchronous events and deferring asynchronous events
  * - AFTER_COMMIT: Publish ASYNC_AFTER_COMMIT events (failures don't rollback)
  * - ON_ROLLBACK: Discard all pending events
  *
@@ -49,12 +51,14 @@ import org.slf4j.LoggerFactory
  * // If handler throws, entire transaction rolls back automatically
  * ```
  */
+@OptIn(InternalTransactionApi::class)
 class EventsTransactionAdapter(
     private val eventBus: ApplicationEventBus,
     private val validator: EventPublishingValidator = DefaultEventPublishingValidator({ eventBus.hasHandlers(it) }),
     private val deduplicationStore: EventDeduplicationStore = NoOpEventDeduplicationStore()
 ) : TransactionAdapter {
     private val logger = LoggerFactory.getLogger(EventsTransactionAdapter::class.java)
+    private val validationOwner = Any()
 
     override fun name(): String = "Events"
 
@@ -87,7 +91,7 @@ class EventsTransactionAdapter(
      * @throws EventPublishingValidationException if any event fails validation
      */
     private suspend fun validateAllEvents(context: TransactionEventContext) {
-        val pendingEvents = context.getPendingEvents()
+        val pendingEvents = context.pendingEventEntries()
         if (pendingEvents.isEmpty()) {
             logger.trace("No pending events to validate")
             return
@@ -95,111 +99,75 @@ class EventsTransactionAdapter(
 
         logger.debug("Validating {} pending event(s) before transaction commit", pendingEvents.size)
 
-        for (event in pendingEvents) {
-            val result = validator.validate(event)
-            if (!result.isValid) {
-                logger.error(
-                    "Event validation failed before commit: {} (error: {})",
-                    event::class.simpleName,
-                    result.error
-                )
-                throw EventPublishingValidationException(
-                    event,
-                    result.error ?: "Validation failed"
-                )
-            }
-            logger.debug("Event validation passed: {}", event::class.simpleName)
-        }
+        pendingEvents.forEach { validate(it.event) }
+        context.defer(validationOwner, ValidatedEvents(pendingEvents.toSet()))
+    }
 
-        logger.debug("All {} event(s) validated successfully", pendingEvents.size)
+    private suspend fun validate(event: DomainEvent) {
+        val result = validator.validate(event)
+        if (!result.isValid) {
+            throw EventPublishingValidationException(event, result.error ?: "Validation failed")
+        }
     }
 
     /**
-     * Publishes SYNC_BEFORE_COMMIT events before transaction commits.
-     *
-     * These events are published within the transaction context.
-     * By default a handler failure rolls back the transaction. Tolerated failures skip the
-     * deduplication store, so a later transaction can publish the event again.
-     *
-     * ASYNC_AFTER_COMMIT events are queued for later publishing in AFTER_COMMIT phase.
-     *
-     * @param context The transaction context containing pending events
-     * @throws Exception If a SYNC_BEFORE_COMMIT handler fails (causes transaction rollback)
+     * Delivers synchronous events in FIFO waves and stages asynchronous events for after commit.
+     * A final drain picks up publications from adapters that run later in BEFORE_COMMIT.
      */
     private suspend fun publishSyncBeforeCommitEvents(context: TransactionEventContext) {
-        val pendingEvents = context.getPendingEvents()
-        if (pendingEvents.isEmpty()) {
-            logger.trace("No pending events to publish before transaction commit")
-            return
-        }
-
-        logger.debug("Publishing {} pending event(s) before transaction commit", pendingEvents.size)
-
-        val syncEvents = mutableListOf<DomainEvent>()
-        val asyncEvents = mutableListOf<DomainEvent>()
-
-        // Separate events by handling mode
-        for (event in pendingEvents) {
-            val config = eventBus.getHandlerConfig(event)
-            if (config.handlingMode == EventHandlingMode.SYNC_BEFORE_COMMIT) {
-                syncEvents.add(event)
-            } else {
-                asyncEvents.add(event)
-            }
-        }
-
-        // Queue async events for AFTER_COMMIT phase
-        if (asyncEvents.isNotEmpty()) {
-            asyncEvents.forEach { context.defer(this, it) }
-            logger.debug("{} event(s) queued for async publishing after commit", asyncEvents.size)
-        }
-
-        // Publish SYNC_BEFORE_COMMIT events (failures bubble up and rollback transaction)
-        var publishedCount = 0
+        val validated = (context.drainDeferred(validationOwner).singleOrNull() as? ValidatedEvents)?.entries.orEmpty()
         val staged = mutableSetOf<String>()
-        for (event in syncEvents) {
-            // Check deduplication store
-            if (event.eventId in staged || deduplicationStore.isEventPublished(event.eventId)) {
-                logger.warn(
-                    "Duplicate event detected and skipped: {} (eventId: {})",
-                    event::class.simpleName,
-                    event.eventId
-                )
-                continue  // Skip duplicate
+        var waves = 0
+
+        suspend fun drain() {
+            while (true) {
+                val wave = context.drainPendingEvents()
+                if (wave.isEmpty()) return
+                val events = wave.map { it.event }
+                eventWaveLimitError(++waves, events)?.let { error(it) }
+
+                wave.forEach { if (it !in validated) validate(it.event) }
+                val (syncEvents, asyncEvents) = events.partition {
+                    eventBus.getHandlerConfig(it).handlingMode == EventHandlingMode.SYNC_BEFORE_COMMIT
+                }
+                asyncEvents.forEach { context.defer(this, it) }
+
+                for (event in syncEvents) {
+                    val id = event.eventId
+                    if (id in staged || deduplicationStore.isEventPublished(id)) {
+                        logger.warn("Duplicate event detected and skipped: {} (eventId: {})", event::class.simpleName, id)
+                        continue
+                    }
+                    staged.add(id)
+                    if (eventBus.publishBeforeCommit(event, context)) {
+                        context.defer(this, StagedEventId(id))
+                    }
+                }
             }
-
-            logger.debug(
-                "Publishing SYNC event before commit: {} (eventId: {})",
-                event::class.simpleName,
-                event.eventId
-            )
-
-            staged.add(event.eventId)
-            if (!eventBus.publishBeforeCommit(event, context)) continue
-            context.defer(this, StagedEventId(event.eventId))
-            publishedCount++
-
-            logger.debug("SYNC event published successfully: {}", event::class.simpleName)
         }
 
-        context.clearPendingEvents()
-        logger.debug(
-            "Finished publishing SYNC events: {} published, {} queued for async after commit",
-            publishedCount,
-            asyncEvents.size
-        )
+        drain()
+        context.drainAgainBeforeCommit(name()) { drain() }
     }
 
     /**
      * Publishes ASYNC_AFTER_COMMIT events after transaction commits.
      *
-     * These events are published outside the transaction context.
+     * These events are published after the originating transaction context has exited.
      * Handler failures don't affect the transaction - they're logged and isolated.
      * This provides eventual consistency with decoupled systems.
      */
     private suspend fun publishAsyncAfterCommitEvents(context: TransactionEventContext) {
         val deferred = context.drainDeferred(this)
-        deferred.filterIsInstance<StagedEventId>().forEach { deduplicationStore.markAsPublished(it.id) }
+        for ((id) in deferred.filterIsInstance<StagedEventId>()) {
+            try {
+                deduplicationStore.markAsPublished(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.error("Event {} was delivered but could not be marked as published: {}", id, e.message, e)
+            }
+        }
         val asyncEventsForAfterCommit = deferred.filterIsInstance<DomainEvent>()
         if (asyncEventsForAfterCommit.isEmpty()) {
             logger.trace("No async events to publish after transaction commit")
@@ -211,8 +179,23 @@ class EventsTransactionAdapter(
         var failedCount = 0
 
         for (event in asyncEventsForAfterCommit) {
-            // Check deduplication store
-            if (!deduplicationStore.tryClaim(event.eventId)) {
+            val claimed = try {
+                deduplicationStore.tryClaim(event.eventId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failedCount++
+                io.github.darkryh.katalyst.events.bus.telemetry.EventsTelemetry.recordAsyncFailure()
+                logger.error(
+                    "Async event {} (eventId: {}) was not delivered because the deduplication store failed: {}",
+                    event::class.simpleName,
+                    event.eventId,
+                    e.message,
+                    e,
+                )
+                continue
+            }
+            if (!claimed) {
                 logger.warn(
                     "Duplicate async event detected and skipped: {} (eventId: {})",
                     event::class.simpleName,
@@ -275,6 +258,7 @@ class EventsTransactionAdapter(
      * @param context The transaction context containing pending events
      */
     private fun discardPendingEvents(context: TransactionEventContext) {
+        context.clearDeferred(validationOwner)
         val pendingCount = context.getPendingEventCount()
         val asyncCount = context.getDeferredCount(this)
 
@@ -294,5 +278,8 @@ class EventsTransactionAdapter(
         logger.debug("Finished discarding pending events")
     }
 }
+
+@OptIn(InternalTransactionApi::class)
+private class ValidatedEvents(val entries: Set<TransactionEventContext.PendingEvent>)
 
 private data class StagedEventId(val id: String)

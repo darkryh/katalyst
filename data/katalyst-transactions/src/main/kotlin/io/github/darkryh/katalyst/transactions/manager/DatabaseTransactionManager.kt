@@ -302,6 +302,7 @@ class DatabaseTransactionManager(
                     }
                 } finally {
                     if (tracked) synchronized(activeAttempts) { activeAttempts.remove(scopeContext.transactionId) }
+                    eventContext.discardBeforeCommitDrains()
                     eventContext.clear()
                     scopeContext.state = TransactionScopeState.CLOSED
                 }
@@ -449,6 +450,7 @@ class DatabaseTransactionManager(
                         failFast = true,
                         phaseLoggingEnabled = config.phaseLoggingEnabled
                     )
+                    transactionEventContext.finishBeforeCommit()
 
                     // Blocking JDBC and user code can return after the deadline without suspending.
                     currentCoroutineContext().ensureActive()
