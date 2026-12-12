@@ -1,0 +1,230 @@
+# Issue #46, item 2: GraalVM native image plan
+
+> **Status: experimental, in progress on `exp/graalvm-native`.** Not merged and not released.
+> Progress is tracked in [Progress](#progress).
+
+Katalyst applications should compile to native binaries with **no change to application code**. This
+file records what was decided, why, what was measured, and what each step must prove. It was agreed
+between Claude (architecture and review) and Codex `gpt-6.3-astra` over two debate rounds on
+2026-12-11, using a working spike.
+
+## Decision
+
+**Yes, as an optional target.** An application adds the official GraalVM Gradle plugin and runs
+`nativeCompile`. Katalyst configures the rest from the boot plan it already builds.
+
+```kotlin
+plugins {
+    id("io.github.darkryh.katalyst") version "..."
+    id("org.graalvm.buildtools.native") version "..."   // optional
+}
+```
+
+Fixed requirements:
+
+1. Same user API and same automatic binding. No new annotations, no source edits, same `main`.
+2. The best-performing option that meets requirement 1.
+3. JVM users are unaffected unless they opt in.
+
+The first supported combination is **CIO + PostgreSQL**. CIO has no HTTPS, so TLS needs a proxy.
+
+## How the work is organised
+
+| | Scope | Done when |
+|---|---|---|
+| **Round 1: full implementation** | Milestones 1 to 4 below | Every feature listed in milestone 3 works in a real binary without agent files, and the JVM suite still passes |
+| **Round 2: optimization** | Milestone 5 | Measured against the gates, on Linux as well as macOS |
+
+One Codex agent (`gpt-6.3-astra`, a single resumed session, no sub-agents) implements and validates.
+Claude owns the architecture, reviews each milestone, re-runs the checks independently and commits.
+Correctness comes first: Round 1 does not trade it for speed, and speed ideas go to the Round 2 list.
+
+## What the spike proved
+
+Scratch copy of beta09, Oracle GraalVM 25.0.4, macOS arm64. CIO, Koin, Exposed, HikariCP, Logback, JSON.
+
+- The unmodified app compiled, read its YAML, then stopped in `GenerationManifest.origin` with
+  `unsupported plan URL protocol resource`. **That was the only hard stop.**
+- With a 7-line native branch in `LoadedPlan.load` (read the plan resource; skip the seal, the manifest
+  and class prefetch) plus tracing-agent metadata, everything tried worked on PostgreSQL: private and
+  internal services, default arguments, `@ConfigPrefix` with an enum, a `SqlMigration`, an event
+  handler, a scheduler job in a `private class`, foreign keys, optional references,
+  `enumerationByName`, column defaults, and schema creation.
+
+Application with 500 extra services, time to the first database-backed response:
+
+| | JVM 25 | JVM + trained AOT cache | Native |
+|---|---|---|---|
+| First database response | ~650 ms | ~306 ms | **~95 ms** |
+| Idle memory (RSS) | 202 MB | 182 MB | **68 MB** |
+| Memory after load | ~350-410 MB | ~430-535 MB | **~65-85 MB** |
+| Database route, warm | ~8,450 req/s | ~8,640 req/s | ~8,230 req/s |
+| Trivial route, warm | **~110,000 req/s** | ~111,000 req/s | ~97,000 req/s |
+
+One native build took about 75 s and up to 6.4 GB of RAM, and produced a 91 MB file. Profile-guided
+optimization (PGO) gave a 66 MB file but did not clearly close the throughput gap.
+
+**Limits of these numbers:** one Mac, a generated application, agent-recorded metadata, and no JVM heap
+limit. Trust the direction, not the exact figures.
+
+Component discovery and registration took about 4 ms of boot in the smaller application. Direct calls are
+therefore justified by **correctness** (the compiler verifies reachability, metadata cannot drift, the JVM
+uses the same path), not by speed. The speed comes from native itself.
+
+## Design
+
+| Topic | Decision |
+|---|---|
+| Container | Keep Koin. It only stores instances that are already built. |
+| Plan | One plan format for JVM and native, decoded at run time. |
+| Type and member access | One generated **registry** with class literals and direct calls, found through a constant-name `Class.forName`, which native-image resolves at build time. |
+| Non-public members | Extend the existing **same-package helpers** to scheduler methods, tables, properties and routes. A Kotlin file-level `private class` is package-private in bytecode, so a helper in its package reaches it. |
+| Truly private members | Exact generated metadata for that member only. |
+| Seal (JAR verification) | Verified **when the image is built**. The JVM keeps its runtime checks unchanged. |
+| Serializers | Scan the whole linked runtime classpath for `@Serializable` and generate exact metadata. |
+| Third-party libraries | GraalVM's reachability metadata repository through the official plugin. Katalyst ships only the gaps, such as Exposed column types in `katalyst-persistence`. |
+| Gradle | Contribute only when `org.graalvm.buildtools.native` is applied. That plugin owns toolchains, compilation, PGO and the agent. |
+| Tracing agent | An audit for development and CI. Never the source of truth, because it misses code that was not exercised. |
+
+### Rejected
+
+| Option | Why |
+|---|---|
+| A custom reflection library | Duplicates the linker, and still cannot reach private members or handle Kotlin defaults without it |
+| Replacing Koin | No measured cost to recover |
+| Rewriting bytecode of user classes | Package helpers cover almost everything; metadata covers the rest |
+| A generated launcher replacing `main` | Constant-name lookup works with `mainClass` unchanged |
+| `ServiceLoader` for the registry | Adds provider ordering and duplicate-provider problems |
+| KSP or a compiler plugin | No faster, and more to maintain |
+
+### Members that still need metadata
+
+- Private constructors without an accessible synthetic accessor, with their default overload.
+- Private top-level routes, with their default bridge.
+- Private injectable properties or private setters. Ancestor-private properties are already excluded.
+- Tables with a private constructor, or an inaccessible singleton or companion field.
+- Inaccessible value-class `constructor-impl` and its default.
+
+Private scheduler methods are already rejected by the linker, so they need nothing.
+
+### What changes inside
+
+```kotlin
+// Scheduler jobs. Today: the method is found by its name, as text.
+SchedulerCallAccess.invokeMember(service, "com.example.HiddenService", "hiddenJobs", "()L...;", ...)
+// After: a direct call from a generated helper in the same package.
+(service as HiddenService).hiddenJobs()
+
+// Types. Today, then after.
+Class.forName("com.example.WidgetService")
+WidgetService::class.java
+
+// Tables. Today, then after.
+getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)
+WidgetsTable
+```
+
+| | Part | Reason |
+|---|---|---|
+| Remove | `CallableInvoker`, `ParameterResolver` | Not used in production. Tests use them as a comparison oracle, so they move to test sources. |
+| Remove | `DependencyRequestParser`, `KatalystModuleParametersInjector` | No known use. Confirm first. |
+| Remove | `SchedulerCallAccess` | Replaced by direct calls, unless a proven case still needs it |
+| Shrink | `ExactJvmInvocation`, `LinkedMembers`, table creation | Kept only for truly private members |
+| Replace | Reflection for readiness settings and optional features | Generated code |
+| Stay | Koin, the plan, config binders, events, migrations, the user API | Already work natively |
+| Stay | JAR verification and class preloading | Still useful on the JVM |
+
+Removing public classes is a small breaking change. It needs a changelog line and an API dump.
+
+## Round 1 milestones
+
+Every milestone starts with a test that fails first, and ends with the full JVM suite passing.
+
+### Milestone 1: native boot and generated metadata
+
+- An unmodified production CIO application boots as a binary, with no JARs or classpath present.
+- A tampered or mismatched build input fails the **build**. A binary whose plan was not verified at build
+  time refuses to start with a clear message.
+- The Gradle plugin generates all Katalyst and application metadata. No agent-generated files.
+- `harness/native-smoke` reproduces the spike application: every feature listed in
+  [What the spike proved](#what-the-spike-proved), on PostgreSQL and H2, compared with the same
+  application on the JVM.
+
+### Milestone 2: registry and direct calls
+
+- The registry and package helpers replace by-name lookups, and the JVM uses them too.
+- Existing private, default-argument, value-class and suspend fixtures pass on both targets.
+- An application with 500 services needs **zero** per-service reflective type registrations.
+- Dead code listed above is removed.
+
+### Milestone 3: real application coverage
+
+None of this has been tried natively. It is the largest risk, ranked by how likely it is to break:
+
+1. JSON: generics, sealed and polymorphic types, named companions, objects, enums, contextual serializers,
+   over HTTP **and** WebSocket.
+2. JWT with typed claims, and remote JWKS.
+3. The remaining Exposed column types, custom foreign keys, and DAO entities.
+4. Netty, including its Linux native transport and HTTP/2. Jetty is recorded as supported or not.
+5. PostgreSQL SCRAM and TLS, and custom types. MySQL and MariaDB are recorded as supported or not.
+6. Profiles, external config, `-P:` overrides, Logback XML and appenders, telemetry, the TUI inspector,
+   readiness, and shutdown on SIGTERM.
+
+Also: multi-module applications, fat JARs, test plans, and nested before-commit events.
+
+### Milestone 4: CI and documentation
+
+- A CI job builds and runs the native harness. It fails on any missing registration.
+- `docs/how-to/build-native-image.md`: how to build, the supported engines and drivers, known limits.
+  Marked **experimental**.
+- Changelog entry under Unreleased.
+
+## Round 2: optimization (milestone 5)
+
+Measure first, change one thing at a time, and keep only what helps. Candidates:
+
+- Fold the JVM-only paths out of the image, and trim metadata and resources.
+- Build-time class initialization where it is provably safe. Never for application singletons,
+  credentials, pools, clocks or threads.
+- Plan decoding: at build time instead of run time, if decoding is measurable.
+- PGO, G1 against Serial GC, `-O3`, `-march`, and heap settings.
+- Throughput: find where the ~12% on trivial routes goes.
+- JVM: whether the registry also improves JVM startup.
+
+Gates, measured over at least 30 cold starts plus sustained load, in a Linux container with limited CPU
+and memory, against the JVM **with** its trained AOT cache:
+
+| Check | Pass if |
+|---|---|
+| Start to first database response | At least 30% faster |
+| Idle memory | At least 20% lower |
+| Throughput | No more than 15% below the JVM |
+| JVM users | No more than 3% slower than before this work |
+| A real application | Boots, and its main routes work |
+
+If native misses the gates it stays experimental or is dropped. The registry work can still ship for the JVM.
+
+## Rules
+
+- JVM behaviour and public user API do not change. Any public API removal is listed here and in the changelog.
+- Every fix and feature has a test that was seen failing first and that runs in CI.
+- Native tests use strict missing-registration reporting. A missing entry fails the test; it is never logged
+  and skipped. A feature must not disappear silently.
+- Never publish this branch to the shared `~/.m2` under a released version. Use an isolated local repository.
+- No merge and no release from this branch without the maintainer's decision.
+
+## Progress
+
+| Milestone | State |
+|---|---|
+| 1. Native boot and metadata | In progress |
+| 2. Registry and direct calls | Not started |
+| 3. Real application coverage | Not started |
+| 4. CI and documentation | Not started |
+| 5. Optimization (Round 2) | Not started |
+
+## To resume
+
+1. Check out `exp/graalvm-native` and read this file.
+2. GraalVM: Oracle GraalVM 25.0.4 for macOS arm64 is the version measured.
+3. Continue at the first milestone that is not done, and update the table when one is.
