@@ -18,7 +18,7 @@ class NativeMetadataTest {
 
     @Test
     fun `every registered type and member exists`() {
-        val modules = listOf("di", "config-yaml", "persistence", "telemetry", "starter-core").map { "katalyst-$it" }
+        val modules = listOf("di", "config-yaml", "persistence", "telemetry", "starter-core", "ktor-engine-netty", "ktor-engine-jetty").map { "katalyst-$it" }
         val problems = modules.flatMap { module ->
             val resource = "META-INF/native-image/io.github.darkryh.katalyst/$module/reachability-metadata.json"
             val metadata = Json.parseToJsonElement(checkNotNull(loader.getResource(resource)) { resource }.readText()).jsonObject
@@ -39,11 +39,13 @@ class NativeMetadataTest {
                 method.text("name") to method.jsonObject.getValue("parameterTypes").jsonArray.map { it.jsonPrimitive.content }
             }.filter { (method, parameters) ->
                 val declared = if (method == "<init>") type.declaredConstructors.toList() else type.declaredMethods.filter { it.name == method }
-                declared.none { candidate -> candidate.parameterTypes.map { it.name } == parameters }
+                declared.none { candidate -> candidate.parameterTypes.map { it.typeName } == parameters }
             }.map { (method, parameters) -> "$name.$method$parameters" }
     }
 
     private fun JsonElement.text(key: String) = jsonObject.getValue(key).jsonPrimitive.content
 
-    private fun load(name: String): Class<*>? = runCatching { Class.forName(name, false, loader) }.getOrNull()
+    private fun load(name: String): Class<*>? =
+        if (name.endsWith("[]")) load(name.removeSuffix("[]"))?.arrayType()
+        else Class.forPrimitiveName(name) ?: runCatching { Class.forName(name, false, loader) }.getOrNull()
 }

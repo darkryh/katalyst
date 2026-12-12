@@ -1,0 +1,4 @@
+coverage:
+  profile: profile
+  external: profile
+  external-profile: profile

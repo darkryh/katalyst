@@ -86,6 +86,18 @@ class NativeImageTest {
     }
 
     @Test
+    fun `a dependency excluded from the runtime classpath is not part of the image`() {
+        val fixture = application(extra = """
+            dependencies { implementation(project(":direct")) }
+            configurations.runtimeClasspath { exclude(module = "transitive") }
+        """)
+        fixture.write("settings.gradle.kts", Sources.SETTINGS + "\ninclude(\"direct\", \"transitive\")\n")
+        fixture.write("direct/build.gradle.kts", "plugins { `java-library` }\ndependencies { api(project(\":transitive\")) }")
+        fixture.write("transitive/build.gradle.kts", "plugins { `java-library` }")
+        assertEquals(TaskOutcome.SUCCESS, fixture.build("katalystNative").task(":katalystNative")?.outcome)
+    }
+
+    @Test
     fun `an unlinked image input is not silently removed`() {
         val fixture = application(extra = """
             graalvmNative.binaries.named("main") { classpath.from("extra") }

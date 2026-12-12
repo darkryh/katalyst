@@ -36,7 +36,7 @@ The first supported combination is **CIO + PostgreSQL**. CIO has no HTTPS, so TL
 | **Round 2: optimization** | Milestone 5 | Measured against the gates, on Linux as well as macOS |
 
 One agent implements and validates: Codex `gpt-6.3-astra` for milestone 1, then a single Claude Opus sub-agent
-from milestone 2, because the Codex credits ran out. Claude owns the architecture, reviews each milestone, re-runs the checks independently and commits.
+for milestones 2 and 3, then Codex `gpt-6.3-astra` again from milestone 4. Claude owns the architecture, reviews each milestone, re-runs the checks independently and commits.
 Correctness comes first: Round 1 does not trade it for speed, and speed ideas go to the Round 2 list.
 
 ## What the spike proved
@@ -184,15 +184,32 @@ Also: multi-module applications, fat JARs, test plans, and nested before-commit 
 
 ## Round 2: optimization (milestone 5)
 
-Measure first, change one thing at a time, and keep only what helps. Candidates:
+The goal is **density**: more total traffic per server by running more instances in the same memory, accepting
+somewhat less traffic per instance. Reviewed with Codex on 2026-12-12: native and the registry stay, but request-time
+work matters more than the remaining startup work. Measure first, change one thing at a time, and drop what gains less
+than 3%. The order:
 
-- Fold the JVM-only paths out of the image, and trim metadata and resources.
-- Build-time class initialization where it is provably safe. Never for application singletons,
-  credentials, pools, clocks or threads.
-- Plan decoding: at build time instead of run time, if decoding is measurable.
-- PGO, G1 against Serial GC, `-O3`, `-march`, and heap settings.
-- Throughput: find where the ~12% on trivial routes goes.
-- JVM: whether the registry also improves JVM startup.
+1. **Fair benchmark on Linux**, with fixed CPU and memory: default JVM, JVM tuned for low memory (small heap, SerialGC,
+   compact object headers, trained AOT cache) and native. Measure total requests per second, p99, errors and memory, one
+   against one and as many instances as fit, with the same total number of database connections. Use a database route
+   whose cost does not grow with the data (`/smoke` and `/rich` do).
+2. **Connections and threads per host.** The defaults are 10 connections and at least 64 JDBC threads per instance.
+3. **Lighter transactions.** Each root transaction creates up to two random UUIDs, takes the global locks of
+   `activeAttempts` and `TransactionTelemetry`, builds adapter reports and prepares event state even without events.
+   Semantics must not change.
+4. **PostgreSQL startup and redundant SQL.** Time each phase: pool, migration lock, migrations, schema check, first
+   request. `CrudRepository.save` reloads after each update; try `UPDATE ... RETURNING`.
+5. **JSON and HTTP.** Profile raw bytes, serialization, content negotiation, injection and telemetry separately.
+
+Then, for native only: PGO, G1 against Serial GC, `-O3`, `-march`, heap settings, trimming, and decoding the plan at build
+time if decoding is measurable. Build-time class initialization only where it is provably safe, never for application
+singletons, credentials, pools, clocks or threads.
+
+Rejected: replacing Koin, and a snapshot of the built container in the image. Both are risky for a few milliseconds.
+
+A first rough probe on macOS (small application, two runs, busy machine) gave this memory after load: JVM default 400 to
+450 MB, JVM with `-Xmx48m`, SerialGC, compact headers and C1 only about 155 MB, native about 95 MB, native with
+`-Xmx64m` about 75 MB. The earlier comparison above had no JVM heap limit, so it overstates the gain.
 
 Gates, measured over at least 30 cold starts plus sustained load, in a Linux container with limited CPU
 and memory, against the JVM **with** its trained AOT cache:
@@ -223,11 +240,45 @@ If native misses the gates it stays experimental or is dropped. The registry wor
 - **PostgreSQL startup varies (open, milestone 5).** Native took 268 to 940 ms to the first PostgreSQL response on macOS
   with Docker, against a steady 55 ms on H2. The latest pair was 1,002 ms on the JVM and 849 ms native, which misses the
   30% gate. Find where the time goes, on Linux, before claiming any startup gain with a real database.
-- **Value classes with defaults in configuration (open, milestone 3).** `ConfigBinders` looks for
-  `constructor-impl$default` with a trailing `Object`. The compiler emits `DefaultConstructorMarker`, so the binder falls
-  back to reflection. Components had the same bug, fixed in milestone 2.
+- **Value classes with defaults in configuration (fixed, milestone 3).** This was a failed build, on every target, and not a
+  fallback to reflection as first written here.
+- **What Katalyst now registers for libraries (milestone 3).** The Gradle plugin reads the whole linked classpath and
+  generates exact entries for `@Serializable` types (also generic ones and named companions), Exposed column types and DAO
+  entities, Netty channel handlers, and the classes and properties that the packaged Logback XML names. Fixed entries
+  that no scan can find are shipped by the module that needs them: Netty and Jetty engines, persistence (PostgreSQL arrays
+  of up to three dimensions), DI and the web starter (`http` and `https` URLs, for remote keys).
+- **Strict images reject some shared metadata (milestone 3).** `--exact-reachability-metadata` on GraalVM 25.0.4 stops with
+  "Bulk queries can only be set with 'name'" when a conditional entry names a constructor or method that does not exist. The
+  shared metadata for JNA, protobuf 2.5 and Jetty has such entries on JDK 25. Ordinary images accept them. A strict
+  build must exclude those modules through `metadataRepository.excludedModules`.
+- **Coverage (milestone 3).** `harness/native-coverage` runs 21 native checks on Netty (strict) and on Jetty (an ordinary image
+  with the official metadata) on macOS arm64. The strict Netty image was also built and checked by hand in a Linux arm64
+  container, with epoll, HTTP/2, PostgreSQL and MySQL. Image: 134 MB, 3 to 4 minutes and up to 9 GB of RAM on macOS; 11 minutes with a
+  5 GB heap in the container.
+- **Strict images and external files.** Logback looks for an external file on the class path first. A strict image stops
+  there, because no entry can name a path chosen at run time. An ordinary image continues and reads the file.
+- **Strict images with H2 (open).** The large coverage application with H2 on its class path stops the strict build with a
+  compiler error ("unpublished allocations" in `MathUtils.generateAlternativeSeed`). It builds without the flag, and
+  the small native-smoke application builds with it. Report it to GraalVM.
+
 - **Density benchmark (milestone 5).** Besides one against one, compare one JVM instance with as many native instances
   as fit in the same memory and CPU, with the same total number of database connections.
+
+### For the user guide (milestone 4)
+
+- Apply `org.graalvm.buildtools.native` and run `nativeCompile`. A dependency excluded from `runtimeClasspath` is left out of
+  the image too. With `katalyst-starter-observability` the build needs the `google()` repository, as on the JVM.
+- Engines: CIO, Netty (HTTP/2, TLS, and the optional epoll and kqueue transports) and Jetty work. Databases:
+  PostgreSQL, MySQL, MariaDB and H2 work.
+- Logback: the packaged `logback.xml` is read at build time. It can still use variables and properties. An external
+  file (`-Dlogback.configurationFile=...`) works with the classes that the packaged configuration names. Logback reports
+  any other class and skips it. `<if>` conditions need Janino, which compiles code at run time (not tried).
+- Locales: see above, `-H:IncludeLocales`.
+- PostgreSQL arrays with more than three dimensions, and classes added to the driver with `addDataType` or `datatype.*`,
+  need an entry of the user's own.
+- Application code that calls reflection itself needs its own `reachability-metadata.json`, as in any native image.
+- Not native limits, but easy to meet here: a DAO entity class must not be private, and Katalyst's WebSocket options have
+  no content converter, so `sendSerialized` does not work on the JVM either.
 
 ## Rules
 
@@ -243,8 +294,8 @@ If native misses the gates it stays experimental or is dropped. The registry wor
 | Milestone | State |
 |---|---|
 | 1. Native boot and metadata | Complete on macOS arm64, GraalVM 25.0.4, CIO with PostgreSQL and H2 |
-| 2. Registry and direct calls | Complete and reviewed on macOS arm64. 3,261 tests on three databases, all engines, 9 of 9 deliberate breaks caught |
-| 3. Real application coverage | Not started |
+| 2. Registry and direct calls | Complete and reviewed on macOS arm64. Over 3,100 tests on three databases, all engines, 9 of 9 deliberate breaks caught |
+| 3. Real application coverage | Complete and reviewed on macOS arm64: 3,159 tests, 21 native checks each on Netty (strict) and Jetty (ordinary). Linux arm64 checked once by hand |
 | 4. CI and documentation | Not started |
 | 5. Optimization (Round 2) | Not started |
 

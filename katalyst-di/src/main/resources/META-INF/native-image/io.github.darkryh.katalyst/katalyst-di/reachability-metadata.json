@@ -1,7 +1,9 @@
 {
   "resources": [
     { "glob": "META-INF/katalyst/boot-plan.bin" },
-    { "glob": "META-INF/katalyst/native.stamp" }
+    { "glob": "META-INF/katalyst/native.stamp" },
+    { "condition": { "typeReached": "java.net.InetAddress" },
+      "glob": "META-INF/services/java.net.spi.InetAddressResolverProvider" }
   ],
   "reflection": [
     { "type": "io.github.darkryh.katalyst.telemetry.TelemetryFeature", "fields": [{ "name": "INSTANCE" }] },

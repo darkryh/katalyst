@@ -39,16 +39,17 @@ object NativeMetadata {
                 val reflection = NativeReflection(files)
                 reflection.plan(plan)
                 cache.mkdirs()
-                for ((entry, hash) in hashes) {
-                    val index = cache.resolve("v1-$javaVersion-${HexFormat.of().formatHex(hash)}")
+                reflection.libraries(hashes.flatMap { (entry, hash) ->
+                    val index = cache.resolve("v2-$javaVersion-${HexFormat.of().formatHex(hash)}")
                     if (!index.isFile) {
-                        val names = serializableNames(entry, javaVersion)
+                        val facts = nativeIndex(entry, javaVersion)
                         val pending = cache.resolve("scan.tmp")
-                        pending.writeText(names.joinToString("\n"))
+                        pending.writeText(facts.joinToString("\n"))
                         Files.move(pending.toPath(), index.toPath(), StandardCopyOption.REPLACE_EXISTING)
                     }
-                    index.readLines().forEach(reflection::serializer)
-                }
+                    index.readLines()
+                })
+                LogbackReflection(files, reflection, loader::getResourceAsStream).register()
                 reflection.json()
             }
             val metadata = output.resolve("META-INF/native-image/$coordinates/reachability-metadata.json")

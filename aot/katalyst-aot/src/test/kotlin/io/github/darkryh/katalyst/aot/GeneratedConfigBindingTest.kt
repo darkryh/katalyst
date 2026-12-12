@@ -28,6 +28,7 @@ class GeneratedConfigBindingTest {
         TypedConfig::class.java, OptionalConfig::class.java, ValidatedConfig::class.java, KeyedConfig::class.java,
         Class.forName("io.github.darkryh.katalyst.aot.configfixtures.InternalConfig"), KeyOnlyConfig::class.java,
         ManyOptional::class.java, KebabProbe::class.java, GoodBinding::class.java, ThrowingBinding::class.java, BothBinding::class.java,
+        LimitConfig::class.java,
     )
 
     private val reflective = mapOf(
@@ -129,6 +130,7 @@ class GeneratedConfigBindingTest {
     fun `every fixture the linker accepts is bound like ConfigBinder in every scenario`() = linked { linked ->
         assertEquals(direct.toSet(), linked.indexes.keys, "unexpected fallbacks: ${linked.fallbacks}")
         for ((scenario, values) in scenarios) for ((type, index) in linked.indexes) {
+            if (type == LimitConfig::class.java) continue // Kotlin reflection cannot use a value class default.
             val expected = RecordingProvider(values)
             val actual = RecordingProvider(values)
             val reference = describe { reflectively(type, expected) }
@@ -146,6 +148,16 @@ class GeneratedConfigBindingTest {
         val index = linked.indexes.getValue(ManyOptional::class.java)
         val bound = linked.binders.bind(index, RecordingProvider(mapOf("m.p31" to 1, "m.p33" to "set"))) as ManyOptional
         assertEquals(listOf(0, 15, 1, 32, "set"), listOf(bound.p00, bound.p15, bound.p31, bound.p32, bound.p33))
+    }
+
+    @Test
+    fun `a value class with a default is bound`() = linked { linked ->
+        val index = linked.indexes.getValue(LimitConfig::class.java)
+        assertEquals(LimitConfig(5), linked.binders.bind(index, RecordingProvider(emptyMap())))
+        assertEquals(LimitConfig(9), linked.binders.bind(index, RecordingProvider(mapOf("limit.max" to "9"))))
+        assertEquals("Invalid configuration LimitConfig: max must be positive", assertFailsWith<Exception> {
+            linked.binders.bind(index, RecordingProvider(mapOf("limit.max" to 0)))
+        }.message)
     }
 
     @Test

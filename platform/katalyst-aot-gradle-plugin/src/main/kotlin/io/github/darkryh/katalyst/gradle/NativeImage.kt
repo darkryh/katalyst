@@ -26,6 +26,10 @@ internal fun wireNativeImage(target: Project, javaVersion: Provider<Int>) {
     // The official plugin resolves a self dependency. In particular with file dependencies this
     // can put the application jar last. Keep all image inputs but honor the linked launch order.
     val original = binary.classpath.from.toList()
+    // The image configuration copies the declared dependencies, but not the exclusions, of the runtime classpath.
+    target.configurations.named("nativeImageClasspath") {
+        it.extendsFrom(target.configurations.getByName("runtimeClasspath"))
+    }
     binary.classpath.setFrom(target.tasks.named("jar"), target.configurations.named("runtimeClasspath"), original, output)
     val inputs = binary.classpath.minus(target.files(output))
     val generate = target.tasks.register("katalystNative", NativeMetadataTask::class.java) {

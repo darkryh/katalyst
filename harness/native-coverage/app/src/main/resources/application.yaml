@@ -1,0 +1,43 @@
+ktor:
+  deployment:
+    host: 127.0.0.1
+    port: ${SERVER_PORT:8098}
+    sslPort: ${SERVER_SSL_PORT}
+    shutdownGracePeriod: 3000
+    shutdownTimeout: 5000
+    connectionGroupSize: 2
+    workerGroupSize: 4
+    callGroupSize: 8
+    maxInitialLineLength: 4096
+    maxHeaderSize: 8192
+    maxChunkSize: 8192
+    connectionIdleTimeoutMs: 180000
+    enableHttp2: true
+    enableH2c: true
+  security:
+    ssl:
+      keyStore: ${KEY_STORE}
+      keyAlias: coverage
+      keyStorePassword: coverage
+      privateKeyPassword: coverage
+
+database:
+  url: ${DB_URL}
+  driver: ${DB_DRIVER}
+  username: ${DB_USERNAME}
+  password: ${DB_PASSWORD:}
+
+jwt:
+  secret: coverage-secret-coverage-secret-32
+  issuer: coverage
+  jwks: ${JWKS_URL}
+
+# Each value names the source that must win.
+coverage:
+  packaged: packaged
+  profile: packaged
+  external: packaged
+  external-profile: packaged
+  command-line: packaged
+  variable: ${COVERAGE_VARIABLE:default}
+  tags: [packaged]

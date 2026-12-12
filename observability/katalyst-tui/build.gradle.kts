@@ -117,7 +117,10 @@ dependencies {
     // NativeMetadataTest reads the metadata of these modules and loads the types it names.
     testRuntimeOnly(projects.katalystTelemetry)
     testRuntimeOnly(projects.katalystStarterCore)
+    testRuntimeOnly(projects.katalystKtorEngineNetty)
+    testRuntimeOnly(projects.katalystKtorEngineJetty)
     testRuntimeOnly(libs.h2)
+    testRuntimeOnly(libs.postgresql)
 }
 
 tasks.withType<Test>().configureEach {

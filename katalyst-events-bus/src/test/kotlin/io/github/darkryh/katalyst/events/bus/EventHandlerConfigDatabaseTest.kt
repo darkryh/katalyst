@@ -99,10 +99,11 @@ abstract class EventHandlerConfigDatabaseTest(private val dialect: TestDialect?)
     fun `tolerated timeout rolls back its writes and deduplicates only within the transaction`() = withDatabase {
         val event = ConfigEvent("duplicate")
         var attempts = 0
-        bus.configureHandlers(config(timeoutMs = 100))
+        // The limit also counts real time, so it leaves room for slow SQL. The delay is virtual.
+        bus.configureHandlers(config(timeoutMs = 5_000))
         bus.register(ConfigHandler {
             write(2)
-            if (++attempts == 1) delay(200)
+            if (++attempts == 1) delay(10_000)
         })
         bus.register(ConfigHandler { if (attempts == 1) write(3) })
 

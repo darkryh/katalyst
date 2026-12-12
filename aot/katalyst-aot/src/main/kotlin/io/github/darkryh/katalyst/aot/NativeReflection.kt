@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.aot
 
+import io.github.darkryh.katalyst.aot.spi.KotlinFacts
 import io.github.darkryh.katalyst.discovery.model.MemberSection
 import io.github.darkryh.katalyst.discovery.model.PlanComponent
 import io.github.darkryh.katalyst.discovery.model.PlanData
@@ -14,37 +15,66 @@ import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import java.io.File
+import kotlin.metadata.KmClass
+import kotlin.metadata.isDelegated
+import kotlin.metadata.isSecondary
+import kotlin.metadata.isVar
+import kotlin.metadata.jvm.JvmMethodSignature
+import kotlin.metadata.jvm.KotlinClassMetadata
+import kotlin.metadata.jvm.fieldSignature
+import kotlin.metadata.jvm.getterSignature
+import kotlin.metadata.jvm.setterSignature
+import kotlin.metadata.jvm.signature
 
-/** Only retain annotation hits. Never keep a class tree for every class in a dependency. */
-internal fun serializableNames(entry: File, javaVersion: Int): List<String> =
+/**
+ * Facts from one classpath entry that decide what its libraries reflect on. One line per fact, so that they can be cached.
+ * A name alone is a `@Serializable` class. A name and a parent is a class hierarchy edge.
+ */
+internal fun nativeIndex(entry: File, javaVersion: Int): List<String> =
     ClassFiles(emptyList(), listOf(entry), javaVersion).use { files ->
-        files.names(entry) { true }.filter { name ->
+        files.names(entry) { true }.flatMap { name ->
+            val reader = ClassReader(checkNotNull(files.bytes(name)))
             var annotated = false
-            ClassReader(checkNotNull(files.bytes(name))).accept(object : ClassVisitor(Opcodes.ASM9) {
+            reader.accept(object : ClassVisitor(Opcodes.ASM9) {
                 override fun visitAnnotation(descriptor: String, visible: Boolean): Nothing? {
                     if (descriptor == SERIALIZABLE) annotated = true
                     return null
                 }
             }, ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
-            annotated
+            val parent = reader.interfaces.firstOrNull { it.binaryName() in ROOTS }
+                ?: reader.superName?.takeUnless { it.startsWith("java/") || it.startsWith("kotlin/") }
+            listOfNotNull(name.takeIf { annotated }, parent?.let { "$name ${it.binaryName()}" })
         }.toList()
     }
 
 private const val SERIALIZABLE = "Lkotlinx/serialization/Serializable;"
+private const val COLUMN_TYPE = "org.jetbrains.exposed.v1.core.IColumnType"
+private const val ENTITY = "org.jetbrains.exposed.v1.dao.Entity"
+private const val ENTITY_CLASS = "org.jetbrains.exposed.v1.dao.EntityClass"
+private const val CHANNEL_HANDLER = "io.netty.channel.ChannelHandler"
+
+/** The interfaces that start a hierarchy of interest. Other interfaces are not indexed. */
+private val ROOTS = setOf(COLUMN_TYPE, CHANNEL_HANDLER, "io.netty.channel.ChannelInboundHandler", "io.netty.channel.ChannelOutboundHandler")
 private const val LOADER = "io.github.darkryh.katalyst.di.aot.LoadedPlan"
 
 internal class NativeReflection(private val files: ClassFiles) {
-    private class Access {
+    class Access {
         val fields = sortedSetOf<String>()
         val methods = linkedSetOf<Pair<String, List<String>>>()
     }
 
     private val types = linkedMapOf<Pair<String, String>, Access>()
-    private fun type(name: String, condition: String = LOADER): Access =
+    private val resources = linkedSetOf<Pair<String, String>>()
+
+    fun type(name: String, condition: String = LOADER): Access =
         types.getOrPut(condition to name) { Access() }
 
-    private fun method(owner: String, name: String, descriptor: String) {
-        type(owner).methods += name to Type.getArgumentTypes(descriptor).map { it.className }
+    fun resource(path: String, condition: String) {
+        resources += condition to path
+    }
+
+    fun method(owner: String, name: String, descriptor: String, condition: String = LOADER) {
+        type(owner, condition).methods += name to Type.getArgumentTypes(descriptor).map { it.className }
     }
 
     /** Registers what stays reflective. Generated code names everything else directly, so it needs no metadata. */
@@ -111,19 +141,85 @@ internal class NativeReflection(private val files: ClassFiles) {
         }
     }
 
-    fun serializer(name: String) {
+    /** Registers what kotlinx.serialization, Exposed and Netty look up in the classes of the [index]. */
+    fun libraries(index: List<String>) {
+        val (edges, serializable) = index.partition { ' ' in it }
+        serializable.forEach(::serializer)
+        val children = edges.groupBy({ it.substringAfter(' ') }, { it.substringBefore(' ') })
+        fun descendants(root: String) = generateSequence(listOf(root)) { level ->
+            level.flatMap { children[it].orEmpty() }.ifEmpty { null }
+        }.flatten().drop(1).distinct().toList()
+        descendants(COLUMN_TYPE).forEach(::columnType)
+        val entities = descendants(ENTITY)
+        // Kotlin also looks at the fields of the base class when it lists the properties of an entity.
+        if (entities.isNotEmpty()) type(ENTITY, ENTITY_CLASS)
+        entities.forEach(::entity)
+        // Netty looks for a skip annotation on the event methods of each handler. Its own metadata for this has no effect
+        // in an image built with exact metadata.
+        descendants(CHANNEL_HANDLER).forEach { type(it, it) }
+    }
+
+    private fun serializer(name: String) {
         val node = files.facts(name) ?: return
         if (node.visibleAnnotations.orEmpty().none { it.desc == SERIALIZABLE }) return
-        val companion = node.fields.firstOrNull { it.name == "Companion" }
+        val companion = kotlin(name)?.companionObject?.let { field -> node.fields.firstOrNull { it.name == field } }
         val owner = companion?.let { Type.getType(it.desc).className } ?: name
-        val methods = files.facts(owner)?.methods.orEmpty()
-        if (methods.none { it.name == "serializer" && it.desc == "()Lkotlinx/serialization/KSerializer;" }) return
+        // One overload without parameters, or one that takes the serializer of every type argument.
+        val serializers = files.facts(owner)?.methods.orEmpty().filter {
+            it.name == "serializer" && Type.getReturnType(it.desc).className == "kotlinx.serialization.KSerializer"
+        }
+        if (serializers.isEmpty()) return
         val condition = "kotlinx.serialization.internal.PlatformKt"
-        val access = type(name, condition)
-        access.fields += "Companion"
-        if (companion == null) access.fields += "INSTANCE"
-        type(owner, condition).methods += "serializer" to emptyList<String>()
+        // The lookup always tries the default companion name first.
+        type(name, condition).fields += listOf("Companion", companion?.name ?: "INSTANCE")
+        serializers.forEach { serializer ->
+            method(owner, serializer.name, serializer.desc, condition)
+        }
     }
+
+    /**
+     * Exposed copies the column type of every foreign key: it reads each mutable property and each property named like
+     * a constructor parameter, also inherited ones, and calls the primary constructor.
+     */
+    private fun columnType(name: String) {
+        val kotlin = kotlin(name) ?: return
+        // Kotlin looks for an inherited member in the class itself first, so that query must be possible for each type.
+        type(name, name)
+        val constructor = kotlin.constructors.firstOrNull { !it.isSecondary }
+        if (files.facts(name)!!.access and Opcodes.ACC_ABSTRACT == 0) {
+            constructor?.signature?.let { member(name, it) }
+        }
+        val parameters = constructor?.valueParameters.orEmpty().map { it.name }
+        for (owner in listOf(name) + files.ancestors(name)) {
+            for (property in kotlin(owner)?.properties.orEmpty()) {
+                if (!property.isVar && property.name !in parameters) continue
+                property.getterSignature?.let { accessor(owner, it) }
+                property.setterSignature?.let { accessor(owner, it) }
+            }
+        }
+    }
+
+    /** Exposed calls the primary constructor of an entity, and reads the property delegates when it loads relations. */
+    private fun entity(name: String) {
+        val kotlin = kotlin(name) ?: return
+        kotlin.constructors.firstOrNull { !it.isSecondary }?.signature?.let { member(name, it, ENTITY_CLASS) }
+        for (property in kotlin.properties.filter { it.isDelegated }) {
+            property.fieldSignature?.let { type(name, ENTITY_CLASS).fields += it.name }
+        }
+    }
+
+    private fun kotlin(name: String): KmClass? =
+        files.facts(name)?.let { (KotlinFacts.readMetadata(it) as? KotlinClassMetadata.Class)?.kmClass }
+
+    private fun accessor(owner: String, signature: JvmMethodSignature) {
+        val method = files.facts(owner)!!.methods.firstOrNull { it.name == signature.name && it.desc == signature.descriptor }
+        // Kotlin refuses to read a private property, so Exposed cannot copy such a type on the JVM either.
+        val unused = Opcodes.ACC_PRIVATE or Opcodes.ACC_ABSTRACT
+        if (method != null && method.access and unused == 0) member(owner, signature)
+    }
+
+    private fun member(owner: String, signature: JvmMethodSignature, condition: String = owner) =
+        method(owner, signature.name, signature.descriptor, condition)
 
     fun json(): String = buildJsonObject {
         put("reflection", JsonArray(types.map { (key, access) ->
@@ -139,6 +235,12 @@ internal class NativeReflection(private val files: ClassFiles) {
                         put("parameterTypes", JsonArray(args.map(::JsonPrimitive)))
                     }
                 }))
+            }
+        }))
+        if (resources.isNotEmpty()) put("resources", JsonArray(resources.map { (condition, path) ->
+            buildJsonObject {
+                put("condition", buildJsonObject { put("typeReached", condition) })
+                put("glob", path)
             }
         }))
     }.toString()

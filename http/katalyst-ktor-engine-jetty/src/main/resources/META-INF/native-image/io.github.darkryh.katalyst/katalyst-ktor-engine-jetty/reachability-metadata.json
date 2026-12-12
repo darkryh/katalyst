@@ -1,0 +1,9 @@
+{
+  "resources": [
+    { "condition": { "typeReached": "org.eclipse.jetty.util.security.Credential" },
+      "glob": "META-INF/services/org.eclipse.jetty.util.security.CredentialProvider" }
+  ],
+  "reflection": [
+    { "condition": { "typeReached": "org.eclipse.jetty.util.ssl.SslContextFactory" }, "type": "org.eclipse.jetty.util.ssl.SslContextFactory$Server" }
+  ]
+}

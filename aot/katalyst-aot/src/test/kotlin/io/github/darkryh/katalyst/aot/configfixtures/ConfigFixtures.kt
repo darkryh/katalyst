@@ -76,6 +76,14 @@ class KebabProbe(
     val abTest: String = "", val x1Y2: String = "", val oAuthURL: String = "", val aB: String = "", val HTTPServer: String = "",
 )
 
+@JvmInline
+@ConfigPrefix("limit")
+value class LimitConfig(val max: Int = 5) {
+    init {
+        require(max > 0) { "max must be positive" }
+    }
+}
+
 class GoodBinding(provider: ConfigProvider) : ConfigBinding {
     val value: String = provider.getString("good.value", "fallback")
     val count: Int = provider.getInt("good.count", 3)

@@ -114,20 +114,21 @@ abstract class SideEffectConfigDatabaseTest(private val dialect: TestDialect?) {
     @Test
     fun `tolerated timeout is per side effect attempt and rolls back failed writes`() = withDatabase {
         var attempts = 0
-        val config = SideEffectConfig("slow", timeoutMs = 100, failOnHandlerError = false, maxRetries = 2, retryDelayMs = 0)
+        // The limit also counts real time, so it leaves room for slow SQL. The delay is virtual.
+        val config = SideEffectConfig("slow", timeoutMs = 5_000, failOnHandlerError = false, maxRetries = 2, retryDelayMs = 0)
         effect("slow", config) {
             if (++attempts == 1) {
                 write(2)
-                delay(200)
+                delay(10_000)
                 error("Timed out attempt continued")
             }
             write(3)
-            delay(70)
+            delay(3_500)
             SideEffectResult.Success()
         }
         effect("exhausted", config.copy(sideEffectId = "exhausted", maxRetries = 1)) {
             write(5)
-            delay(200)
+            delay(10_000)
             SideEffectResult.Success()
         }
         effect("later") {
