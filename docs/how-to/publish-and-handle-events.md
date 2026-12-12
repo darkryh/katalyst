@@ -1,9 +1,9 @@
 # Publish and handle events
 
 Katalyst includes an in-process event bus for decoupling parts of your application. A
-service publishes a domain event; one or more handlers react to it asynchronously. When you
-publish inside a transaction, delivery is deferred until the transaction commits — so
-handlers never react to changes that get rolled back.
+service publishes a domain event; one or more handlers react to it. When you publish inside a
+transaction, the event is held until your block finishes. By default its handlers then run just
+before the commit, so the change and the reactions to it succeed or fail together.
 
 ## Enable events
 
@@ -55,7 +55,40 @@ class AuthService(
 ```
 
 Because the publish happens inside `transactionManager.transaction { … }`, the event is held
-until commit. If the transaction rolls back, the event is never delivered.
+until the block completes. If the block throws, the event is discarded and no handler runs.
+
+## Choose when handlers run
+
+| Mode | Handlers run | A handler that throws |
+|------|--------------|-----------------------|
+| `SYNC_BEFORE_COMMIT` (default) | Before the commit, one after another, inside the transaction | Rolls the transaction back |
+| `ASYNC_AFTER_COMMIT` | After the commit, in parallel | Is logged; the committed change stays |
+
+Keep the default for database work that belongs to the same change. Use `ASYNC_AFTER_COMMIT` for
+anything a rollback cannot undo, such as sending an email or calling another service. A
+before-commit handler has already run if a later handler, or the commit itself, fails.
+
+Set the mode per event type on `ApplicationEventBus`, for example from a component:
+
+```kotlin
+import io.github.darkryh.katalyst.core.component.Component
+import io.github.darkryh.katalyst.events.bus.ApplicationEventBus
+import io.github.darkryh.katalyst.events.bus.EventHandlerConfig
+import io.github.darkryh.katalyst.events.bus.EventHandlingMode
+
+class EventModes(eventBus: ApplicationEventBus) : Component {
+    init {
+        eventBus.configureHandlers(
+            EventHandlerConfig(
+                eventType = UserRegisteredEvent::class.qualifiedName!!,
+                handlingMode = EventHandlingMode.ASYNC_AFTER_COMMIT,
+            )
+        )
+    }
+}
+```
+
+The mode applies to the exact event class, not to its subtypes.
 
 ## Handle an event
 
@@ -77,9 +110,10 @@ class UserRegistrationHandler(
 ```
 
 Handlers are discovered under your scanned packages and registered automatically. Several
-handlers can listen to the same event; they run asynchronously and in parallel. A handler
-that throws is logged, not propagated — so one failure does not stop the others. Make
-handlers **idempotent**, since the same event may be retried.
+handlers can listen to the same event, and one that throws does not stop the others. Once all have
+run, a failure is reported as an `EventPublishingException`: it rolls the transaction back in the
+default mode, is logged in `ASYNC_AFTER_COMMIT`, and reaches the caller when you publish outside a
+transaction. Make handlers **idempotent**, since a retried transaction publishes its events again.
 
 ## Observe events as a stream
 

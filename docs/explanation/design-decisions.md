@@ -85,15 +85,17 @@ slightly heavier bootstrap; in return, "it started" means "it is wired correctly
 
 ## Transaction-aware events by default
 
-Events published inside a transaction are delivered only on commit. This is not optional
+Events published inside a transaction are held until its block completes. This is not optional
 behavior bolted on — it is how the event bus integrates with the transaction manager through a
 transaction adapter.
 
 The reason is correctness. The most common event bug is a handler reacting to a change that
 later rolls back: a welcome email for a registration that failed, a downstream update for a
-charge that was reversed. By deferring delivery to commit, Katalyst removes that whole failure
-mode. The cost is that handlers run slightly later (after commit) and must be idempotent,
-since the same event may be retried — both reasonable expectations for event-driven code.
+charge that was reversed. Katalyst offers two answers. By default, handlers run just before the
+commit and share the transaction, so a failing handler rolls everything back. For effects the
+database cannot undo, such as that email, set the event type to `ASYNC_AFTER_COMMIT`: its handlers
+run only once the change is durable, and their failures are logged. In both modes handlers should be
+idempotent, since a retried transaction publishes its events again.
 
 ## See also
 
