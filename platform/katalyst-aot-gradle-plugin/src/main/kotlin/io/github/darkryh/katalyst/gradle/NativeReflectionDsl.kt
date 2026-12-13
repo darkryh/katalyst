@@ -16,10 +16,10 @@ annotation class NativeReflectionDsl
 class ClassSelector internal constructor(internal val kind: Selector, internal val names: Provider<List<String>>)
 
 /** Functions selected by annotation, name or receiver. */
-class FunctionSelector internal constructor(internal val rule: Provider<NativeRule>)
+class FunctionSelector internal constructor(internal val rules: Provider<List<NativeRule>>)
 
 /** Fields selected by annotation or name. */
-class FieldSelector internal constructor(internal val rule: Provider<NativeRule>)
+class FieldSelector internal constructor(internal val rules: Provider<List<NativeRule>>)
 
 /** Extra access for the entire graph rooted at one models call. */
 @NativeReflectionDsl
@@ -73,10 +73,10 @@ abstract class NativeReflectionRules @Inject constructor(private val objects: Ob
     /** Classes directly bearing the supplied annotation. */
     fun annotatedWith(name: Provider<String>) = select(Selector.ANNOTATED, listOf(name))
 
-    private fun annotated(access: Access, name: Provider<String>, on: ClassSelector?): Provider<NativeRule> {
-        if (on == null) return name.map { NativeRule(access, null, emptyList(), it) }
+    private fun annotated(access: Access, name: Provider<String>, on: ClassSelector?): Provider<List<NativeRule>> {
+        if (on == null) return name.map { listOf(NativeRule(access, null, emptyList(), it)) }
         val kind = on.kind
-        return name.zip(on.names) { annotation, names -> NativeRule(access, kind, names, annotation) }
+        return name.zip(on.names) { annotation, names -> listOf(NativeRule(access, kind, names, annotation)) }
     }
 
     /** Functions directly bearing the annotation. */
@@ -91,19 +91,22 @@ abstract class NativeReflectionRules @Inject constructor(private val objects: Ob
     /** Public functions including inherited declarations. */
     fun publicFunctionsOf(on: ClassSelector): FunctionSelector {
         val kind = on.kind
-        return FunctionSelector(on.names.map { NativeRule(Access.CALLABLE, kind, it) })
+        return FunctionSelector(on.names.map { listOf(NativeRule(Access.CALLABLE, kind, it)) })
     }
 
-    private fun named(access: Access, name: String, on: ClassSelector): Provider<NativeRule> {
+    /** One rule for each name, so a name that matches nothing fails the build on its own. */
+    private fun named(access: Access, names: Array<out String>, on: ClassSelector): Provider<List<NativeRule>> {
+        require(names.isNotEmpty()) { "Select members by at least one name" }
         val kind = on.kind
-        return on.names.map { NativeRule(access, kind, it, member = name) }
+        val members = names.toList()
+        return on.names.map { types -> members.map { NativeRule(access, kind, types, member = it) } }
     }
 
-    /** Functions with this exact name and any visibility, such as lifecycle callbacks that a library looks up. */
-    fun functionsNamed(name: String, on: ClassSelector) = FunctionSelector(named(Access.CALLABLE, name, on))
+    /** Functions with one of these exact names and any visibility, such as lifecycle callbacks that a library looks up. */
+    fun functionsNamed(vararg names: String, on: ClassSelector) = FunctionSelector(named(Access.CALLABLE, names, on))
 
-    /** Declared fields with this exact name, static ones included, such as a factory that a library looks up. */
-    fun fieldsNamed(name: String, on: ClassSelector) = FieldSelector(named(Access.FIELDS, name, on))
+    /** Declared fields with one of these exact names, static ones included, such as a factory that a library looks up. */
+    fun fieldsNamed(vararg names: String, on: ClassSelector) = FieldSelector(named(Access.FIELDS, names, on))
 
     /** Fields directly bearing the annotation. */
     fun fieldsAnnotatedWith(name: String) = fieldsAnnotatedWith(literal(name))
@@ -119,12 +122,12 @@ abstract class NativeReflectionRules @Inject constructor(private val objects: Ob
      * with default arguments and the annotations that describe them.
      */
     fun callable(vararg selectors: FunctionSelector) {
-        selectors.forEach { rules.add(it.rule) }
+        selectors.forEach { rules.addAll(it.rules) }
     }
 
     /** Single fields that a library reads or writes. Their types are not followed. */
     fun fields(vararg selectors: FieldSelector) {
-        selectors.forEach { rules.add(it.rule) }
+        selectors.forEach { rules.addAll(it.rules) }
     }
 
     /** Classes that a library only creates. Nothing else is registered, and no other type is followed. */

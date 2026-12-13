@@ -49,8 +49,16 @@ katalyst {
             models(classes("com.example.libraries.Route", "com.example.libraries.Board")) { fields() }
             // MaxMind
             models(classes("com.maxmind.geoip2.model.CityResponse", "com.maxmind.db.Metadata"))
-            // Caffeine picks one of its generated caches from the builder's options
-            fields(fieldsNamed("FACTORY", on = packages("com.github.benmanes.caffeine.cache")))
+            // Caffeine picks generated cache and entry classes from the builder's options
+            val caffeine = packages("com.github.benmanes.caffeine.cache")
+            fields(
+                fieldsNamed(
+                    "FACTORY", "maximum", "weightedSize",
+                    "expiresAfterAccessNanos", "expiresAfterWriteNanos", "refreshAfterWriteNanos",
+                    on = caffeine,
+                ),
+            )
+            constructors(subtypesOf("com.github.benmanes.caffeine.cache.NodeFactory"))
             // Firebase
             fields(fieldsAnnotatedWith("com.google.api.client.util.Key"))
             constructors(packages("com.google.firebase.internal", "com.google.firebase.messaging.internal"))

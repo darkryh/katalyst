@@ -70,7 +70,7 @@ class NativeRulesTest {
             """callable(functionsAnnotatedWith("java.lang.Deprecated", on = subtypesOf("api.Plugin")), publicFunctionsOf(classes("impl.Child")))""",
             """models(packages("dto"))""",
             """constructors(classes("io.ktor.http.ContentType"))""",
-            """fields(fieldsNamed("parameters", on = classes("io.ktor.http.HeaderValueWithParameters")))""",
+            """fields(fieldsNamed("parameters", "content", on = classes("io.ktor.http.HeaderValueWithParameters")))""",
             """callable(functionsNamed("match", on = classes("io.ktor.http.ContentType")))""",
         )
         fun configure(rules: List<String>) = f.script("""
@@ -82,7 +82,7 @@ class NativeRulesTest {
         configure(declarations)
         f.build("katalystNative")
         val text = f.file(report).readText()
-        for (s in listOf("impl.Child", "api.Plugin", "greet(java.lang.String)", "setCount(int)", "io.ktor.http.ContentType", "field parameters", "match(")) {
+        for (s in listOf("impl.Child", "api.Plugin", "greet(java.lang.String)", "setCount(int)", "io.ktor.http.ContentType", "field parameters", "field content", "match(")) {
             assertContains(text, s)
         }
         configure(declarations.reversed())

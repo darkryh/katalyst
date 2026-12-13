@@ -1,6 +1,7 @@
 package com.example.libraries
 
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.github.benmanes.caffeine.cache.Expiry
 import com.ibm.icu.text.PluralRules
 import com.ibm.icu.text.SimpleDateFormat
 import com.ibm.icu.util.TimeZone
@@ -21,6 +22,43 @@ fun maxmind() = DatabaseReader.Builder(File(System.getenv("GEO_DATABASE"))).buil
     println("${reply.city().name()} ${reply.country().isoCode()} ${reply.location().timeZone()}")
 }
 
+private typealias Option = Caffeine<Any, Any>.() -> Unit
+
+/** Builds and uses a cache for each combination of the options that choose a generated class. */
+private fun everyCache(): Int {
+    fun choice(vararg options: Option): List<Option> = listOf<Option>({}) + options
+    val hour = Duration.ofHours(1)
+    val choices = listOf(
+        choice({ weakKeys() }),
+        choice({ weakValues() }, { softValues() }),
+        choice({ maximumSize(10) }, { maximumWeight(10).weigher { _: Any, _: Any -> 1 } }),
+        choice(
+            { expireAfterAccess(hour) }, { expireAfterWrite(hour) }, { expireAfterAccess(hour).expireAfterWrite(hour) },
+            { expireAfter(Expiry.creating { _: Any, _: Any -> hour }) },
+        ),
+        choice({ refreshAfterWrite(Duration.ofMinutes(1)) }),
+        choice({ recordStats() }),
+        choice({ removalListener { _: Any?, _: Any?, _ -> } }),
+    )
+    val combinations = choices.fold(listOf(emptyList<Option>())) { all, options ->
+        all.flatMap { chosen -> options.map { chosen + it } }
+    }
+    val failures = combinations.mapNotNull { options ->
+        runCatching {
+            val builder = Caffeine.newBuilder().executor(Runnable::run)
+            options.forEach { it(builder) }
+            val cache = builder.build<Any, Any> { "loaded $it" }
+            val value = Any()
+            cache.put("key", value)
+            check(cache.getIfPresent("key") === value && cache.get("other") == "loaded other")
+            cache.invalidateAll()
+            cache.cleanUp()
+        }.exceptionOrNull()
+    }
+    check(failures.isEmpty()) { "${failures.size} of ${combinations.size} kinds of cache failed, first: ${failures.first().stackTraceToString()}" }
+    return combinations.size
+}
+
 /** Caffeine picks a generated cache class for each combination of options. */
 fun caffeine() {
     val sized = Caffeine.newBuilder().maximumSize(2).recordStats().executor(Runnable::run).build<Int, String>()
@@ -34,6 +72,7 @@ fun caffeine() {
     val weak = Caffeine.newBuilder().weakKeys().recordStats().build<Any, Int>()
     val key = Any()
     weak.put(key, 2)
+    println("${everyCache()} kinds of cache")
     println("${sized.estimatedSize()} left, ${sized.stats().evictionCount()} evicted, $before then ${timed.getIfPresent("k")}, weak ${weak.getIfPresent(key)}")
 }
 

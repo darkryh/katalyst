@@ -92,12 +92,12 @@ public abstract class io/github/darkryh/katalyst/gradle/NativeReflectionRules {
 	public final fun fieldsAnnotatedWith (Ljava/lang/String;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FieldSelector;
 	public final fun fieldsAnnotatedWith (Lorg/gradle/api/provider/Provider;)Lio/github/darkryh/katalyst/gradle/FieldSelector;
 	public final fun fieldsAnnotatedWith (Lorg/gradle/api/provider/Provider;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FieldSelector;
-	public final fun fieldsNamed (Ljava/lang/String;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FieldSelector;
+	public final fun fieldsNamed ([Ljava/lang/String;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FieldSelector;
 	public final fun functionsAnnotatedWith (Ljava/lang/String;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
 	public final fun functionsAnnotatedWith (Ljava/lang/String;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
 	public final fun functionsAnnotatedWith (Lorg/gradle/api/provider/Provider;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
 	public final fun functionsAnnotatedWith (Lorg/gradle/api/provider/Provider;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
-	public final fun functionsNamed (Ljava/lang/String;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
+	public final fun functionsNamed ([Ljava/lang/String;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
 	public final fun models (Lio/github/darkryh/katalyst/gradle/ClassSelector;Lorg/gradle/api/Action;)V
 	public final fun models ([Lio/github/darkryh/katalyst/gradle/ClassSelector;)V
 	public final fun packages (Lorg/gradle/api/provider/Provider;[Lorg/gradle/api/provider/Provider;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
