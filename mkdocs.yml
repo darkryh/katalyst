@@ -89,6 +89,7 @@ nav:
       - Configure application readiness: how-to/configure-readiness.md
       - Choose a server engine: how-to/choose-an-engine.md
       - Build a native image: how-to/build-native-image.md
+      - Use libraries in a native image: how-to/use-libraries-in-native-images.md
       - Install the IDE plugin: how-to/install-ide-plugin.md
       - Test your application: how-to/test-applications.md
   - Reference:

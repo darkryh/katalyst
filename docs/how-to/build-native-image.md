@@ -44,8 +44,10 @@ and Windows were not tested.
 ## When to add metadata
 
 Katalyst scans the linked classpath for Kotlin `@Serializable` types, Exposed column
-types and DAO entities, and Netty channel handlers. Supply your own metadata for
-reflection in your code, PostgreSQL arrays with more than three dimensions and
+types and DAO entities, and Netty channel handlers. For libraries that use reflection
+on your classes, such as Jackson, Gson or Koog, add
+[reflection rules](use-libraries-in-native-images.md). Supply your own metadata for
+PostgreSQL arrays with more than three dimensions and
 driver classes registered with `addDataType` or `datatype.*`. Put it in
 `src/main/resources/META-INF/native-image/<group>/<artifact>/reachability-metadata.json`.
 

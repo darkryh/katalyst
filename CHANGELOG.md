@@ -7,6 +7,7 @@ Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [
 ### Added
 
 - [Experimental GraalVM native images](docs/how-to/build-native-image.md) for CIO, Netty and Jetty. Apply the GraalVM Gradle plugin and run `nativeCompile` to build an executable with the same application code.
+- [Reflection rules for native images](docs/how-to/use-libraries-in-native-images.md) in `katalyst { native { reflection { } } }`. Describe how a library uses your classes, and the build registers every function, constructor and field it needs. Includes tested recipes for Koog, Jackson, Gson, SnakeYAML, Thymeleaf, Firebase, MaxMind and others.
 
 ### Breaking changes
 

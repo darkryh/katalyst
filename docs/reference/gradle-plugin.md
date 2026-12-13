@@ -153,6 +153,20 @@ On a Java 25 or newer toolchain, the plugin enables HotSpot compact object heade
 as the installed scripts. Keep the JVM options consistent between training and deployment.
 When launching a JAR directly, supply `-XX:+UseCompactObjectHeaders` yourself to enable it.
 
+## Native image reflection
+
+`katalyst { native { reflection { } } }` describes how libraries use classes by reflection. It applies only with the
+`org.graalvm.buildtools.native` plugin. `katalystNative` writes the metadata and
+`build/reports/katalyst/native-reflection.txt`. See
+[Use libraries in a native image](../how-to/use-libraries-in-native-images.md).
+
+| Call | Registers |
+| --- | --- |
+| `models(classes) { fields() }` | Constructors, getters, setters and record components of the selected types and every type they reach. `fields()` adds instance fields. |
+| `callable(functions)` | Functions, their default arguments and annotations. Parameter and result types as in `models`. |
+| `constructors(classes)` | Declared constructors only. |
+| `fields(fields)` | The selected fields only. |
+
 ## Native access
 
 On the same toolchains, `run` and the installed start scripts also pass
