@@ -23,6 +23,8 @@ Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [
 
 ### Fixed
 
+- Startup with `createMissing` no longer slows down with the number of tables. Since beta09 it asked the database about the indexes and constraints of each table separately, about 500 queries for 100 tables. PostgreSQL, MySQL and MariaDB now need 6 for any number of tables in one schema.
+- `createMissing` on PostgreSQL recognises a unique index that has `INCLUDE` columns instead of adding a second constraint.
 - A value class component whose constructor has default arguments no longer fails the build. The same holds for a value class used as configuration.
 - Events published by before-commit handlers are no longer lost. They are validated and delivered like other events, in order. A chain can be 100 levels deep. A nested event with no handler now rolls the transaction back, as it already did for events published in the transaction body.
 - Events are no longer lost when a transaction adapter or side effect publishes them before commit, when a side effect runs next to unrelated events, or when the deduplication store fails for one event after commit.

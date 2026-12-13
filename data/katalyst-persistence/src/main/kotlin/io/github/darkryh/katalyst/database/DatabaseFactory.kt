@@ -337,31 +337,3 @@ internal fun readSchemaColumnNames(connection: Connection, schema: String): Map<
     }
     return names
 }
-
-/**
- * The columns of every ordinary or partitioned table in [schemas] from one catalog query, keyed by schema and table
- * name. A dropped column is not a column, exactly as in `DatabaseMetaData.getColumns`.
- */
-internal fun readPostgresColumnNames(connection: Connection, schemas: Collection<String>): Map<Pair<String, String>, List<String>> {
-    val names = LinkedHashMap<Pair<String, String>, MutableList<String>>()
-    val array = connection.createArrayOf("text", schemas.toTypedArray())
-    try {
-        connection.prepareStatement(
-            "SELECT n.nspname, c.relname, a.attname FROM pg_catalog.pg_attribute a " +
-                "JOIN pg_catalog.pg_class c ON c.oid = a.attrelid " +
-                "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
-                "WHERE n.nspname = ANY (?) AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped " +
-                "ORDER BY n.nspname, c.relname, a.attnum",
-        ).use { statement ->
-            statement.setArray(1, array)
-            statement.executeQuery().use { rows ->
-                while (rows.next()) {
-                    names.getOrPut(rows.getString(1) to rows.getString(2)) { mutableListOf() } += rows.getString(3)
-                }
-            }
-        }
-    } finally {
-        array.free()
-    }
-    return names
-}

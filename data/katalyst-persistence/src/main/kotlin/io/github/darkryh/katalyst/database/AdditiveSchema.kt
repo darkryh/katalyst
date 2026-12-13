@@ -190,19 +190,21 @@ internal fun JdbcTransaction.addMissingTableColumns(
     }
     if (existingTables.isEmpty()) return emptyList()
 
-    val liveColumns = measureStartup("schema-column-read", timingEnabled) { liveColumnNames(existingTables) }
+    val live = measureStartup("schema-catalog-read", timingEnabled) { liveTables(existingTables) }
+    val checks = storedCheckNames(existingTables)
     val statements = buildList {
-        existingTables.forEach { table ->
-            val live = liveColumns[table].orEmpty()
-            if (live.isEmpty()) return@forEach
-            val missing = table.columns.filter { column -> liveColumnName(column, live) == null }
+        for (table in existingTables) {
+            val current = live.getValue(table)
+            if (current.columns.isEmpty()) continue
+            val missing = table.columns.filter { column -> liveColumnName(column, current.columns) == null }
             missing.forEach { column -> addAll(column.ddl) }
             // A failed run can leave its columns without the indexes it meant to build, and DDL
             // that commits implicitly keeps those columns. Check every index, not just new columns'.
-            missingIndexes(table).forEach { index -> addAll(index.createStatement()) }
+            missingIndexes(table, current.indexes).forEach { index -> addAll(index.createStatement()) }
             // The same holds for foreign keys and CHECK constraints, which a failed run may not have added.
-            missingForeignKeys(table).forEach { addAll(it.createStatement()) }
-            missingChecks(table).forEach { addAll(it.createStatement()) }
+            missingForeignKeys(table, current.foreignKeys).forEach { addAll(it.createStatement()) }
+            val present = current.checks.mapTo(hashSetOf()) { storedName(it) }
+            checks[table].orEmpty().forEach { (check, name) -> if (name !in present) addAll(check.createStatement()) }
         }
     }
 
@@ -213,84 +215,67 @@ internal fun JdbcTransaction.addMissingTableColumns(
     return distinct
 }
 
+/** [name] from the catalog. PostgreSQL returns exactly what it stores. Other engines can fold it once more. */
+private fun JdbcTransaction.storedName(name: String): String =
+    if (currentDialect is PostgreSQLDialect) name else storedIdentifier(name)
+
+private fun JdbcTransaction.sameName(a: String, b: String): Boolean =
+    a == b || currentDialect !is PostgreSQLDialect && a.equals(b, ignoreCase = true)
+
 /**
- * The model's indexes that the live [table] lacks. An index is present when its name exists or,
+ * The model's indexes that the [live] ones do not cover. An index is present when its name exists or,
  * for a plain index, when another index already covers the same ordered columns with the same
  * uniqueness. Partial and expression indexes are matched by name only.
  */
-private fun JdbcTransaction.missingIndexes(table: Table): List<Index> {
-    if (table.indices.isEmpty()) return emptyList()
-    val live = currentDialectMetadata.existingIndices(table)[table].orEmpty()
-    val names = buildSet {
-        live.mapTo(this) { storedIdentifier(it.indexName) }
-        if (currentDialect is PostgreSQLDialect) addAll(postgresIndexNames(table))
-    }
+private fun JdbcTransaction.missingIndexes(table: Table, live: List<LiveIndex>): List<Index> {
+    val names = live.mapTo(hashSetOf()) { storedName(it.name) }
     return table.indices.filter { model ->
-        val modelName = storedIdentifier(db.identifierManager.cutIfNecessaryAndQuote(model.indexName))
+        val name = storedIdentifier(db.identifierManager.cutIfNecessaryAndQuote(model.indexName))
         val plain = model.filterCondition == null && model.functions.isNullOrEmpty()
         val columns = model.columns.map { storedIdentifier(identity(it)) }
-        modelName !in names && !(plain && live.any { existing ->
-            existing.unique == model.unique && existing.filterCondition == null &&
-                existing.functions.isNullOrEmpty() && existing.columns.map { storedIdentifier(identity(it)) } == columns
-        })
+        name !in names && !(plain && live.any { it.plain && !it.primary && it.unique == model.unique && sameNames(it.columns, columns) })
     }
 }
 
-/** The model's foreign keys that the live [table] lacks, matched by ordered columns and target table. */
-private fun JdbcTransaction.missingForeignKeys(table: Table): List<ForeignKeyConstraint> {
-    if (table.foreignKeys.isEmpty() || currentDialect is SQLiteDialect) return emptyList()
-    val jdbc = connection.connection as Connection
-    val mysql = currentDialect is MysqlDialect
-    val schema = db.identifierManager.inProperCase(table.schemaName ?: (if (mysql) jdbc.catalog else jdbc.schema).orEmpty())
-    val live = jdbc.metaData.getImportedKeys(if (mysql) schema else jdbc.catalog, if (mysql) null else schema, table.nameInDatabaseCaseUnquoted()).use { rows ->
-        buildList { while (rows.next()) add(Triple(rows.getString("FK_NAME").orEmpty(), rows.getInt("KEY_SEQ"), rows.getString("FKCOLUMN_NAME") to rows.getString("PKTABLE_NAME"))) }
-    }.groupBy { it.first }.values.map { parts ->
-        val ordered = parts.sortedBy { it.second }
-        ordered.map { it.third.first } to ordered.first().third.second
-    }
-    fun same(a: String, b: String) = a == b || (currentDialect !is PostgreSQLDialect && a.equals(b, ignoreCase = true))
+/** The model's foreign keys that the [live] ones do not cover, matched by ordered columns and target table. */
+private fun JdbcTransaction.missingForeignKeys(table: Table, live: List<LiveForeignKey>): List<ForeignKeyConstraint> {
+    if (currentDialect is SQLiteDialect) return emptyList()
     return table.foreignKeys.filter { model ->
         val columns = model.from.map { storedIdentifier(identity(it)) }
         val target = model.targetTable.nameInDatabaseCaseUnquoted()
-        live.none { (liveColumns, liveTarget) ->
-            same(liveTarget, target) && liveColumns.size == columns.size && liveColumns.zip(columns).all { (l, m) -> same(l, m) }
-        }
+        live.none { sameName(it.target, target) && sameNames(it.columns, columns) }
     }
 }
 
-/** The model's named CHECK constraints that the live [table] lacks, on engines that can add them. */
-private fun JdbcTransaction.missingChecks(table: Table): List<CheckConstraint> {
-    if (!currentDialect.supportsAlterCheckConstraint) return emptyList()
-    val declared = table.checkConstraints()
-    if (declared.isEmpty()) return emptyList()
-    val live = currentDialectMetadata.existingCheckConstraints(table)[table].orEmpty()
-        .map { storedIdentifier(it.checkName) }.toSet()
+private fun JdbcTransaction.sameNames(a: List<String>, b: List<String>): Boolean =
+    a.size == b.size && a.zip(b).all { (one, other) -> sameName(one, other) }
+
+/** The named CHECK constraints of the models with the name the database stores, on engines that can add them. */
+private fun JdbcTransaction.storedCheckNames(tables: List<Table>): Map<Table, List<Pair<CheckConstraint, String>>> {
+    if (!currentDialect.supportsAlterCheckConstraint) return emptyMap()
+    val declared = tables.flatMap { table -> table.checkConstraints().map { table to it } }
     val stored = if (currentDialect is PostgreSQLDialect) {
-        postgresStoredNames(declared.map { it.checkName })
+        postgresStoredNames(declared.map { it.second.checkName })
     } else {
-        declared.map { storedIdentifier(db.identifierManager.cutIfNecessaryAndQuote(it.checkName)) }
+        declared.map { storedIdentifier(db.identifierManager.cutIfNecessaryAndQuote(it.second.checkName)) }
     }
-    return declared.filterIndexed { index, _ -> stored[index] !in live }
+    return declared.zip(stored).groupBy({ it.first.first }, { it.first.second to it.second })
 }
 
 // PostgreSQL clips identifiers to 63 bytes, not characters, so only the server knows the stored name.
 private fun JdbcTransaction.postgresStoredNames(names: List<String>): List<String> {
+    if (names.isEmpty()) return emptyList()
     val jdbc = connection.connection as Connection
-    return names.map { name ->
-        jdbc.prepareStatement("SELECT (pg_catalog.parse_ident(?))[1]::pg_catalog.name::text").use {
-            it.setString(1, name)
-            it.executeQuery().use { rows -> rows.next(); rows.getString(1) }
+    val array = jdbc.createArrayOf("text", names.toTypedArray())
+    try {
+        return jdbc.prepareStatement(
+            "SELECT (pg_catalog.parse_ident(name))[1]::pg_catalog.name::text FROM unnest(?) WITH ORDINALITY n(name, position) ORDER BY position",
+        ).use {
+            it.setArray(1, array)
+            it.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.getString(1)) } }
         }
-    }
-}
-
-private fun JdbcTransaction.postgresIndexNames(table: Table): List<String> {
-    val jdbc = connection.connection as Connection
-    val schema = db.identifierManager.inProperCase(table.schemaName ?: jdbc.schema.orEmpty())
-    return jdbc.prepareStatement("SELECT indexname FROM pg_catalog.pg_indexes WHERE schemaname = ? AND tablename = ?").use {
-        it.setString(1, schema)
-        it.setString(2, table.nameInDatabaseCaseUnquoted())
-        it.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.getString(1)) } }
+    } finally {
+        array.free()
     }
 }
 
@@ -307,28 +292,4 @@ private fun JdbcTransaction.trackMetadataResetOnRollback() {
             override fun afterRollback(transaction: Transaction) = currentDialectMetadata.resetSchemaCaches()
         })
     }
-}
-
-/**
- * The live column names of each of [tables], which must all exist.
- *
- * Exposed's `tableColumns` asks the driver for each table separately, one catalog round trip per
- * table. On PostgreSQL a schema's columns are read with a single `getColumns` call instead, which
- * returns exactly the same names for the tables that matter: the result is matched to each table
- * by its exact name, and only the names are used. Every other database keeps Exposed's own
- * per-table reader.
- */
-private fun JdbcTransaction.liveColumnNames(tables: List<Table>): Map<Table, List<String>> {
-    if (currentDialect !is PostgreSQLDialect) {
-        return liveColumns(tables).mapValues { (_, columns) -> columns.map { it.name } }
-    }
-    val jdbc = connection.connection as Connection
-    val identifiers = db.identifierManager
-    val schemaOf = { table: Table -> identifiers.inProperCase(table.schemaName ?: jdbc.schema.orEmpty()) }
-    val names = readPostgresColumnNames(jdbc, tables.mapTo(linkedSetOf(), schemaOf))
-    val result = HashMap<Table, List<String>>()
-    for (table in tables) {
-        result[table] = names[schemaOf(table) to table.nameInDatabaseCaseUnquoted()].orEmpty()
-    }
-    return result
 }

@@ -59,6 +59,32 @@ abstract class QuotedIdentifierAdditiveSchemaTest : AdditiveSchemaDialectsTest()
         transaction(factory.database) { exec("SELECT \"Code\" FROM quoted_codes WHERE 1 = 0") }
     }
 
+    private object Booked : Table("booked_items") {
+        val id = integer("id")
+        val room = integer("room").uniqueIndex("booked_room")
+        val day = integer("day").index("booked_day")
+        override val primaryKey = PrimaryKey(id)
+
+        init {
+            // Longer than the 63 bytes PostgreSQL keeps, with characters of two bytes.
+            check("booked_" + "é".repeat(40)) { room greater 0 }
+        }
+    }
+
+    @Test
+    fun `only an index over the same whole rows and key columns stands in for a missing one`() {
+        val table = "CREATE TABLE booked_items (id INT PRIMARY KEY, room INT NOT NULL, day INT NOT NULL)"
+        fun added(vararg indexes: String): List<String> {
+            execute("DROP TABLE IF EXISTS booked_items", table, *indexes)
+            return transaction(factory.database) { ensureAdditiveSchema(arrayOf(Booked)) }.also {
+                assertEquals(emptyList(), transaction(factory.database) { ensureAdditiveSchema(arrayOf(Booked)) })
+            }.filter { "booked_room" in it || "booked_day" in it }
+        }
+
+        assertEquals(emptyList(), added("CREATE UNIQUE INDEX a ON booked_items (room) INCLUDE (day)", "CREATE INDEX b ON booked_items (day)"))
+        assertEquals(2, added("CREATE UNIQUE INDEX a ON booked_items (room) WHERE day > 0", "CREATE INDEX b ON booked_items ((day + 1))").size)
+        assertEquals(2, added("CREATE INDEX a ON booked_items (room)", "CREATE INDEX b ON booked_items (day, room)").size)
+    }
 }
 
 abstract class AdditiveSchemaDialectsTest {
@@ -190,6 +216,38 @@ abstract class AdditiveSchemaDialectsTest {
         assertEquals(emptyList(), transaction(factory.database) { ensureAdditiveSchema(arrayOf(Guarded)) })
         assertTrue(runCatching { execute("INSERT INTO guarded_items VALUES (1, 1, 99)") }.isFailure, "orphan row must be rejected")
         assertTrue(runCatching { execute("INSERT INTO guarded_items VALUES (2, 0, 0)") }.isFailure, "CHECK must be enforced")
+    }
+
+    private object PairParent : Table("pair_parent") {
+        val first = integer("first_id")
+        val second = integer("second_id")
+        override val primaryKey = PrimaryKey(first, second)
+    }
+
+    private object PairChild : Table("pair_child") {
+        val id = integer("id")
+        val one = integer("one")
+        val two = integer("two").index("pair_child_two")
+        override val primaryKey = PrimaryKey(id)
+
+        init {
+            foreignKey(one, two, target = PairParent.primaryKey)
+        }
+    }
+
+    @Test
+    fun `a composite foreign key and an index with other names are recognised by their columns in order`() {
+        fun child(reference: String) = arrayOf(
+            "CREATE TABLE pair_child (id INT PRIMARY KEY, one INT NOT NULL, two INT NOT NULL, " +
+                "CONSTRAINT other_fk FOREIGN KEY ($reference) REFERENCES pair_parent (first_id, second_id))",
+            "CREATE INDEX other_index ON pair_child (two)",
+        )
+        execute("CREATE TABLE pair_parent (first_id INT NOT NULL, second_id INT NOT NULL, PRIMARY KEY (first_id, second_id))", *child("one, two"))
+        assertEquals(emptyList(), transaction(factory.database) { ensureAdditiveSchema(arrayOf(PairChild)) })
+
+        execute("DROP TABLE pair_child", *child("two, one"))
+        val statements = transaction(factory.database) { ensureAdditiveSchema(arrayOf(PairChild)) }
+        assertTrue(statements.single().contains("FOREIGN KEY", ignoreCase = true), statements.toString())
     }
 
     protected fun execute(vararg statements: String) = transaction(factory.database) { statements.forEach { exec(it) } }
