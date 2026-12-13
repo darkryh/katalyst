@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [smoke, cio, netty, jetty]
+        suite: [smoke, cio, netty, jetty, libraries, documents]
     env:
       # Only the Jetty locale scenario switches to de_DE.UTF-8.
       LC_ALL: C.UTF-8
@@ -115,7 +115,12 @@ jobs:
 
       # CIO and Netty enforce strict registration. Jetty relies on feature and locale checks.
       - name: Run full ${{ matrix.suite }} coverage
-        if: matrix.suite != 'smoke'
+        if: contains(fromJSON('["cio", "netty", "jetty"]'), matrix.suite)
         env:
           ENGINES: ${{ matrix.suite }}
         run: harness/native-coverage/run.sh
+
+      # Reflection rules against real third-party libraries, compared with the JVM.
+      - name: Check ${{ matrix.suite }}
+        if: matrix.suite == 'libraries' || matrix.suite == 'documents'
+        run: harness/native-${{ matrix.suite }}/run.sh

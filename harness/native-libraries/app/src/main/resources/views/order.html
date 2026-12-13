@@ -1,0 +1,1 @@
+<html th:replace="~{frame :: page(~{::section})}"><section><div th:each="row : ${order.rows}"><span th:if="${row.show}" th:text="${row.name + ' ' + row.tier.label}"></span></div></section></html>
