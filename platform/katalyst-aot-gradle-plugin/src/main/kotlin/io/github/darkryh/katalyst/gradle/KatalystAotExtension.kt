@@ -57,6 +57,12 @@ abstract class KatalystAotExtension @Inject constructor(objects: ObjectFactory) 
     /** Configures [aotCache]. */
     fun aotCache(action: Action<KatalystAotCache>) = action.execute(aotCache)
 
+    /** Native settings for Java and Groovy callers. */
+    val native by lazy { objects.newInstance(KatalystNative::class.java) }
+
+    /** Configures optional native image metadata. */
+    fun native(action: Action<KatalystNative>) = action.execute(native)
+
     internal val fatArchives = mutableListOf<TaskProvider<out AbstractArchiveTask>>()
 
     private val linkedExecs = linkedSetOf<TaskProvider<out JavaExec>>()

@@ -142,7 +142,7 @@ private fun wireApplication(target: Project, extension: KatalystAotExtension, st
     }
     qualifyFatArchives(target, extension, planFile)
     target.pluginManager.withPlugin("org.graalvm.buildtools.native") {
-        wireNativeImage(target, link.flatMap { it.javaVersion })
+        wireNativeImage(target, link, extension.native)
     }
     target.afterEvaluate {
         val launchOptions = launchJvmOptions(extension, launcher)

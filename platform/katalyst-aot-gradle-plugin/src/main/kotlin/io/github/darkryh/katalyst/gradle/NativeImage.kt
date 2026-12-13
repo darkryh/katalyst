@@ -1,25 +1,33 @@
 package io.github.darkryh.katalyst.gradle
 
 import io.github.darkryh.katalyst.aot.NativeMetadata
+import io.github.darkryh.katalyst.aot.NativeRule
 import org.graalvm.buildtools.gradle.dsl.GraalVMExtension
 import org.graalvm.buildtools.gradle.tasks.BuildNativeImageTask
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
-import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.LocalState
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.TaskProvider
 
 /** Isolate the optional plugin's types from JVM-only consumers. */
-internal fun wireNativeImage(target: Project, javaVersion: Provider<Int>) {
+internal fun wireNativeImage(target: Project, link: TaskProvider<KatalystAotTask>, settings: KatalystNative) {
+    val rules = settings.reflection.rules.map { NativeRule.canonical(it) }
     val binary = target.extensions.getByType(GraalVMExtension::class.java).binaries.getByName("main")
     val output = target.layout.buildDirectory.dir("generated/katalyst/native")
     // A plain directory provider avoids a dependency cycle. Only nativeCompile consumes the receipt.
@@ -37,7 +45,11 @@ internal fun wireNativeImage(target: Project, javaVersion: Provider<Int>) {
         it.description = "Verifies the native launch and writes Katalyst reachability metadata."
         it.imageClasspath.from(inputs)
         it.mainClass.set(binary.mainClass)
-        it.javaVersion.set(javaVersion)
+        it.javaVersion.set(link.flatMap { task -> task.javaVersion })
+        it.rules.set(rules)
+        it.platformHome.set(link.flatMap { task -> task.platformHome })
+        it.platformImage.set(it.platformHome.file("lib/modules").filter { rules.get().isNotEmpty() })
+        it.report.set(target.layout.buildDirectory.file("reports/katalyst/native-reflection.txt"))
         it.coordinates.set(target.provider { "${target.group.toString().ifBlank { "unspecified" }}/${target.name}" })
         it.destination.set(output)
         it.scanCache.set(target.layout.buildDirectory.dir("katalyst/native-scan"))
@@ -45,6 +57,7 @@ internal fun wireNativeImage(target: Project, javaVersion: Provider<Int>) {
     target.tasks.named("generateResourcesConfigFile").configure { it.dependsOn(generate) }
     target.tasks.named("nativeCompile", BuildNativeImageTask::class.java).configure { task ->
         task.dependsOn(generate)
+        task.inputs.property("katalystReflectionRules", rules)
         task.doFirst {
             val compile = it as BuildNativeImageTask
             val options = compile.options.get()
@@ -57,7 +70,7 @@ internal fun wireNativeImage(target: Project, javaVersion: Provider<Int>) {
                 arg.substringBefore('=').substringBefore(' ') in setOf("-cp", "-classpath", "--class-path", "-jar", "-H:Class")
             }) { "Configure the native classpath and main through graalvmNative instead of buildArgs" }
             val entries = options.classpath.files.filterNot { file -> file == dir }
-            NativeMetadata.checkInputs(entries, options.mainClass.get(), dir)
+            NativeMetadata.checkInputs(entries, options.mainClass.get(), dir, rules.get())
         }
     }
 }
@@ -71,11 +84,15 @@ internal abstract class NativeMetadataTask : DefaultTask() {
     @get:Input abstract val javaVersion: Property<Int>
     @get:Input abstract val coordinates: Property<String>
     @get:OutputDirectory abstract val destination: DirectoryProperty
+    @get:Input abstract val rules: ListProperty<NativeRule>
+    @get:Internal abstract val platformHome: DirectoryProperty
+    @get:InputFile @get:Optional @get:PathSensitive(PathSensitivity.NONE) abstract val platformImage: RegularFileProperty
+    @get:OutputFile abstract val report: RegularFileProperty
     @get:LocalState abstract val scanCache: DirectoryProperty
 
     @TaskAction
     fun generate() {
         NativeMetadata.generate(imageClasspath.files.toList(), mainClass.get(), javaVersion.get(),
-            coordinates.get(), destination.get().asFile, scanCache.get().asFile)
+            coordinates.get(), destination.get().asFile, scanCache.get().asFile, rules.get(), report.get().asFile, platformHome.get().asFile)
     }
 }

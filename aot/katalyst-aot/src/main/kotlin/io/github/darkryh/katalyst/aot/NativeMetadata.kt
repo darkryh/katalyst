@@ -7,15 +7,17 @@ import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import java.io.File
 import java.io.OutputStream
 import java.net.URLClassLoader
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.DigestOutputStream
 import java.security.MessageDigest
-import java.util.HexFormat
 
 /** Build-side verification of the production classpath before GraalVM consumes it. */
 object NativeMetadata {
-    fun generate(entries: List<File>, main: String, javaVersion: Int, coordinates: String, output: File, cache: File) {
+    fun generate(
+        entries: List<File>, main: String, javaVersion: Int, coordinates: String, output: File, cache: File,
+        rules: List<NativeRule>, report: File, platformHome: File,
+    ) {
+        report.delete()
+        val ordered = NativeRule.canonical(rules)
         require(coordinates.split('/').all { it.isNotBlank() && it != "." && it != ".." && '\\' !in it })
         output.deleteRecursively()
         URLClassLoader(entries.map { it.toURI().toURL() }.toTypedArray(), null).use { loader ->
@@ -35,21 +37,20 @@ object NativeMetadata {
             check(failure.isEmpty() && payload == plan.classpath.archive) { "Native class payload differs from linked plan: $failure" }
 
             val hashes = entries.associateWith(::fingerprint)
-            val json = ClassFiles(emptyList(), entries, javaVersion).use { files ->
+            val json = ClassFiles(emptyList(), entries, javaVersion, platformHome.takeIf { ordered.isNotEmpty() }).use { files ->
                 val reflection = NativeReflection(files)
                 reflection.plan(plan)
                 cache.mkdirs()
-                reflection.libraries(hashes.flatMap { (entry, hash) ->
-                    val index = cache.resolve("v2-$javaVersion-${HexFormat.of().formatHex(hash)}")
-                    if (!index.isFile) {
-                        val facts = nativeIndex(entry, javaVersion)
-                        val pending = cache.resolve("scan.tmp")
-                        pending.writeText(facts.joinToString("\n"))
-                        Files.move(pending.toPath(), index.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                    }
-                    index.readLines()
-                })
+                val index = NativeIndex()
+                for ((entry, hash) in hashes) index.add(files, entry, cache, javaVersion, hash)
+                reflection.libraries(index.libraries)
                 LogbackReflection(files, reflection, loader::getResourceAsStream).register()
+                if (ordered.isNotEmpty()) {
+                    val expansion = ReflectionRules(files, index)
+                    reflection.merge(expansion.expand(ordered))
+                    report.parentFile.mkdirs()
+                    report.writeText(expansion.report())
+                }
                 reflection.json()
             }
             val metadata = output.resolve("META-INF/native-image/$coordinates/reachability-metadata.json")
@@ -57,12 +58,12 @@ object NativeMetadata {
             metadata.writeText(json)
             val stamp = output.resolve(NativeStamp.RESOURCE)
             stamp.parentFile.mkdirs()
-            stamp.writeBytes(NativeStamp.create(url.readBytes(), inputs(main, hashes, metadata)))
+            stamp.writeBytes(NativeStamp.create(url.readBytes(), inputs(main, hashes, metadata, ordered)))
         }
     }
 
     /** Also guard CLI overrides, excluded tasks and changes after verification. */
-    fun checkInputs(entries: List<File>, main: String, output: File) {
+    fun checkInputs(entries: List<File>, main: String, output: File, rules: List<NativeRule>) {
         val stamp = output.resolve(NativeStamp.RESOURCE)
         val metadata = output.walkTopDown().filter { it.isFile && it != stamp }.singleOrNull()
         check(stamp.isFile && metadata?.name == "reachability-metadata.json") {
@@ -70,14 +71,14 @@ object NativeMetadata {
         }
         URLClassLoader(entries.map { it.toURI().toURL() }.toTypedArray(), null).use { loader ->
             val plan = checkNotNull(loader.getResource(PlanFormat.RESOURCE)) { "Missing Katalyst production plan" }
-            val expected = NativeStamp.create(plan.readBytes(), inputs(main, entries.associateWith(::fingerprint), metadata))
+            val expected = NativeStamp.create(plan.readBytes(), inputs(main, entries.associateWith(::fingerprint), metadata, NativeRule.canonical(rules)))
             check(stamp.readBytes().contentEquals(expected)) {
-                "Stale Katalyst native stamp. Run katalystNative with the nativeCompile classpath and main."
+                "Stale Katalyst native stamp. Run katalystNative with the nativeCompile classpath, main and reflection rules."
             }
         }
     }
 
-    private fun inputs(main: String, hashes: Map<File, ByteArray>, metadata: File): ByteArray {
+    private fun inputs(main: String, hashes: Map<File, ByteArray>, metadata: File, rules: List<NativeRule>): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
         for ((entry, hash) in hashes) {
             digest.update(entry.name.encodeToByteArray())
@@ -85,6 +86,10 @@ object NativeMetadata {
             digest.update(hash)
         }
         digest.update(fingerprint(metadata))
+        for (rule in rules) {
+            digest.update(rule.toString().encodeToByteArray())
+            digest.update(0)
+        }
         return digest.digest(main.encodeToByteArray())
     }
 

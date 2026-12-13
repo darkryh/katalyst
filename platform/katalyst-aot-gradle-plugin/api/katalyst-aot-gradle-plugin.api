@@ -1,3 +1,12 @@
+public final class io/github/darkryh/katalyst/gradle/ClassSelector {
+}
+
+public final class io/github/darkryh/katalyst/gradle/FieldSelector {
+}
+
+public final class io/github/darkryh/katalyst/gradle/FunctionSelector {
+}
+
 public abstract class io/github/darkryh/katalyst/gradle/KatalystAotCache {
 	public fun <init> ()V
 	public abstract fun getEnabled ()Lorg/gradle/api/provider/Property;
@@ -15,10 +24,12 @@ public abstract class io/github/darkryh/katalyst/gradle/KatalystAotExtension {
 	public abstract fun getCompactObjectHeaders ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEnableNativeAccess ()Lorg/gradle/api/provider/Property;
 	public final fun getLaunches ()Lorg/gradle/api/NamedDomainObjectContainer;
+	public final fun getNative ()Lio/github/darkryh/katalyst/gradle/KatalystNative;
 	public abstract fun getScanPackages ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getTestScanPackages ()Lorg/gradle/api/provider/ListProperty;
 	public final fun launches (Lorg/gradle/api/Action;)V
 	public final fun link (Lorg/gradle/api/tasks/TaskProvider;)V
+	public final fun native (Lorg/gradle/api/Action;)V
 }
 
 public final class io/github/darkryh/katalyst/gradle/KatalystAotPlugin : org/gradle/api/Plugin {
@@ -53,6 +64,47 @@ public abstract class io/github/darkryh/katalyst/gradle/KatalystLaunch : org/gra
 	public abstract fun getMainClass ()Lorg/gradle/api/provider/Property;
 	public fun getName ()Ljava/lang/String;
 	public abstract fun getScanPackages ()Lorg/gradle/api/provider/ListProperty;
+}
+
+public abstract class io/github/darkryh/katalyst/gradle/KatalystNative {
+	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
+	public final fun reflection (Lorg/gradle/api/Action;)V
+}
+
+public class io/github/darkryh/katalyst/gradle/ModelAccess {
+	public fun <init> ()V
+	public final fun fields ()V
+}
+
+public abstract interface annotation class io/github/darkryh/katalyst/gradle/NativeReflectionDsl : java/lang/annotation/Annotation {
+}
+
+public abstract class io/github/darkryh/katalyst/gradle/NativeReflectionRules {
+	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
+	public final fun annotatedWith (Ljava/lang/String;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
+	public final fun annotatedWith (Lorg/gradle/api/provider/Provider;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
+	public final fun callable ([Lio/github/darkryh/katalyst/gradle/FunctionSelector;)V
+	public final fun classes (Lorg/gradle/api/provider/Provider;[Lorg/gradle/api/provider/Provider;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
+	public final fun classes ([Ljava/lang/String;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
+	public final fun constructors ([Lio/github/darkryh/katalyst/gradle/ClassSelector;)V
+	public final fun fields ([Lio/github/darkryh/katalyst/gradle/FieldSelector;)V
+	public final fun fieldsAnnotatedWith (Ljava/lang/String;)Lio/github/darkryh/katalyst/gradle/FieldSelector;
+	public final fun fieldsAnnotatedWith (Ljava/lang/String;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FieldSelector;
+	public final fun fieldsAnnotatedWith (Lorg/gradle/api/provider/Provider;)Lio/github/darkryh/katalyst/gradle/FieldSelector;
+	public final fun fieldsAnnotatedWith (Lorg/gradle/api/provider/Provider;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FieldSelector;
+	public final fun fieldsNamed (Ljava/lang/String;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FieldSelector;
+	public final fun functionsAnnotatedWith (Ljava/lang/String;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
+	public final fun functionsAnnotatedWith (Ljava/lang/String;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
+	public final fun functionsAnnotatedWith (Lorg/gradle/api/provider/Provider;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
+	public final fun functionsAnnotatedWith (Lorg/gradle/api/provider/Provider;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
+	public final fun functionsNamed (Ljava/lang/String;Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
+	public final fun models (Lio/github/darkryh/katalyst/gradle/ClassSelector;Lorg/gradle/api/Action;)V
+	public final fun models ([Lio/github/darkryh/katalyst/gradle/ClassSelector;)V
+	public final fun packages (Lorg/gradle/api/provider/Provider;[Lorg/gradle/api/provider/Provider;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
+	public final fun packages ([Ljava/lang/String;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
+	public final fun publicFunctionsOf (Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
+	public final fun subtypesOf (Ljava/lang/String;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
+	public final fun subtypesOf (Lorg/gradle/api/provider/Provider;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
 }
 
 public abstract class io/github/darkryh/katalyst/gradle/TrainAotCache : org/gradle/api/DefaultTask {

@@ -103,7 +103,7 @@ internal class Fixture(val directory: File, private val buildCache: File? = null
 
     /** Requires the task to fail for the expected reason and reports all output if it fails differently. */
     fun fail(task: String, expectedOutput: String, vararg additionalOutput: String): BuildResult {
-        val result = runner(arrayOf(task)).buildAndFail()
+        val result = runner(task.split(' ').toTypedArray()).buildAndFail()
         val output = result.output
         for (expected in listOf(expectedOutput, *additionalOutput)) {
             if (expected !in output) {
