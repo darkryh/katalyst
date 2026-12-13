@@ -70,13 +70,13 @@ internal fun LoadedPlan.invokeExactConstructor(component: PlanComponent, contain
             val ordinary = staticMember(owner, "constructor-impl", signature)
             val defaulted = if (maskCount == 0) null else staticMember(
                 owner, "constructor-impl\$default",
-                signature.appendParameterTypes(List(maskCount) { Int::class.javaPrimitiveType!! } + Any::class.java),
+                signature.appendParameterTypes(List(maskCount) { Int::class.javaPrimitiveType!! } + defaultMarker),
             )
             ConstructorCall(ordinary, defaulted, staticMember(owner, "box-impl",
                 MethodType.methodType(owner, signature.returnType())), jvmParameters)
         }
     }
-    val arguments = resolveJvmArguments(parameters, site.parameterTypes, container, owner.classLoader) {
+    val arguments = resolveJvmArguments(parameters, site.parameterTypes, container, this) {
         owner.kotlin.qualifiedName ?: owner.name
     }
     val member = if (arguments.masks != null) {
@@ -97,14 +97,14 @@ internal fun resolveJvmArguments(
     parameters: List<PlanDependency>,
     argumentTypes: List<Class<*>>,
     container: KatalystContainer,
-    loader: ClassLoader,
+    plan: LoadedPlan,
     maskOffset: Int = 0,
     owner: () -> String,
 ): JvmArguments {
     val arguments = ArrayList<Any?>(argumentTypes.size)
     var masks: IntArray? = null
     parameters.forEachIndexed { index, parameter ->
-        val requested = Class.forName(parameter.type, false, loader)
+        val requested = plan.type(parameter.type).java
         val argumentType = argumentTypes[index]
         val value = resolveParameterValue(
             container, requested.kotlin, parameter.name, parameter.qualifier, parameter.optional, parameter.nullable, owner,

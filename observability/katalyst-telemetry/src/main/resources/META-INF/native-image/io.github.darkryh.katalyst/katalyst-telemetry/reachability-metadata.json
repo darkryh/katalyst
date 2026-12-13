@@ -1,0 +1,10 @@
+{
+  "reflection": [
+    { "condition": { "typeReached": "io.github.darkryh.katalyst.telemetry.TelemetryFeature" },
+      "type": "ch.qos.logback.classic.Level", "fields": [{ "name": "WARN" }] },
+    { "condition": { "typeReached": "io.github.darkryh.katalyst.telemetry.TelemetryFeature" },
+      "type": "ch.qos.logback.classic.Logger", "methods": [
+        { "name": "setLevel", "parameterTypes": ["ch.qos.logback.classic.Level"] }
+      ] }
+  ]
+}

@@ -788,13 +788,6 @@ public final class io/github/darkryh/katalyst/di/feature/ServerConfigurationFeat
 	public static final fun enableServerTuning (Lio/github/darkryh/katalyst/di/KatalystFeaturesBuilder;)Lio/github/darkryh/katalyst/di/KatalystFeaturesBuilder;
 }
 
-public final class io/github/darkryh/katalyst/di/infra/KatalystModuleParametersInjector : io/ktor/server/application/ModuleParametersInjector {
-	public fun <init> ()V
-	public fun <init> ([Ljava/lang/String;)V
-	public synthetic fun <init> ([Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun resolveParameter (Lio/ktor/server/application/Application;Lkotlin/reflect/KParameter;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
 public abstract interface annotation class io/github/darkryh/katalyst/di/injection/InjectNamed : java/lang/annotation/Annotation {
 	public abstract fun value ()Ljava/lang/String;
 }
@@ -827,20 +820,6 @@ public final class io/github/darkryh/katalyst/di/internal/ServiceRegistry : io/g
 	public final fun getAll ()Ljava/util/List;
 	public final fun register (Lio/github/darkryh/katalyst/core/component/Service;)V
 	public fun reset ()V
-}
-
-public final class io/github/darkryh/katalyst/di/invocation/CallableInvoker {
-	public static final field INSTANCE Lio/github/darkryh/katalyst/di/invocation/CallableInvoker;
-	public final fun callConstructor (Lkotlin/reflect/KFunction;Lio/github/darkryh/katalyst/di/invocation/ParameterResolver;Ljava/lang/String;)Ljava/lang/Object;
-	public final fun callFunction (Lkotlin/reflect/KFunction;Ljava/util/Map;Lio/github/darkryh/katalyst/di/invocation/ParameterResolver;Ljava/lang/String;)Ljava/lang/Object;
-	public final fun callMemberWithDefaults (Ljava/lang/Object;Lkotlin/reflect/KFunction;Lio/github/darkryh/katalyst/di/invocation/ParameterResolver;Ljava/lang/String;)Ljava/lang/Object;
-	public static synthetic fun callMemberWithDefaults$default (Lio/github/darkryh/katalyst/di/invocation/CallableInvoker;Ljava/lang/Object;Lkotlin/reflect/KFunction;Lio/github/darkryh/katalyst/di/invocation/ParameterResolver;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/Object;
-}
-
-public final class io/github/darkryh/katalyst/di/invocation/ParameterResolver {
-	public fun <init> (Lio/github/darkryh/katalyst/core/di/KatalystContainer;)V
-	public final fun resolveParameters (Lkotlin/reflect/KFunction;Ljava/util/Map;Ljava/lang/String;)Ljava/util/Map;
-	public static synthetic fun resolveParameters$default (Lio/github/darkryh/katalyst/di/invocation/ParameterResolver;Lkotlin/reflect/KFunction;Ljava/util/Map;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/Map;
 }
 
 public final class io/github/darkryh/katalyst/di/lifecycle/BootstrapProgress {

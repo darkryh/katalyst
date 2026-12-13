@@ -8,6 +8,7 @@ import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainerProvider
 import io.github.darkryh.katalyst.core.di.getAll
 import io.github.darkryh.katalyst.core.dsl.KatalystDslMarker
+import io.github.darkryh.katalyst.di.aot.nativeRuntime
 import io.github.darkryh.katalyst.di.config.CommandLineConfigProvider
 import io.github.darkryh.katalyst.di.config.BootstrapArgs
 import io.github.darkryh.katalyst.di.config.BootstrapArgsHolder
@@ -30,6 +31,7 @@ import io.github.darkryh.katalyst.di.internal.KtorModuleRegistry
 import io.github.darkryh.katalyst.ktor.KtorModule
 import io.github.darkryh.katalyst.di.feature.KatalystBeanEngine
 import io.github.darkryh.katalyst.di.feature.KatalystFeature
+import io.github.darkryh.katalyst.di.feature.ServerConfigurationFeature
 import io.github.darkryh.katalyst.di.lifecycle.lifecycleReadiness
 import io.github.darkryh.katalyst.di.lifecycle.BootstrapLifecycle
 import io.github.darkryh.katalyst.di.lifecycle.StartupWarnings
@@ -210,8 +212,7 @@ class KatalystApplicationBuilder(
 
     init {
         // Always include server configuration feature (part of DI module)
-        loadOptionalFeature("io.github.darkryh.katalyst.di.feature.ServerConfigurationFeature")
-            ?.also { features += it; logger.debug("Registered feature: {}", it.id) }
+        ServerConfigurationFeature.also { features += it; logger.debug("Registered feature: {}", it.id) }
 
         // Auto-attach the observability telemetry feature when katalyst-telemetry is on the classpath.
         // Purely reflective (runCatching-guarded) so katalyst-di keeps NO compile edge to telemetry.
@@ -226,14 +227,14 @@ class KatalystApplicationBuilder(
             ?.also { features += it; logger.debug("Registered feature: {}", it.id) }
     }
 
+    /** Telemetry and the TUI depend on this module, so only their constant names can be used here. */
     private fun loadOptionalFeature(className: String): KatalystFeature? =
         runCatching {
-            val clazz = Class.forName(className)
-            val instance = clazz.kotlin.objectInstance
-                ?: runCatching { clazz.getField("INSTANCE").get(null) }.getOrNull()
-                ?: clazz.getDeclaredConstructor().newInstance()
-            instance as? KatalystFeature
+            Class.forName(className).getField("INSTANCE").get(null) as KatalystFeature
         }.onFailure { error ->
+            if (nativeRuntime && error !is ClassNotFoundException) {
+                throw IllegalStateException("Cannot load Katalyst native feature $className", error)
+            }
             logger.debug("Optional feature {} not loaded: {}", className, error.message)
         }.getOrNull()
 
@@ -378,7 +379,7 @@ class KatalystApplicationBuilder(
         // The optional feature registers this bean only after telemetry attaches successfully.
         val telemetryStoreType = if (features.any { it.id == "telemetry" }) runCatching {
             Class.forName("io.github.darkryh.katalyst.telemetry.store.TelemetryStore").kotlin
-        }.getOrNull() else null
+        }.onFailure { if (nativeRuntime) throw it }.getOrNull() else null
         if (telemetryStoreType != null && container.getOrNull(telemetryStoreType) != null) {
             io.github.darkryh.katalyst.ktor.telemetry.installKatalystHttpTelemetry(application)
         }

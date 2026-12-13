@@ -114,6 +114,13 @@ dependencies {
     testImplementation(libs.ktor.server.web.sockets)
     // An SLF4J binding on the test classpath so tests can assert on log output via ListAppender.
     testImplementation(libs.logback)
+    // NativeMetadataTest reads the metadata of these modules and loads the types it names.
+    testRuntimeOnly(projects.katalystTelemetry)
+    testRuntimeOnly(projects.katalystStarterCore)
+    testRuntimeOnly(projects.katalystKtorEngineNetty)
+    testRuntimeOnly(projects.katalystKtorEngineJetty)
+    testRuntimeOnly(libs.h2)
+    testRuntimeOnly(libs.postgresql)
 }
 
 tasks.withType<Test>().configureEach {

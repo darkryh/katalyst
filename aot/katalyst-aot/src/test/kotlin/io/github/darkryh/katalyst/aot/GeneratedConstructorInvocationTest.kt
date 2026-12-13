@@ -57,7 +57,7 @@ class GeneratedConstructorInvocationTest {
                 val facts = assertNotNull(callables.constructor(assertNotNull(files.facts(type.name))))
                 assertNull(facts.fallback, "${type.name} should be direct")
                 emitter.constructor(type.name.internalName(), facts.descriptor, facts.defaultsDescriptor, facts.dependencies,
-                    facts.helper, facts.accessorDescriptor, facts.unboxed)
+                    facts.helper, facts.accessorDescriptor)
             }
             emitter.finish()
             val urls = arrayOf(output.toURI().toURL(), classes.toURI().toURL(), javaClasses.toURI().toURL())
@@ -93,7 +93,7 @@ class GeneratedConstructorInvocationTest {
 
     @Test
     fun `value class parameters are unboxed and match the reflective call`() =
-        compare(ValueFixture::class.java, CountFixture::class.java, bound = common)
+        compare(ValueFixture::class.java, CountFixture::class.java, NullableValueFixture::class.java, bound = common)
 
     @Test
     fun `private constructors are reached through the compiler's accessor and match`() =
@@ -113,7 +113,6 @@ class GeneratedConstructorInvocationTest {
             fun reason(type: Class<*>) = assertNotNull(callables.constructor(assertNotNull(files.facts(type.name)))).fallback
             assertEquals("JVM access", reason(NoAccessor::class.java))
             assertEquals("inner class receiver", reason(OuterFixture.InnerComponent::class.java))
-            assertEquals("Kotlin/JVM parameter adaptation", reason(NullableValueFixture::class.java))
             assertEquals("Java constructor ambiguity", reason(JavaMulti::class.java))
         }
     }

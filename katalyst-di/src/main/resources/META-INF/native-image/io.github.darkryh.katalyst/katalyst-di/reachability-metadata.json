@@ -1,0 +1,17 @@
+{
+  "resources": [
+    { "glob": "META-INF/katalyst/boot-plan.bin" },
+    { "glob": "META-INF/katalyst/native.stamp" },
+    { "condition": { "typeReached": "java.net.InetAddress" },
+      "glob": "META-INF/services/java.net.spi.InetAddressResolverProvider" }
+  ],
+  "reflection": [
+    { "type": "io.github.darkryh.katalyst.telemetry.TelemetryFeature", "fields": [{ "name": "INSTANCE" }] },
+    { "type": "io.github.darkryh.katalyst.tui.embedded.EmbeddedTuiFeature", "fields": [{ "name": "INSTANCE" }] },
+    { "type": "io.github.darkryh.katalyst.telemetry.store.TelemetryStore" },
+    { "type": "io.github.darkryh.katalyst.scheduler.service.SchedulerService" },
+    { "type": "io.ktor.server.application.ServerConfig", "fields": [
+      { "name": "watchPaths" }, { "name": "parentCoroutineContext" }
+    ] }
+  ]
+}

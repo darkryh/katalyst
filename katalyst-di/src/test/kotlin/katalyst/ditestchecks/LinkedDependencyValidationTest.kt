@@ -66,14 +66,17 @@ class LinkedDependencyValidationTest {
 
     private fun linked(rows: List<PlanComponent>): LoadedPlan {
         val linked = PlanLinking.link(rows, emptyList())
-        return LoadedPlan(
+        // This plan was not generated, so it has no registry.
+        return object : LoadedPlan(
             PlanData(
                 emptyList(), Runtime.version().feature(), ClasspathSeal("", emptyList()),
                 mapOf("components" to rows.map { it.name }), linked.components,
                 linked.order, emptyList(), emptyList(), emptyList(),
             ),
             javaClass.classLoader,
-        )
+        ) {
+            override fun type(name: String): KClass<*> = Class.forName(name, false, loader).kotlin
+        }
     }
 
     private class RecordingProbes(private val provider: (KClass<*>, Int) -> Boolean) :

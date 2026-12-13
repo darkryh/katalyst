@@ -3,6 +3,7 @@ package io.github.darkryh.katalyst.aot
 import io.github.darkryh.katalyst.aot.spi.KotlinFacts
 import io.github.darkryh.katalyst.aot.spi.boxedName
 import io.github.darkryh.katalyst.discovery.model.PlanDependency
+import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import kotlin.metadata.KmClass
 import kotlin.metadata.KmClassifier
 import kotlin.metadata.KmType
@@ -38,13 +39,14 @@ internal data class ConstructorFacts(
     val fallback: String?,
     /** Descriptor of Kotlin's synthetic defaults constructor when any parameter has a default; null otherwise. */
     val defaultsDescriptor: String? = null,
-    /** The call site must live in the owner's package (non-public class, or a package-private constructor). */
+    /** The call site must live in the owner's package (non-public class, constructor or parameter type). */
     val helper: Boolean = false,
     /** Descriptor of the public synthetic accessor that reaches a private constructor (takes a null `DefaultConstructorMarker`). */
     val accessorDescriptor: String? = null,
-    /** Parameter indexes that arrive as a value class instance and are passed unboxed (`unbox-impl`). */
-    val unboxed: Set<Int> = emptySet(),
 )
+
+/** Where generated code can use a JVM member from. */
+private enum class Reach { PUBLIC, PACKAGE, PRIVATE }
 
 internal class Callables(private val files: ClassFiles) {
     private val metadata = mutableMapOf<String, KotlinClassMetadata?>()
@@ -56,7 +58,8 @@ internal class Callables(private val files: ClassFiles) {
 
     fun constructor(owner: ClassNode): ConstructorFacts? {
         val kotlin = (metadata(owner) as? KotlinClassMetadata.Class)?.kmClass
-        val methods = owner.methods.filter { it.name == "<init>" }
+        val name = if (kotlin?.isValue == true) "constructor-impl" else "<init>"
+        val methods = owner.methods.filter { it.name == name }
         if (kotlin == null) return javaConstructor(owner, methods)
 
         val constructor = kotlin.constructors.firstOrNull { !it.isSecondary } ?: kotlin.constructors.minByOrNull { candidate ->
@@ -81,46 +84,47 @@ internal class Callables(private val files: ClassFiles) {
         }
         val optional = dependencies.any { it.optional }
         val defaultsDescriptor = if (optional) {
-            descriptor.removeSuffix(")V") + "I".repeat((dependencies.size + 31) / 32) + DEFAULT_MARKER + ")V"
+            arguments.joinToString("", "(") { it.descriptor } + "I".repeat((dependencies.size + 31) / 32) +
+                DEFAULT_MARKER + ")" + Type.getReturnType(descriptor).descriptor
         } else null
         // A private constructor is reachable (legally, without reflection) through the public synthetic accessor the
         // Kotlin compiler emits when the class itself, a companion or a nested class calls it.
         val accessorDescriptor = when {
             optional -> null
             accessorForm -> descriptor
-            method != null && method.access and Opcodes.ACC_PRIVATE != 0 -> descriptor.removeSuffix(")V") + DEFAULT_MARKER + ")V"
+            method != null && !kotlin.isValue && method.access and Opcodes.ACC_PRIVATE != 0 -> descriptor.removeSuffix(")V") + DEFAULT_MARKER + ")V"
             else -> null
         }
         val accessor = accessorDescriptor?.let { wanted ->
             methods.singleOrNull { it.desc == wanted && it.access and Opcodes.ACC_PUBLIC != 0 && it.access and Opcodes.ACC_SYNTHETIC != 0 }
         }
-        val target = when {
-            optional -> methods.singleOrNull { it.desc == defaultsDescriptor }
-            else -> accessor ?: method
-        }
-        val ownerPackage = owner.name.substringBeforeLast('/', "")
-        val helper = !owner.isPublic() || target != null && target.access and Opcodes.ACC_PUBLIC == 0
-        // Parameters whose JVM type differs from the requested type: only an unboxable value class is understood.
-        val adapted = arguments.zip(dependencies).withIndex().filter { (_, pair) ->
-            pair.first.boxedName() != pair.second.type
-        }
-        val unboxed = adapted.filter { (index, pair) ->
-            val dependency = pair.second
-            !dependency.optional && !dependency.nullable && !dependency.type.startsWith("[") &&
-                isUnboxable(dependency.type, pair.first) && arguments.size == dependencies.size && index >= 0
-        }.map { it.index }.toSet()
+        // The default bridge of a private constructor is package-private.
+        val target = if (optional) {
+            owner.methods.singleOrNull { it.name == (if (kotlin.isValue) "$name\$default" else name) && it.desc == defaultsDescriptor }
+        } else accessor ?: method
+        val reach = if (method == null || target == null) Reach.PRIVATE else reach(owner, target.access, arguments.toList())
+        // A parameter whose JVM type differs from the requested type is understood only as an unboxed value class.
         val fallback = when {
-            method == null || target == null && !optional || target != null && target.access and Opcodes.ACC_PRIVATE != 0 ->
-                "JVM access"
-            dependencies.any { !accessible(it.type, if (helper) ownerPackage else null) } -> "JVM access"
-            method.access and Opcodes.ACC_SYNTHETIC != 0 && accessor == null -> "synthetic JVM constructor"
+            reach == Reach.PRIVATE -> "JVM access"
             kotlin.isInner -> "inner class receiver"
-            arguments.size != dependencies.size || adapted.size != unboxed.size -> "Kotlin/JVM parameter adaptation"
-            target == null -> "Kotlin defaults"
+            arguments.size != dependencies.size || arguments.zip(dependencies).any { (jvm, request) ->
+                jvm.boxedName() != request.type && !isUnboxable(request.type, jvm)
+            } -> "Kotlin/JVM parameter adaptation"
             else -> null
         }
-        return ConstructorFacts(descriptor, dependencies, fallback, defaultsDescriptor, helper,
-            accessor?.let { accessorDescriptor }, unboxed)
+        return ConstructorFacts(descriptor, dependencies, fallback, defaultsDescriptor, reach == Reach.PACKAGE,
+            accessor?.let { accessorDescriptor })
+    }
+
+    private fun reach(owner: ClassNode, access: Int, named: List<Type> = emptyList()): Reach {
+        val types = named.mapNotNull { files.facts((if (it.sort == Type.ARRAY) it.elementType else it).className) }
+        val location = owner.name.substringBeforeLast('/', "")
+        return when {
+            access and Opcodes.ACC_PRIVATE != 0 -> Reach.PRIVATE
+            owner.isPublic() && access and Opcodes.ACC_PUBLIC != 0 && types.all { it.isPublic() } -> Reach.PUBLIC
+            types.all { it.isPublic() || it.name.substringBeforeLast('/', "") == location } -> Reach.PACKAGE
+            else -> Reach.PRIVATE
+        }
     }
 
     /** Classifies a selected plan constructor and rejects shapes the legacy invoker cannot supply. */
@@ -148,20 +152,13 @@ internal class Callables(private val files: ClassFiles) {
         val name = if (valueClass) "constructor-impl" else "<init>"
         requireMember(owner, name, facts.descriptor)
         if (facts.dependencies.any { it.optional }) {
-            val suffix = if (valueClass) "Ljava/lang/Object;" else DEFAULT_MARKER
-            val defaults = "(" + parameters.joinToString("") { it.descriptor } +
-                "I".repeat((parameters.size + 31) / 32) + suffix + ")" + signature.returnType.descriptor
-            requireMember(owner, if (valueClass) "constructor-impl\$default" else name, defaults)
+            requireMember(owner, if (valueClass) "$name\$default" else name, checkNotNull(facts.defaultsDescriptor))
         }
-        return if (valueClass || marker && facts.dependencies.any { it.optional }) {
-            facts.copy(fallback = "exact JVM constructor")
-        } else {
-            facts
-        }
+        return facts
     }
 
-    /** Records argument and default-mask facts for a route that needs JVM member access. */
-    fun recordExactRoute(owner: ClassNode, method: MethodNode) {
+    /** The call-site index of a route, or [PlanFormat.NO_CALL_SITE] after recording the exact member to reflect on. */
+    fun route(owner: ClassNode, method: MethodNode, emitter: CallSiteEmitter): Int {
         val signature = Type.getMethodType(method.desc)
         val arguments = signature.argumentTypes
         val functions = when (val file = metadata(owner)) {
@@ -193,15 +190,66 @@ internal class Callables(private val files: ClassFiles) {
                 "Ljava/lang/Object;)" + signature.returnType.descriptor
         } else null
         if (defaults != null) requireMember(owner, "${method.name}\$default", defaults)
+        // The default bridge of a private function is package-private.
+        val target = if (defaults == null) method else owner.methods.single { it.name == "${method.name}\$default" && it.desc == defaults }
+        val reach = reach(owner, target.access, arguments.toList())
+        if (reach != Reach.PRIVATE) {
+            return emitter.route(owner.name, method.name, method.desc, dependencies, defaults, offset, reach == Reach.PACKAGE)
+        }
         exactRoutes += ExactRoute(owner.name.binaryName(), method.name, method.desc, defaults, offset, dependencies)
+        return PlanFormat.NO_CALL_SITE
     }
 
-    /** Serializes JVM property accessors and exact route members independently of discovery facts. */
-    fun linkedMembers(): Map<String, ByteArray> {
+    /**
+     * The call-site index of a table instance, or [PlanFormat.NO_CALL_SITE] when its field or constructor is private.
+     * Only a [schemaTable] may be a companion object, whose instance is a field of the enclosing class.
+     */
+    fun table(name: String, schemaTable: Boolean, emitter: CallSiteEmitter): Int {
+        val node = checkNotNull(files.facts(name))
+        var owner = node
+        var field = node.fields.firstOrNull { it.name == "INSTANCE" }
+        if (field == null && schemaTable) {
+            val inner = node.innerClasses.firstOrNull { it.name == node.name && it.outerName != null } ?: return PlanFormat.NO_CALL_SITE
+            owner = checkNotNull(files.facts(inner.outerName.binaryName()))
+            field = owner.fields.firstOrNull { it.name == inner.innerName && it.desc == "L${node.name};" } ?: return PlanFormat.NO_CALL_SITE
+        }
+        val access = if (field != null) field.access else
+            node.methods.firstOrNull { it.name == "<init>" && it.desc == "()V" }?.access ?: return PlanFormat.NO_CALL_SITE
+        if (field != null && (access and Opcodes.ACC_STATIC == 0 || field.desc != "L${node.name};")) return PlanFormat.NO_CALL_SITE
+        val reach = reach(owner, access)
+        return if (reach == Reach.PRIVATE) PlanFormat.NO_CALL_SITE
+            else emitter.table(owner.name, field?.name, node.name, reach == Reach.PACKAGE)
+    }
+
+    private fun read(property: PropertyAccess, emitter: CallSiteEmitter): Int = access(property, property.getter, "()L%s;") { owner, helper ->
+        emitter.read(owner, property.getter, property.field, property.type.internalName(), helper)
+    }
+
+    private fun write(property: PropertyAccess, emitter: CallSiteEmitter): Int = access(property, property.setter, "(L%s;)V") { owner, helper ->
+        emitter.write(owner, property.setter, property.field, property.type.internalName(), helper)
+    }
+
+    private fun access(property: PropertyAccess, accessor: String?, descriptor: String, emit: (ClassNode, Boolean) -> Int): Int {
+        val owner = checkNotNull(files.facts(property.owner))
+        val type = property.type.internalName()
+        val member = if (accessor == null) owner.fields.firstOrNull { it.name == property.field && it.desc == "L$type;" }?.access
+            else owner.methods.firstOrNull { it.name == accessor && it.desc == descriptor.format(type) }?.access
+        val reach = if (member == null) Reach.PRIVATE else reach(owner, member, listOf(Type.getObjectType(type)))
+        return if (reach == Reach.PRIVATE) PlanFormat.NO_CALL_SITE else emit(owner, reach == Reach.PACKAGE)
+    }
+
+    /** Classes the exact members below name at run time, besides the ones every plan lists. */
+    fun exactTypes(): List<String> = exactRoutes.flatMap { route -> route.parameters.map { it.type } + route.owner } +
+        propertyAccess.values.flatten().flatMap { listOf(it.owner, it.type) }
+
+    /** Serializes property accesses and exact route members independently of discovery facts. */
+    fun linkedMembers(emitter: CallSiteEmitter): Map<String, ByteArray> {
         if (exactRoutes.isEmpty() && propertyAccess.isEmpty()) return emptyMap()
+        // Components that inherit one property share its sites.
+        val sites = hashMapOf<Pair<String, String>, Pair<Int, Int>>()
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { out ->
-            out.writeInt(1)
+            out.writeInt(2)
             out.writeInt(exactRoutes.size)
             exactRoutes.forEach { route ->
                 out.writeUTF(route.owner)
@@ -229,6 +277,9 @@ internal class Callables(private val files: ClassFiles) {
                     out.writeOptionalUTF(it.getter)
                     out.writeOptionalUTF(it.setter)
                     out.writeOptionalUTF(it.field)
+                    val (read, write) = sites.getOrPut(it.owner to it.name) { read(it, emitter) to write(it, emitter) }
+                    out.writeInt(read)
+                    out.writeInt(write)
                 }
             }
         }
@@ -276,8 +327,8 @@ internal class Callables(private val files: ClassFiles) {
 
     /**
      * A Java class: kotlin-reflect picks the constructor with the fewest parameters (declaration order breaks ties, which
-     * the JVM does not guarantee, so a tie stays reflective), names unnamed parameters `argN` and never treats a platform
-     * type as nullable. Anything that would need the outer instance, a private constructor or an array stays reflective.
+     * the JVM does not guarantee, so a tie is rejected), names unnamed parameters `argN` and never treats a platform
+     * type as nullable.
      */
     private fun javaConstructor(owner: ClassNode, methods: List<MethodNode>): ConstructorFacts? {
         val candidates = methods.filterNot { it.access and Opcodes.ACC_SYNTHETIC != 0 }
@@ -287,30 +338,16 @@ internal class Callables(private val files: ClassFiles) {
             PlanDependency(type.boxedName(), constructor.parameters?.getOrNull(index)?.name ?: "arg$index",
                 constructor.qualifier(index), optional = false, nullable = false, open = true)
         }
-        val ownerPackage = owner.name.substringBeforeLast('/', "")
-        val helper = !owner.isPublic() || constructor.access and Opcodes.ACC_PUBLIC == 0
+        val reach = reach(owner, constructor.access, arguments.toList())
         val nested = owner.innerClasses.firstOrNull { it.name == owner.name }
         val fallback = when {
             candidates.count { Type.getArgumentTypes(it.desc).size == arguments.size } > 1 -> "Java constructor ambiguity"
             owner.access and Opcodes.ACC_ENUM != 0 -> "Java enum"
             nested != null && nested.access and Opcodes.ACC_STATIC == 0 -> "inner class receiver"
-            constructor.access and Opcodes.ACC_PRIVATE != 0 -> "JVM access"
-            arguments.any { it.sort == Type.ARRAY } -> "Java array parameter"
-            dependencies.any { !accessible(it.type, if (helper) ownerPackage else null) } -> "JVM access"
+            reach == Reach.PRIVATE -> "JVM access"
             else -> null
         }
-        return ConstructorFacts(constructor.desc, dependencies, fallback, helper = helper)
-    }
-
-    /** Whether [type] can be named from generated code in [packageName] (null: from the generated package). */
-    private fun accessible(type: String, packageName: String?): Boolean {
-        val element = if (type.startsWith("[")) {
-            val component = Type.getType(type.internalName()).elementType
-            if (component.sort != Type.OBJECT) return true
-            component.className
-        } else type
-        val node = files.facts(element) ?: return true
-        return node.access and Opcodes.ACC_PUBLIC != 0 || packageName != null && node.name.substringBeforeLast('/', "") == packageName
+        return ConstructorFacts(constructor.desc, dependencies, fallback, helper = reach == Reach.PACKAGE)
     }
 
     /**
@@ -354,21 +391,6 @@ internal class Callables(private val files: ClassFiles) {
         }
         if (access.isNotEmpty()) propertyAccess[owner.name.binaryName()] = access.sortedBy { it.name }
         return properties.values.filterNotNull().sortedBy { it.name }
-    }
-
-    fun isSimpleRoute(owner: ClassNode, method: MethodNode): Boolean {
-        if (!owner.isPublic() || method.access and Opcodes.ACC_PUBLIC == 0 || Type.getArgumentTypes(method.desc).size != 1) {
-            return false
-        }
-        val functions = when (val file = metadata(owner)) {
-            is KotlinClassMetadata.FileFacade -> file.kmPackage.functions
-            is KotlinClassMetadata.MultiFileClassPart -> file.kmPackage.functions
-            else -> return false
-        }
-        return functions.any {
-            it.signature?.name == method.name && it.signature?.descriptor == method.desc &&
-                it.receiverParameterType != null && it.valueParameters.isEmpty()
-        }
     }
 
     private fun erasedType(type: KmType, parameters: List<KmTypeParameter>, argument: Type?): String =

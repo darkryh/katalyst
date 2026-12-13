@@ -1,6 +1,8 @@
 package io.github.darkryh.katalyst.di.lifecycle
 
-import io.github.darkryh.katalyst.config.provider.ConfigPrefix
+import io.github.darkryh.katalyst.config.provider.ConfigAot
+import io.github.darkryh.katalyst.core.annotation.KatalystInternalApi
+import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
 import io.github.darkryh.katalyst.core.di.getAll
 import io.github.darkryh.katalyst.core.di.getOrNull
@@ -20,10 +22,26 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicReference
 
-@ConfigPrefix("readiness")
 internal data class ReadinessConfig(val checkTimeoutMs: Long = 1_000) {
     init {
-        require(checkTimeoutMs > 0) { "readiness.check-timeout-ms must be positive" }
+        require(checkTimeoutMs > 0) { "$KEY must be positive" }
+    }
+
+    companion object {
+        private const val KEY = "readiness.check-timeout-ms"
+        private const val TYPE = "ReadinessConfig"
+
+        /** The steps of a generated binder: the linker sees only the application's configuration classes. */
+        @OptIn(KatalystInternalApi::class)
+        fun bind(provider: ConfigProvider): ReadinessConfig = ConfigAot.withBindingPhase(provider) {
+            val raw = ConfigAot.read(provider, KEY, TYPE, "checkTimeoutMs", optional = true, nullable = false)
+            val timeout = ConfigAot.long(raw, KEY)
+            try {
+                if (timeout === ConfigAot.SKIPPED) ReadinessConfig() else ReadinessConfig(timeout as Long)
+            } catch (failure: IllegalArgumentException) {
+                throw ConfigAot.invalid(TYPE, failure)
+            }
+        }
     }
 }
 

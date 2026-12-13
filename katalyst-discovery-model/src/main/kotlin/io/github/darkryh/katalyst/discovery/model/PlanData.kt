@@ -24,6 +24,10 @@ data class PlanData(
     val testPlan: Boolean = false,
     /** Entries in [tables] that carry only the schema marker. */
     val schemaOnlyTables: Set<String> = emptySet(),
+    /** Every class the runtime asks for by name. The position is the index of its literal in the generated registry. */
+    val types: List<String> = emptyList(),
+    /** Per entry of [tables]: index into the generated table instances, or [PlanFormat.NO_CALL_SITE] (read reflectively). */
+    val tableSites: List<Int> = tables.map { PlanFormat.NO_CALL_SITE },
 )
 
 data class PlanComponent(
@@ -64,11 +68,12 @@ data class PlanRoute(
 
 /** Compact startup descriptor. The human/IDE-readable graph is generated separately. */
 object PlanFormat {
-    const val VERSION = 8
+    const val VERSION = 9
+    private const val VERSION_WITHOUT_REGISTRY = 8
     private const val VERSION_WITHOUT_SCHEMA_ONLY_TABLES = 7
     private const val VERSION_WITHOUT_DEPENDENCY_LABELS = 6
     /** Version of the generated dispatch, helper and contributor contract consumed by this runtime. */
-    const val GENERATED_ABI = 1
+    const val GENERATED_ABI = 2
     private const val MAX_BYTES = 8 * 1024 * 1024
     private const val MAX_RECORDS = 250_000
     private const val MAX_SECTION_BYTES = 2 * 1024 * 1024
@@ -78,11 +83,11 @@ object PlanFormat {
     /** Optional UTF-8 Gradle project path for a test plan. */
     const val TEST_PROJECT_SECTION = "katalyst.gradle.test-project"
     const val GENERATED_PACKAGE = "io.github.darkryh.katalyst.aot.generated"
-    /** The single generated class holding every direct constructor and route call site. */
+    /** The generated registry: class literals and direct constructor, route, table and property access. */
     const val CALL_SITES = "$GENERATED_PACKAGE.KatalystCallSites"
     /** The generated class binding configuration types directly (only written when at least one type qualifies). */
     const val CONFIG_BINDERS = "$GENERATED_PACKAGE.KatalystConfigBinders"
-    /** Simple-name prefix of generated same-package access helpers (non-public component classes). */
+    /** Simple-name prefix of generated access helpers, which live in the package of the members they reach. */
     const val ACCESS_HELPER_PREFIX = "KatalystAotAccess\$"
 
     fun write(output: DataOutputStream, plan: PlanData): Unit = with(output) {
@@ -146,6 +151,8 @@ object PlanFormat {
         }
         writeStrings(plan.classpath.dependencyLabels)
         writeStrings(plan.schemaOnlyTables.sorted())
+        writeStrings(plan.types)
+        writeList(plan.tableSites) { writeInt(it) }
     }
 
     /** Decodes and validates a complete plan within fixed aggregate byte and record budgets. */
@@ -197,8 +204,10 @@ object PlanFormat {
             )
             val labeledPlan = if (version == VERSION_WITHOUT_DEPENDENCY_LABELS) plan else
                 plan.copy(classpath = classpath.copy(dependencyLabels = strings()))
-            val completePlan = if (version <= VERSION_WITHOUT_SCHEMA_ONLY_TABLES) labeledPlan else
+            val schemaPlan = if (version <= VERSION_WITHOUT_SCHEMA_ONLY_TABLES) labeledPlan else
                 labeledPlan.copy(schemaOnlyTables = strings().requireUnique("schema-only table"))
+            val completePlan = if (version <= VERSION_WITHOUT_REGISTRY) schemaPlan else
+                schemaPlan.copy(types = strings(), tableSites = bounded.list(::readInt))
             bounded.complete()
             validate(completePlan)
             return completePlan
@@ -242,6 +251,9 @@ object PlanFormat {
         checkSites(plan.components.map { it.factory }, "constructor")
         checkSites(plan.routes.map { it.installer }, "route")
         checkSites(plan.configBinders, "config binder")
+        plan.types.requireUnique("plan type")
+        require(plan.tables.size == plan.tableSites.size) { "Plan table and instance counts differ" }
+        checkSites(plan.tableSites, "table")
     }
 
     private fun checkSites(sites: List<Int>, label: String) {

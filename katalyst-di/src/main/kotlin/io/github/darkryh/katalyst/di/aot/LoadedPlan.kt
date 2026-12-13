@@ -6,6 +6,7 @@ import io.github.darkryh.katalyst.discovery.model.ArchiveSeal
 import io.github.darkryh.katalyst.discovery.model.ClasspathSeal
 import io.github.darkryh.katalyst.discovery.model.DiscoveryRules
 import io.github.darkryh.katalyst.discovery.model.GenerationManifest
+import io.github.darkryh.katalyst.discovery.model.NativeStamp
 import io.github.darkryh.katalyst.discovery.model.PlanComponent
 import io.github.darkryh.katalyst.discovery.model.PlanData
 import io.github.darkryh.katalyst.discovery.model.PlanRoute
@@ -21,7 +22,9 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import kotlin.reflect.KClass
 
-internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated: Set<String>? = null) {
+internal val nativeRuntime: Boolean = System.getProperty("org.graalvm.nativeimage.imagecode") == "runtime"
+
+internal open class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated: Set<String>? = null) {
     val sections = AotPlanAccess.BootPlan(data.sections, loader, generated)
     val components = data.components.associateBy { it.name }
 
@@ -51,9 +54,22 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
         }, "katalyst-aot-prefetch").apply { isDaemon = true }.start()
     }
 
-    fun type(name: String): KClass<*> = Class.forName(name, false, loader).kotlin
+    private val typeIndices by lazy(LazyThreadSafetyMode.NONE) {
+        HashMap<String, Int>(data.types.size * 2).also { data.types.forEachIndexed { index, name -> it[name] = index } }
+    }
 
-    /** The generated call-site table, defined once on first use. */
+    /** The class literal the linker generated for [name], loaded but not initialized. */
+    open fun type(name: String): KClass<*> {
+        val index = checkNotNull(typeIndices[name]) { "Type $name is not in the generated registry. Rebuild the Katalyst plan." }
+        return try {
+            callSites.type(index)
+        } catch (failure: NoClassDefFoundError) {
+            // Report a class missing from the launch like a lookup by name does.
+            throw (failure.cause as? ClassNotFoundException)?.takeIf { it.message == name } ?: failure
+        }.kotlin
+    }
+
+    /** The generated registry, defined once on first use. */
     private val callSites: AotCallSites by lazy(LazyThreadSafetyMode.NONE) {
         Class.forName(PlanFormat.CALL_SITES, true, loader).asSubclass(AotCallSites::class.java)
             .getDeclaredConstructor().newInstance()
@@ -69,8 +85,16 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
     fun newInstance(component: PlanComponent, container: KatalystContainer): Any? =
         if (component.factory == PlanFormat.NO_CALL_SITE) null else callSites.create(component.factory, container)
 
-    fun routeInstaller(route: PlanRoute): ((Any) -> Unit)? =
-        route.installer.takeIf { it != PlanFormat.NO_CALL_SITE }?.let { index -> { receiver -> callSites.install(index, receiver) } }
+    fun routeInstaller(route: PlanRoute, container: KatalystContainer): ((Any) -> Unit)? =
+        route.installer.takeIf { it != PlanFormat.NO_CALL_SITE }
+            ?.let { index -> { receiver -> callSites.install(index, receiver, container) } }
+
+    /** Reads a table instance from its site. */
+    fun table(site: Int): Any = callSites.table(site)
+
+    fun readProperty(site: Int, instance: Any): Any? = callSites.read(site, instance)
+
+    fun writeProperty(site: Int, instance: Any, value: Any) = callSites.write(site, instance, value)
 
     companion object {
         private val logger = LoggerFactory.getLogger("KatalystAot")
@@ -111,12 +135,13 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
                 throw IllegalStateException("Katalyst AOT plan is required: ${failure.message}", failure)
             }
             // `-Dkatalyst.aot.prefetch=false` turns the class pre-loading thread off (diagnostics, one-CPU hosts).
-            if (!System.getProperty("katalyst.aot.prefetch").equals("false", true)) plan.prefetchClasses()
+            if (!nativeRuntime && !System.getProperty("katalyst.aot.prefetch").equals("false", true)) plan.prefetchClasses()
             logger.info("Katalyst discovery path: AOT")
             return plan
         }
 
         fun load(packages: List<String>? = null, verifyMain: Boolean = false): LoadedPlan {
+            if (nativeRuntime) return loadNative(LoadedPlan::class.java.classLoader, packages, verifyMain)
             val loader = Thread.currentThread().contextClassLoader
             check(loader == ClassLoader.getSystemClassLoader() && loader == LoadedPlan::class.java.classLoader) {
                 "unsupported launch classloader"
@@ -196,6 +221,19 @@ internal class LoadedPlan(val data: PlanData, val loader: ClassLoader, generated
             logger.debug("Katalyst AOT seal of {} dependencies checked in {} ms", data.classpath.dependencies.size,
                 sealNanos / 1_000_000.0)
             return selectedView()
+        }
+
+        internal fun loadNative(loader: ClassLoader, packages: List<String>?, verifyMain: Boolean): LoadedPlan {
+            val bytes = checkNotNull(loader.getResourceAsStream(PlanFormat.RESOURCE)) {
+                "No Katalyst boot plan in native image. Rebuild with nativeCompile."
+            }.use { it.readBytes() }
+            NativeStamp.requireVerified(bytes, loader.getResourceAsStream(NativeStamp.RESOURCE)?.use { it.readBytes() })
+            val data = DataInputStream(bytes.inputStream()).use(PlanFormat::read)
+            check(!data.testPlan && !data.mainClass.isNullOrBlank()) { "Native boot requires a production plan" }
+            // nativeCompile checked the entry point against this stamped plan. There is no JVM launcher frame.
+            productionRoots(data, packages, verifyMain = false)
+            if (verifyMain) BootstrapInventory.select(data, null)
+            return LoadedPlan(data, loader)
         }
 
         private fun verifyResourceOverlay(entry: File) {

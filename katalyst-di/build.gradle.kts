@@ -72,6 +72,7 @@ kover {
 
 kotlin.sourceSets.test {
     kotlin.srcDir(rootProject.file("harness/discovery-snapshots/src/test/kotlin"))
+    kotlin.srcDir(rootProject.file("harness/member-invocation/src/test/kotlin"))
 }
 
 // Deliberately unlinkable fixtures are exercised through the linker's diagnostics, not linked into the suite's plan.

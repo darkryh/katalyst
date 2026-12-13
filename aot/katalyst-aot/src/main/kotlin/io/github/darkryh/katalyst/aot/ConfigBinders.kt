@@ -108,9 +108,8 @@ internal class ConfigBinders(private val files: ClassFiles) {
         var defaults: String? = null
         if (optional) {
             val base = jvmParameters.joinToString(separator = "", prefix = "(") { it.descriptor }
-            val suffix = if (valueClass) "Ljava/lang/Object;" else MARKER
             val defaultsName = if (valueClass) "constructor-impl\$default" else "<init>"
-            defaults = base + "I".repeat((parameters.size + 31) / 32) + suffix + ")" + Type.getReturnType(descriptor).descriptor
+            defaults = base + "I".repeat((parameters.size + 31) / 32) + MARKER + ")" + Type.getReturnType(descriptor).descriptor
             if (owner.methods.none { it.name == defaultsName && it.desc == defaults && it.access and ACC_PUBLIC != 0 }) {
                 return null to "defaults constructor not found"
             }

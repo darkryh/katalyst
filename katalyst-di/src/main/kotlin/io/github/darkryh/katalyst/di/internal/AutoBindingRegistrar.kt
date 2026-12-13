@@ -12,6 +12,7 @@ import io.github.darkryh.katalyst.di.extension.ExtensionPoints
 import io.github.darkryh.katalyst.di.feature.KatalystBeanEngine
 import io.github.darkryh.katalyst.events.EventHandler
 import io.github.darkryh.katalyst.ktor.KtorModule
+import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import io.github.darkryh.katalyst.di.lifecycle.StartupHook
 import io.github.darkryh.katalyst.di.lifecycle.StartupHookRegistry
 import io.github.darkryh.katalyst.di.lifecycle.ReadyHook
@@ -20,6 +21,7 @@ import io.github.darkryh.katalyst.di.lifecycle.ShutdownHook
 import io.github.darkryh.katalyst.di.lifecycle.ShutdownHookRegistry
 import io.github.darkryh.katalyst.migrations.KatalystMigration
 import io.github.darkryh.katalyst.repositories.CrudRepository
+import io.github.darkryh.katalyst.repositories.Identifiable
 import io.ktor.server.application.*
 import io.ktor.server.routing.*
 import org.jetbrains.exposed.v1.core.Table as ExposedTable
@@ -72,7 +74,7 @@ class AutoBindingRegistrar(
 
     internal fun registerPlannedRoutes(plan: LoadedPlan, members: LinkedMembers) {
         plan.data.routes.forEach { route ->
-            val installer = plan.routeInstaller(route) ?: members.route(route, container)
+            val installer = plan.routeInstaller(route, container) ?: members.route(route, container)
             val module = DirectRouteFunctionModule(route.order, route.applicationReceiver, installer) {
                 "${route.owner}.${route.name}${route.descriptor}"
             }
@@ -91,7 +93,7 @@ class AutoBindingRegistrar(
      * Mapped tables are also registered under their concrete type in the active container.
      */
     internal fun registerPlannedTables(plan: LoadedPlan) {
-        val tables = instantiateTables(plan.data.tables.map { plan.type(it).java })
+        val tables = instantiateTables(plan, plan.data.tables.map { plan.type(it).java })
         registerDiscoveredTables(tables, plan.data.schemaOnlyTables)
     }
 
@@ -116,16 +118,17 @@ class AutoBindingRegistrar(
         }
     }
 
-    private fun instantiateTables(candidates: List<Class<*>>): Map<KClass<*>, ExposedTable> {
+    private fun instantiateTables(plan: LoadedPlan, candidates: List<Class<*>>): Map<KClass<*>, ExposedTable> {
         val results = mutableMapOf<KClass<*>, ExposedTable>()
         return try {
-            candidates.forEach { candidate ->
+            candidates.forEachIndexed { index, candidate ->
                 runCatching {
                     val kClass = candidate.kotlin
-                    val instance = if (SchemaTable::class.java.isAssignableFrom(candidate)) {
-                        candidate.schemaTableInstance()
-                    } else {
-                        candidate.instantiateTable()
+                    val site = plan.data.tableSites[index]
+                    val instance = when {
+                        site != PlanFormat.NO_CALL_SITE -> plan.table(site)
+                        SchemaTable::class.java.isAssignableFrom(candidate) -> candidate.schemaTableInstance()
+                        else -> candidate.instantiateTable()
                     }
 
                     if (instance is Table<*, *>) validateTableEntityIsIdentifiable(kClass)
@@ -202,8 +205,7 @@ class AutoBindingRegistrar(
     }
 
     private fun reportTableEntity(tableName: String?, entity: Class<*>) {
-        val identifiable = Class.forName("io.github.darkryh.katalyst.repositories.Identifiable")
-        if (!identifiable.isAssignableFrom(entity)) {
+        if (!Identifiable::class.java.isAssignableFrom(entity)) {
             logger.warn(
                 "⚠️  Table {} declares entity type {} which does NOT implement Identifiable<Id>. " +
                 "Repositories will fail at runtime. " +
@@ -222,7 +224,7 @@ class AutoBindingRegistrar(
     }
 
     /**
-     * Attempts to instantiate a class using appropriate strategy.
+     * Instantiates a table that generated code cannot reach because its field or constructor is private.
      *
      * Handles both Kotlin objects and regular classes:
      * - Objects: accesses the static INSTANCE field
@@ -237,7 +239,7 @@ class AutoBindingRegistrar(
     private fun Class<*>.schemaTableInstance(): ExposedTable {
         // A companion object's singleton field is declared on the enclosing class.
         val field = if (isKotlinObject()) getDeclaredField("INSTANCE") else
-            declaringClass?.declaredFields?.singleOrNull { it.name == simpleName && it.type == this }
+            declaringClass?.let { owner -> runCatching { owner.getDeclaredField(simpleName) }.getOrNull() }
         require(ExposedTable::class.java.isAssignableFrom(this) &&
             field != null && Modifier.isStatic(field.modifiers) && field.type == this
         ) { "$name implements SchemaTable and must be a Kotlin object that extends Exposed Table" }

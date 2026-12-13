@@ -25,7 +25,13 @@ object RouteCalls {
     val seen = mutableListOf<List<Any?>>()
 }
 
-fun Route.exactRoute(dep: ExactDep, label: String = "route-default", tag: Tag? = null) {
+fun Route.parameterizedRoute(dep: ExactDep, label: String = "route-default", tag: Tag? = null) {
     RouteCalls.seen += listOf(dep, label, tag)
+    katalystRouting { }
+}
+
+/** A private function without defaults has no direct call site. */
+private fun Route.exactRoute(dep: ExactDep, tag: Tag) {
+    RouteCalls.seen += listOf(dep, tag)
     katalystRouting { }
 }

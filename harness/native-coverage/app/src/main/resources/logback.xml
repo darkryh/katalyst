@@ -1,0 +1,35 @@
+<configuration>
+    <property name="LOGS" value="${LOG_DIR:-build/logs}"/>
+    <conversionRule conversionWord="shout" class="com.example.coverage.ShoutConverter"/>
+    <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder><pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{24} - %msg%n%ex{full}</pattern></encoder>
+    </appender>
+    <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+        <file>${LOGS}/plain.log</file>
+        <encoder><pattern>%level %X{request} %shout %replace(%msg){'warning','notice'}%n%rEx</pattern></encoder>
+    </appender>
+    <appender name="ROLLING" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter"><level>WARN</level></filter>
+        <file>${LOGS}/rolling.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOGS}/rolling.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>1MB</maxFileSize>
+            <maxHistory>3</maxHistory>
+            <totalSizeCap>5MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder class="ch.qos.logback.classic.encoder.JsonEncoder"/>
+    </appender>
+    <appender name="ASYNC" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>64</queueSize>
+        <appender-ref ref="ROLLING"/>
+    </appender>
+    <appender name="MEMORY" class="com.example.coverage.MarkerAppender">
+        <target>${LOGS}/custom.log</target>
+    </appender>
+    <logger name="coverage" level="INFO">
+        <appender-ref ref="FILE"/>
+        <appender-ref ref="ASYNC"/>
+        <appender-ref ref="MEMORY"/>
+    </logger>
+    <root level="INFO"><appender-ref ref="STDOUT"/></root>
+</configuration>

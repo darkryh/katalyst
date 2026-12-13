@@ -3,7 +3,6 @@ package io.github.darkryh.katalyst.di.config
 import io.github.darkryh.katalyst.di.aot.BootstrapInventory
 import io.github.darkryh.katalyst.di.aot.LoadedPlan
 import io.github.darkryh.katalyst.config.DatabaseConfig
-import io.github.darkryh.katalyst.config.provider.ConfigBinder
 import io.github.darkryh.katalyst.di.analysis.KnownPlatformTypes
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.core.di.KatalystContainer
@@ -264,7 +263,7 @@ internal fun bootstrapKatalystContainerInternal(
     BootstrapProgress.startLifecycle(BootstrapLifecycle.COMPONENT_DISCOVERY_REGISTRATION)
     try {
         (container.getOrNull<ConfigProvider>() ?: configurationSource)?.let { provider ->
-            readiness.configure(ConfigBinder.bind(ReadinessConfig::class, provider) as ReadinessConfig)
+            readiness.configure(ReadinessConfig.bind(provider))
         }
         logger.info("Starting ComponentRegistrationOrchestrator with dependency validation...")
         val orchestrator = ComponentRegistrationOrchestrator(

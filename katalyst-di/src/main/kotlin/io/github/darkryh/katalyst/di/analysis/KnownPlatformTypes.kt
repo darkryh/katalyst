@@ -6,6 +6,7 @@ import io.github.darkryh.katalyst.core.lifecycle.ApplicationReadiness
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
 import io.github.darkryh.katalyst.database.DatabaseFactory
 import io.github.darkryh.katalyst.database.SqlExecutor
+import io.github.darkryh.katalyst.di.aot.nativeRuntime
 import io.github.darkryh.katalyst.events.bus.EventBus
 import org.slf4j.Logger
 import kotlin.reflect.KClass
@@ -60,6 +61,8 @@ internal object KnownPlatformTypes {
     }
 
     private fun loadKClassOrNull(className: String): KClass<*>? {
-        return runCatching { Class.forName(className).kotlin }.getOrNull()
+        return runCatching { Class.forName(className).kotlin }.onFailure {
+            if (nativeRuntime && it !is ClassNotFoundException) throw it
+        }.getOrNull()
     }
 }

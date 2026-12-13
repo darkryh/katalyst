@@ -141,6 +141,9 @@ private fun wireApplication(target: Project, extension: KatalystAotExtension, st
         run.doFirst(RejectAmbiguousPlans(state.knownPlans, "run"))
     }
     qualifyFatArchives(target, extension, planFile)
+    target.pluginManager.withPlugin("org.graalvm.buildtools.native") {
+        wireNativeImage(target, link.flatMap { it.javaVersion })
+    }
     target.afterEvaluate {
         val launchOptions = launchJvmOptions(extension, launcher)
         target.tasks.named("startScripts", CreateStartScripts::class.java).configure { scripts ->

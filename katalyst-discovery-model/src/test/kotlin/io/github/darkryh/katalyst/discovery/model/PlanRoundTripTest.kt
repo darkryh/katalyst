@@ -73,13 +73,19 @@ class PlanRoundTripTest {
         val labeled = original.copy(classpath = original.classpath.copy(dependencyLabels = listOf("library.jar")))
         assertEquals(labeled, roundTrip(labeled))
 
-        val schemaOnly = original.copy(tables = listOf("app.A", "app.B"), schemaOnlyTables = setOf("app.B"))
+        val schemaOnly = original.copy(tables = listOf("app.A", "app.B"), schemaOnlyTables = setOf("app.B"),
+            tableSites = listOf(0, 1))
         assertEquals(schemaOnly, roundTrip(schemaOnly))
         val unknown = original.copy(tables = listOf("app.A"), schemaOnlyTables = setOf("app.Missing"))
         assertContains(assertFailsWith<IllegalArgumentException> { roundTrip(unknown) }.message.orEmpty(), "Schema-only tables")
 
-        // Version seven lacked only the trailing schema-only table list (an empty list is one int).
-        val encoded = encode { PlanFormat.write(it, original) }
+        // Version eight lacked the trailing type and table-site lists (an empty list is one int).
+        val encoded = encode { PlanFormat.write(it, original) }.dropLast(2 * Int.SIZE_BYTES).toByteArray()
+        val versionEight = encoded.copyOf()
+        java.nio.ByteBuffer.wrap(versionEight).putInt(8)
+        assertEquals(original, read(versionEight))
+
+        // Version seven also lacked the schema-only table list before them.
         val versionSeven = encoded.dropLast(Int.SIZE_BYTES).toByteArray()
         java.nio.ByteBuffer.wrap(versionSeven).putInt(7)
         assertEquals(original, read(versionSeven))
@@ -88,6 +94,27 @@ class PlanRoundTripTest {
         val versionSix = encoded.dropLast(2 * Int.SIZE_BYTES).toByteArray()
         java.nio.ByteBuffer.wrap(versionSix).putInt(6)
         assertEquals(original, read(versionSix))
+    }
+
+    @Test
+    fun `registry types and table sites round trip and are validated`() {
+        val original = plan(listOf(0, 1, 2), emptyMap())
+        val linked = original.copy(tables = listOf("app.T", "app.U"), types = listOf("app.T", "java.util.List"),
+            tableSites = listOf(PlanFormat.NO_CALL_SITE, 0))
+        assertEquals(linked, roundTrip(linked))
+        for ((malformed, reason) in listOf(
+            linked.copy(types = listOf("app.T", "app.T")) to "Duplicate plan type",
+            linked.copy(tableSites = listOf(0)) to "instance counts differ",
+            linked.copy(tableSites = listOf(0, 2)) to "table call-site index",
+        )) assertContains(assertFailsWith<IllegalArgumentException> { roundTrip(malformed) }.message.orEmpty(), reason)
+    }
+
+    @Test
+    fun `a plan from the previous generated ABI says how to fix it`() {
+        val encoded = encode { PlanFormat.write(it, plan(listOf(0, 1, 2), emptyMap())) }
+        java.nio.ByteBuffer.wrap(encoded).putInt(8).putInt(1)
+        assertEquals("generated AOT ABI version 1, expected 2. Rebuild the plan.",
+            assertFailsWith<IllegalArgumentException> { read(encoded) }.message)
     }
 
     @Test

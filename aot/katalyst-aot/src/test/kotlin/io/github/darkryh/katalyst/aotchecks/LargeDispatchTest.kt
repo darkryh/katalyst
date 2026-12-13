@@ -38,12 +38,12 @@ class LargeDispatchTest {
                 if (index % 2 == 0) assertIs<DispatchEven>(sites.create(index, container))
                 else assertIs<DispatchOdd>(sites.create(index, container))
                 val receiver = StringBuilder()
-                sites.install(index, receiver)
+                sites.install(index, receiver, container)
                 assertEquals(if (index % 2 == 0) "even" else "odd", receiver.toString())
             }
             for (invalid in listOf(-257, -1, count, count + 256)) {
                 assertFailsWith<IllegalStateException> { sites.create(invalid, container) }
-                assertFailsWith<IllegalStateException> { sites.install(invalid, StringBuilder()) }
+                assertFailsWith<IllegalStateException> { sites.install(invalid, StringBuilder(), container) }
             }
         }
     }

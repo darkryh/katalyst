@@ -290,7 +290,8 @@ abstract class NestedEventsDatabaseTest(private val dialect: TestDialect?) {
     fun `tolerated nested timeout preserves siblings and their children`() = assertNestedTimeout(strict = false)
 
     private fun assertNestedTimeout(strict: Boolean) = withDatabase {
-        configure<B>(failOnError = strict, timeoutMs = 100)
+        // The limit also counts real time, so it leaves room for slow SQL. The delay is virtual.
+        configure<B>(failOnError = strict, timeoutMs = 5_000)
         on<A> {
             record(it)
             injectedBus.publish(B(2))
@@ -298,7 +299,7 @@ abstract class NestedEventsDatabaseTest(private val dialect: TestDialect?) {
         on<B> {
             write(it.id)
             injectedBus.publish(C(3))
-            delay(200)
+            delay(10_000)
         }
         on<B> {
             record(B(4))

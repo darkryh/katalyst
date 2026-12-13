@@ -1,0 +1,121 @@
+name: Native images
+
+# Check native-sensitive changes before merge. The weekly run also covers changes outside these paths.
+on:
+  pull_request:
+    paths:
+      - 'aot/**'
+      - 'platform/**'
+      - '**/META-INF/native-image/**'
+      - 'katalyst-di/**'
+      - 'katalyst-discovery-model/**'
+      - 'katalyst-events-bus/**'
+      - 'katalyst-scheduler/**'
+      - 'http/**'
+      - 'data/**'
+      - 'config/**/src/main/**'
+      - 'observability/**/src/main/**'
+      - 'starter/**/build.gradle.kts'
+      - 'harness/native-*/**'
+      - 'gradle/libs.versions.toml'
+      - '.github/workflows/native.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [smoke, cio, netty, jetty]
+    env:
+      # Only the Jetty locale scenario switches to de_DE.UTF-8.
+      LC_ALL: C.UTF-8
+      # One image per runner, leaving space for Gradle and the database services.
+      NATIVE_IMAGE_OPTIONS: -J-Xmx6g --parallelism=4
+      GRADLE_OPTS: -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process -Dorg.gradle.workers.max=4
+      DB_URL: jdbc:postgresql://127.0.0.1:55432/verify
+      DB_USERNAME: verify
+      DB_PASSWORD: verify
+      MYSQL_URL: jdbc:mysql://127.0.0.1:53306/verify
+      MARIADB_URL: jdbc:mariadb://127.0.0.1:53307/verify
+      MYSQL_USERNAME: root
+      MYSQL_PASSWORD: verify
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: verify
+          POSTGRES_USER: verify
+          POSTGRES_PASSWORD: verify
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U verify -d verify"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: verify
+          MYSQL_ROOT_PASSWORD: verify
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 53306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_DATABASE: verify
+          MARIADB_ROOT_PASSWORD: verify
+          MARIADB_ROOT_HOST: '%'
+        ports:
+          - 53307:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check benchmark scheduling, sample retention and host guard
+        if: matrix.suite == 'smoke'
+        run: python3 -B -m unittest discover -s harness/native-benchmark
+
+      - name: Set up Oracle GraalVM 25
+        uses: graalvm/setup-graalvm@v1
+        with:
+          distribution: graalvm
+          java-version: '25.0.4'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare the host locale and isolated Maven repository
+        run: |
+          sudo locale-gen de_DE.UTF-8
+          echo "NATIVE_M2=$(mktemp -d)" >> "$GITHUB_ENV"
+
+      - name: Publish only to the isolated repository
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx3g "-Dmaven.repo.local=$NATIVE_M2" publishToMavenLocal
+
+      - name: Smoke test CIO (strict)
+        if: matrix.suite == 'smoke'
+        run: harness/native-smoke/run.sh
+
+      # CIO and Netty enforce strict registration. Jetty relies on feature and locale checks.
+      - name: Run full ${{ matrix.suite }} coverage
+        if: matrix.suite != 'smoke'
+        env:
+          ENGINES: ${{ matrix.suite }}
+        run: harness/native-coverage/run.sh
