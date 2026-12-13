@@ -207,9 +207,7 @@ than 3%. The order:
    Done; see [the baseline](#linux-baseline-2026-12-12).
 2. **Connections and threads per host.** The default pool limit is 10. JDBC parallelism defaults to
    `max(64, 2 × pool size)`, a concurrency limit, not a count of prestarted threads.
-3. **Lighter transactions.** Each root transaction creates up to two random UUIDs, takes the global locks of
-   `activeAttempts` and `TransactionTelemetry`, builds adapter reports and prepares event state even without events.
-   Semantics must not change.
+3. **Lighter transactions.** [Measured below](#step-3-lighter-transactions). Keep the current implementation.
 4. **PostgreSQL startup and redundant SQL.** Time each phase: pool, migration lock, migrations, schema check, first
    request. `CrudRepository.save` reloads after each update; try `UPDATE ... RETURNING`.
 5. **JSON and HTTP.** Profile raw bytes, serialization, content negotiation, injection and telemetry separately.
@@ -250,6 +248,29 @@ A first rough probe on macOS (small application, two runs, busy machine) gave th
 - Samples taken while a game was running on the host were discarded and repeated: all of the interrupted second round
   and the last groups of the first. This was decided by time, not by result.
 
+### Linux baseline on x86_64, 2026-12-13
+
+The same run on Ubuntu without a VM, i7-7700. Each group shares one physical core (two threads), 768 MiB and 10
+connections. PostgreSQL data is on tmpfs, because disk sync hid the differences. Do not compare the numbers with the
+other host. The low-memory JVM has a 64 MiB heap, Serial GC, compact headers and C1 only.
+
+| | Start to first DB response | Idle memory, one instance | Requests/s, one instance | Instances that fit | Their memory under load | Their total requests/s |
+|---|---|---|---|---|---|---|
+| CIO, default JVM | 1,679 ms | 108 MiB | 3,245 | 5 | 649 MiB | 816 |
+| CIO, low-memory JVM | 1,071 ms | 70 MiB | 3,057 | 8 | 705 MiB | 1,368 |
+| CIO, low-memory JVM + trained cache | 579 ms | 62 MiB | 2,775 | 8 | 639 MiB | 1,318 |
+| **CIO, native** | **86 ms** | **14 MiB** | **4,995** | **10 or more** | **125 MiB** | **2,922** |
+| Netty, default JVM | 1,892 ms | 122 MiB | 5,893 | 4 | 557 MiB | 1,392 |
+| Netty, low-memory JVM | 1,210 ms | 81 MiB | 5,463 | 7 | 669 MiB | 2,286 |
+| Netty, low-memory JVM + trained cache | 646 ms | 68 MiB | 5,291 | 8 | 659 MiB | 2,016 |
+| **Netty, native** | **99 ms** | **12 MiB** | **7,499** | **10 or more** | **142 MiB** | **5,087** |
+
+- **The throughput columns favor native.** Twelve seconds do not warm up a JVM on this host, least of all several JVMs
+  sharing one core. Treat them as the first minute after a deployment. A run with a long warmup is in progress.
+- `-Xmx64m` on the native image changed neither memory nor throughput beyond the spread. Limit the container instead.
+- One k6 window ended one arrival short without dropping any. That sample was first rejected, then accepted when the
+  rule was corrected for all samples. One sample with a slow CPU canary was discarded and repeated.
+
 ### Step 2, connections and threads
 
 [Linux x86_64 experiments](../../harness/native-benchmark/density.md) on one physical core,
@@ -262,6 +283,37 @@ Five interleaved pairs per setting supported two opt-in changes for this shared 
 I/O parallelism four gained 26% and 62% respectively. Neither setting belongs in the defaults.
 Keep the separate JDBC dispatcher limit. At two or four JDBC workers with one connection
 and four waiters, four checkouts timed out before a suspended holder could finish.
+
+### Step 3, lighter transactions
+
+One Netty instance, ten PostgreSQL connections, equal shares of `/id`, `/page` and `/write`.
+On Linux arm64 in a desktop VM, async-profiler sampled JDK 25 request workers after 45 seconds
+of warmup. Each sample went to the nearest library frame. The 100-second CPU recording and a
+120-second CPU and allocation recording put Katalyst at 3.20–3.33% of worker CPU, including
+2.91–3.02% in transactions. Katalyst accounted for 13.3% of sampled allocation.
+The PostgreSQL driver, Hikari and Exposed took 34.2%, 3.9% and 3.0% of worker CPU
+and 9.5%, 0.7% and 16.6% of allocation respectively.
+
+Adapters led transaction CPU at 1.01%. Omitting success reports discarded by the manager
+cut estimated adapter allocation from 846 to 119 bytes per request. Failure logs still
+need elapsed time. UUID generation took 0.84%, telemetry 0.09% and event state 0.02%.
+A separate 90-second JFR recording of monitor waits of at least 100 µs found 2.34 seconds
+for Katalyst UUIDs, 1.17 seconds for active attempts and 0.28 ms for telemetry, summed across
+workers. These wait times can overlap and exclude shorter waits.
+The profiles gave little reason to change ID generation, synchronization or event queues.
+
+On Linux x86_64 with the [step 2 CPU layout and tmpfs](../../harness/native-benchmark/density.md),
+five interleaved pairs per runtime used 12 seconds of native or 60 seconds of JVM warmup,
+25 seconds with 40 closed-loop users, then 10 seconds at 1,000 requests/s.
+
+| Runtime | Original requests/s, median [range] | Without success reports | Change |
+|---|---:|---:|---:|
+| Native | 5,552 [5,422–5,568] | 5,549 [5,386–5,665] | −0.05% |
+| Default JVM | 5,582 [5,491–5,716] | 5,582 [5,370–5,716] | −0.01% |
+
+All 20 trials completed without errors or dropped arrivals. Both throughput and fixed-rate
+p99 ranges overlapped. Neither runtime gained 3% beyond the spread. The adapter change was
+reverted. The manager and registry parity tests remain.
 
 ### Gates
 
@@ -356,7 +408,7 @@ If native misses the gates it stays experimental or is dropped. The registry wor
 | 2. Registry and direct calls | Complete and reviewed on macOS arm64. Over 3,100 tests on three databases, all engines, 9 of 9 deliberate breaks caught |
 | 3. Real application coverage | Complete and reviewed on macOS arm64: 3,159 tests, 21 native checks each on Netty (strict) and Jetty (ordinary). Linux arm64 checked once by hand |
 | 4. CI and documentation | Complete and reviewed on macOS arm64: CIO and Netty 21 of 21 (strict), Jetty 23 of 23 (ordinary). The GitHub Linux jobs have not run yet |
-| 5. Optimization (Round 2) | In progress: step 2, connections and threads per host |
+| 5. Optimization (Round 2) | In progress. Steps 1 to 3 complete and reviewed. Step 4, startup and redundant SQL, is next |
 
 ## To resume
 
