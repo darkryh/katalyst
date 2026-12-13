@@ -266,7 +266,8 @@ other host. The low-memory JVM has a 64 MiB heap, Serial GC, compact headers and
 | **Netty, native** | **99 ms** | **12 MiB** | **7,499** | **10 or more** | **142 MiB** | **5,087** |
 
 - **The throughput columns favor native.** Twelve seconds do not warm up a JVM on this host, least of all several JVMs
-  sharing one core. Treat them as the first minute after a deployment. A run with a long warmup is in progress.
+  sharing one core. Treat them as the first minute after a deployment. With 60 seconds of warmup, one default Netty JVM
+  matched one native instance on the database routes (step 3). Groups of fully warm JVMs were not measured.
 - `-Xmx64m` on the native image changed neither memory nor throughput beyond the spread. Limit the container instead.
 - One k6 window ended one arrival short without dropping any. That sample was first rejected, then accepted when the
   rule was corrected for all samples. One sample with a slow CPU canary was discarded and repeated.
@@ -408,10 +409,10 @@ If native misses the gates it stays experimental or is dropped. The registry wor
 | 2. Registry and direct calls | Complete and reviewed on macOS arm64. Over 3,100 tests on three databases, all engines, 9 of 9 deliberate breaks caught |
 | 3. Real application coverage | Complete and reviewed on macOS arm64: 3,159 tests, 21 native checks each on Netty (strict) and Jetty (ordinary). Linux arm64 checked once by hand |
 | 4. CI and documentation | Complete and reviewed on macOS arm64: CIO and Netty 21 of 21 (strict), Jetty 23 of 23 (ordinary). The GitHub Linux jobs have not run yet |
-| 5. Optimization (Round 2) | In progress. Steps 1 to 3 complete and reviewed. Step 4, startup and redundant SQL, is next |
+| 5. Optimization (Round 2) | Stopped on 2026-12-13 after steps 1 to 3, by decision of the maintainer. No production default changed. Step 4 was stopped before any change, step 5 and the native tuning were not started |
 
 ## To resume
 
 1. Check out `exp/graalvm-native` and read this file.
 2. GraalVM: Oracle GraalVM 25.0.4 for macOS arm64 is the version measured.
-3. Continue at the first milestone that is not done, and update the table when one is.
+3. Optimization is stopped. Ask the maintainer before continuing with steps 4 and 5.
