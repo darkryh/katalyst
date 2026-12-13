@@ -274,6 +274,11 @@ Read by `database { fromConfiguration() }`. Required: `database.url`, `database.
 Omitted pool keys fall back to HikariCP-oriented defaults. Override individual values in code
 through the `database { … }` block.
 
+The JDBC cap does not reserve threads. Keep the default unless you have tested bursts with
+suspended transactions. If every worker blocks waiting for a connection, the transaction
+holding the last connection may have to wait for a checkout timeout before it can resume.
+This can happen even at twice the pool size. Check for timeouts even when retries succeed.
+
 ## Server deployment keys
 
 Read on every boot — the engine needs them — whether or not `enableServerTuning()` is set
@@ -293,12 +298,25 @@ Read on every boot — the engine needs them — whether or not `enableServerTun
 | `connectionGroupSize` | int | Accept threads (Netty). **Required.** |
 | `workerGroupSize` | int | Parsing threads (Netty). **Required.** |
 | `callGroupSize` | int | Application threads (Netty). **Required.** |
+| `shareWorkGroup` | boolean | Netty only. Use the same event loops for socket work and application calls. Defaults to `false`. |
 | `maxInitialLineLength` | int (bytes) | **Required.** |
 | `maxHeaderSize` | int (bytes) | **Required.** |
 | `maxChunkSize` | int (bytes) | **Required.** |
 | `connectionIdleTimeoutMs` | long (ms) | **Required.** |
 | `requestTimeoutMs` | long (ms) | Optional. |
 | `maxThreads` / `minThreads` | int | Optional. Jetty thread pool, must be > 0 when set; ignored by other engines. |
+
+When several Netty instances share a core, try setting `shareWorkGroup` to `true`
+under `ktor.deployment`. In the [density benchmark](../../harness/native-benchmark/density.md),
+ten native processes served 17% more requests in total. A single JVM had a higher p99
+under maximum load. Check tail latency with your own traffic, especially if application
+code blocks a thread.
+
+For CIO on a similarly constrained host, test `-Dkotlinx.coroutines.io.parallelism=4`
+as a JVM option or a native executable argument. In the same benchmark it raised
+total throughput by 26% at ten native instances. It limits shared `Dispatchers.IO`
+work across the process. Test other blocking work and bursts before adopting it.
+Leave `database.jdbcParallelism` at its separate default.
 
 TLS settings live under `ktor.security.ssl` (`keyStore`, `keyAlias`, `keyStorePassword`,
 `privateKeyPassword`, `trustStore`, `trustStorePassword`, and provider/factory options).

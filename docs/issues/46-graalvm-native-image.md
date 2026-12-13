@@ -205,7 +205,8 @@ than 3%. The order:
    whose cost does not grow with the data (`/smoke` and `/rich` do).
    `harness/native-benchmark` runs CIO and Netty with ten pooled connections across the group.
    Done; see [the baseline](#linux-baseline-2026-12-12).
-2. **Connections and threads per host.** The defaults are 10 connections and at least 64 JDBC threads per instance.
+2. **Connections and threads per host.** The default pool limit is 10. JDBC parallelism defaults to
+   `max(64, 2 × pool size)`, a concurrency limit, not a count of prestarted threads.
 3. **Lighter transactions.** Each root transaction creates up to two random UUIDs, takes the global locks of
    `activeAttempts` and `TransactionTelemetry`, builds adapter reports and prepares event state even without events.
    Semantics must not change.
@@ -225,7 +226,7 @@ A first rough probe on macOS (small application, two runs, busy machine) gave th
 
 ### Linux baseline, 2026-12-12
 
-`harness/native-benchmark/run.sh full` on a Linux arm64 Docker VM (Apple M4). Each group shares 2 CPUs, 768 MiB and
+`harness/native-benchmark/run.sh full` on a Linux arm64 Docker VM (macOS host, Apple M4). Each group shares 2 CPUs, 768 MiB and
 10 PostgreSQL connections. Start is the median of 30 runs with an existing schema. The rest are medians of 3 rounds.
 
 | | Start to first DB response | Idle memory, one instance | Requests/s, one instance | Instances that fit | Their memory under load | Their total requests/s |
@@ -242,14 +243,29 @@ A first rough probe on macOS (small application, two runs, busy machine) gave th
   not test the JVM regression gate or a real application.
 - Ten is the limit of the test (one connection each), not of native memory.
 - **More instances do not add traffic when the CPU is the limit.** Every variant served fewer requests in total as a
-  group than alone. Netty native lost 41% from 1 to 10 instances. Step 2 looks for the cause.
+  group than alone. Netty native lost 41% from 1 to 10 instances. See the separate step 2 controls below.
 - The slow PostgreSQL start seen on macOS does not happen on Linux. Of the 66 ms, SCRAM authentication costs about 10.
 - Two single-instance trials (Netty native, CIO default JVM) dropped 30 and 246 of 15,000 arrivals at the fixed rate and
   were measured again. The cause is unknown; both runtimes were affected once. The table contains only the retries.
 - Samples taken while a game was running on the host were discarded and repeated: all of the interrupted second round
   and the last groups of the first. This was decided by time, not by result.
 
-Gates, measured over at least 30 cold starts plus sustained load, in a Linux container with limited CPU
+### Step 2, connections and threads
+
+[Linux x86_64 experiments](../../harness/native-benchmark/density.md) on one physical core,
+two hardware threads and ten PostgreSQL connections. Splitting one native instance into ten
+raised CPU time per request from 224 to 413 µs on Netty and 328 to 707 µs on CIO.
+Even JSON alone lost 42% and 51% of throughput. More connections recovered only part of the loss.
+
+Five interleaved pairs per setting supported two opt-in changes for this shared host. Netty
+`shareWorkGroup` gained 17% at ten native instances and lost 0.6% on one JVM. CIO with shared
+I/O parallelism four gained 26% and 62% respectively. Neither setting belongs in the defaults.
+Keep the separate JDBC dispatcher limit. At two or four JDBC workers with one connection
+and four waiters, four checkouts timed out before a suspended holder could finish.
+
+### Gates
+
+Measure over at least 30 cold starts plus sustained load, in a Linux container with limited CPU
 and memory, against the JVM **with** its trained AOT cache:
 
 | Check | Pass if |
@@ -340,7 +356,7 @@ If native misses the gates it stays experimental or is dropped. The registry wor
 | 2. Registry and direct calls | Complete and reviewed on macOS arm64. Over 3,100 tests on three databases, all engines, 9 of 9 deliberate breaks caught |
 | 3. Real application coverage | Complete and reviewed on macOS arm64: 3,159 tests, 21 native checks each on Netty (strict) and Jetty (ordinary). Linux arm64 checked once by hand |
 | 4. CI and documentation | Complete and reviewed on macOS arm64: CIO and Netty 21 of 21 (strict), Jetty 23 of 23 (ordinary). The GitHub Linux jobs have not run yet |
-| 5. Optimization (Round 2) | In progress: step 1, the Linux benchmark |
+| 5. Optimization (Round 2) | In progress: step 2, connections and threads per host |
 
 ## To resume
 

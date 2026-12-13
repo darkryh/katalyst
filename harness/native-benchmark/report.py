@@ -21,7 +21,9 @@ def summary(data):
     def series(rows, key):
         return [v for k, v in rows.items() if k.startswith(key + "/")]
     lines = ["# Linux benchmark", "",
-             f"Each group shares 2 app CPUs, {data['inputs']['memory_mib']} MiB and {data['inputs']['connections']} pooled connections.",
+             f"CPU sets (application, PostgreSQL, k6) {data['inputs']['cpus']}.",
+             f"PostgreSQL storage: {data['inputs']['pg_storage']}.",
+             f"Each group shares {data['inputs']['memory_mib']} MiB and {data['inputs']['connections']} pooled connections.",
              "Medians [min–max] in ms and MiB. Deltas compare with the same engine's trained JVM.",
              "A ~ marks overlapping ranges or a difference below 3% (indistinguishable here, not a confidence test).", ""]
     if opt["starts"] < 30 or "native" not in opt["variants"]:

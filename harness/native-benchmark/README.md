@@ -1,7 +1,7 @@
 # Native benchmark
 
-Run from the repository root with Python 3.9+, the Docker CLI and a Linux Docker VM
-(arm64 or x86_64, at least 9 CPUs, 7 GiB and cgroup v2 with `memory.peak`).
+Run from the repository root with Python 3.9+, the Docker CLI and Linux containers
+(arm64 or x86_64, 7 GiB and cgroup v2 with `memory.peak`).
 Set `NATIVE_M2` to an absolute path to an isolated Maven repository containing the
 matching Katalyst build, including the plugin markers and BOM. Nothing is published.
 
@@ -10,11 +10,28 @@ harness/native-benchmark/run.sh quick
 harness/native-benchmark/run.sh full
 ```
 
-Use an idle VM. Native compilation refuses to start alongside any running container.
+The default CPU sets require nine logical CPUs. To use eight with sibling pairs
+four apart, export these variables before running any benchmark command.
+
+```sh
+export KAT_APP_CPUS=0,4 KAT_PG_CPUS=1,5 KAT_LOAD_CPUS=2,3,6,7
+```
+
+Each set must be nonempty, disjoint and within Docker's CPU count. Results record
+the sets in app, PostgreSQL and k6 order. Keep each physical core's siblings together.
+
+By default PostgreSQL uses a fresh Docker volume. If storage sync dominates writes,
+`export KAT_PG_STORAGE=tmpfs` puts its data on a private 2 GiB RAM filesystem.
+This keeps PostgreSQL's commit settings but removes durable storage. Report that
+choice and use the same storage on both sides. Do not infer production write rates.
+
+Use an idle host. Native compilation refuses to start alongside any running container.
 The first run builds both engines serially with Oracle GraalVM native-image:25,
 six compiler threads and a 5 GiB heap. Allow roughly 20–30 minutes extra for this
 one-time step. With cached binaries, quick takes about 4–6 minutes and full targets
-95–120 minutes. OOM retries, downloads and slow hardware can extend that estimate.
+95–120 minutes on a fast VM. Budget extra time for 1,080 container launches.
+For example, an extra three seconds per launch adds 54 minutes before load tests.
+OOM retries, downloads and slow hardware can extend that estimate.
 `quick --jvm-only` exercises the pipeline without native compilation.
 
 The command prints its results directory under `harness/native-benchmark/build/`.
@@ -34,7 +51,7 @@ labelled with its random run ID, including on errors, Ctrl-C and SIGTERM.
   Katalyst readiness file and `AOTCacheOutput` as in the plugin. `AOTMode=on`
   requires that archive. The other launches use the same sources compiled with
   `nativeCompile`, at default heap size and with `-Xmx64m`.
-- All launches use Temurin 25.0.1+8 on CPUs 0–1. PostgreSQL 17.7 uses 2–4.
+- By default, launches use Temurin 25.0.1+8 on CPUs 0–1. PostgreSQL 17.7 uses 2–4.
   Grafana k6 1.4.2 uses 5–8. One instance gets 768 MiB and ten JDBC connections.
   Density divides those same limits among N instances sharing the same CPUs.
   Remainder connections go to the first instances. Swap is disabled for the apps.
@@ -56,6 +73,20 @@ labelled with its random run ID, including on errors, Ctrl-C and SIGTERM.
   does not wait for responses. Drops and missing arrivals invalidate a run.
   The closed result measures throughput at that concurrency. Check generator
   and database headroom before interpreting it as an application ceiling.
+
+## Host checks
+
+On Linux the runner watches for a GitHub Actions job. Set `KAT_BUSY` to an exact
+`pgrep -x` pattern to watch for other heavy programs instead. It checks before each build and trial, every half second during
+them and at completion. If the host becomes busy it stops its own work, waits
+and repeats the interrupted unit. A failed process check stops the run.
+
+Before each cold launch or load group, two parallel SHA-256 streams each hash
+64 MiB on the app CPUs. `canary` is elapsed time in seconds inside the container.
+The reference is the median of seven initial runs and accepted readings so far.
+A deviation over 25% in either direction discards the attempt before the workload
+and retries it. The raw results keep the rejected attempts. This detects a slow
+host at the boundary of a trial. It cannot exclude interference that starts later.
 
 ## Reading the results
 
@@ -86,3 +117,58 @@ overlapping ranges or changes below 3% as noise. Quick numbers are diagnostic on
 
 See [follow-up experiments](proposals.md). This fixture cannot establish the
 pre-change JVM regression gate or real-application compatibility.
+
+## Density diagnostics
+
+Use the same isolated repository, cached binaries and idle host as above.
+Run one command at a time from the repository root. Use a new output file for a new run.
+Reuse it to resume the same run.
+
+```sh
+python3 -B harness/native-benchmark/ab.py sweep --reps 3 --output native.jsonl
+python3 -B harness/native-benchmark/ab.py sweep --reps 3 --jvm --output jvm.jsonl
+python3 -B harness/native-benchmark/ab.py generator --reps 5 --output generator.jsonl
+python3 -B harness/native-benchmark/ab.py warmup --reps 5 --output warmup.jsonl
+python3 -B harness/native-benchmark/ab.py share --engine netty --output share.jsonl
+python3 -B harness/native-benchmark/ab.py pool --engine cio --output pool.jsonl
+python3 -B harness/native-benchmark/ab.py io8 --engine cio --output io8.jsonl
+python3 -B harness/native-benchmark/ab.py io4 --engine cio --output io4.jsonl
+```
+
+The runner shares the full benchmark's lock and host checks. A sandbox
+without process access can use `--watch FILE` with a host monitor appending Unix
+seconds and `idle` or `busy` once a second. A stale or broken feed stops the run.
+
+- **Sweep** runs each control once per engine in shuffled order. Use `--reps` for
+  more rounds. Native uses 1, 2, 5 and 10 processes. The default JVM uses 1, 2
+  and 4, the largest group in the initial JVM baseline. Compare 10 and 20 total connections at every count,
+  plus 5 connections at five native or four JVM instances. JSON-only runs keep
+  both payload sizes. The sticky control pins each of the 40 closed-loop virtual
+  users to one app. This changes load balancing as well as the number of sockets.
+  Warmup, closed loop and fixed rate take 4, 8 and 4 seconds per group.
+- **Controls** use the same short phases. `generator` compares JSON-only runs
+  on one instance with and without keeping response bodies in k6. Warmup
+  validates the same bodies in both cases. `warmup` compares 4 and 45 seconds
+  of warmup on four default JVMs with ten connections.
+- **Paired trials** run at least five interleaved pairs at ten native instances
+  and again on a single default JVM, with phases of 12, 15 and 8 seconds.
+  Choose one change per invocation. `pool` doubles the total to 20. `idle` sets
+  minimum idle to one with the same maximum (five native instances).
+  `calls` or `workers` sets that engine group to two. `share` enables Netty's
+  shared work group. `sticky` changes client assignment only. `jdbc2` and
+  `jdbc4` set JDBC parallelism to two or four times the pool size. Both failed
+  the suspended-holder guard and are for diagnosis only.
+- Each JSON line after the inputs describes one trial. Failures including dropped
+  arrivals remain in the file and reject the run, except a single unsent arrival at the
+  end of the window. Interrupted and canary-rejected attempts get repeated. A throughput
+  pass requires the slowest density candidate to beat
+  the fastest control by at least 3% and the single JVM median to lose at most 3%.
+  Never infer a win from the sweep or from changing the load generator.
+- `closed.routes` and `fixed.routes` contain p50 and p99 in ms. During closed
+  load, `cpu` records cgroup user and system seconds over each sample interval.
+  Divide by `seconds` to get logical CPUs used. Check the recorded sets for capacity.
+  Thread names and voluntary and involuntary switches cover PID 1 only.
+  Linux truncates thread names. `switches_by_name` groups by the visible name.
+  Switch deltas exclude threads absent from either snapshot. Established port
+  8080 sockets are counted per network namespace. `connections` counts live
+  JDBC sessions on PostgreSQL. It cannot show pending application checkouts.

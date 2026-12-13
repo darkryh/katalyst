@@ -9,7 +9,7 @@ import random
 import signal
 import sys
 
-from lab import BUILD, Lab, POOL, group, inputs
+from lab import BUILD, Lab, POOL, group, inputs, guarded, sample
 from report import summary
 
 
@@ -35,15 +35,22 @@ def run(lab, path, data):
     for engine in ("cio", "netty"):
         # Train through readiness on this VM. Prime both existing schemas after every resume.
         print(f"Training {engine}", flush=True)
-        log = lab.app(engine, "train", "training")
+        log = guarded(lab, lambda: lab.app(engine, "train", "training"))
         if "[error][aot]" in log or "AOTCache creation is complete" not in log:
             raise RuntimeError(log[-1600:])
-        lab.app(engine, "aot", "prime", trust=True)
+        guarded(lab, lambda: lab.app(engine, "aot", "prime", trust=True))
+
+    if "canaries" not in data:
+        data["canaries"] = lab.calibrate()
+        save(path, data)
 
     def record(rows, key, measure):
         if key not in rows:
             print(key, flush=True)
-            value = measure()
+            def discard(row):
+                data.setdefault("discarded", []).append(dict(key=key, **row))
+                save(path, data)
+            value = sample(lab, measure, data["canaries"], discard)
             rows[key] = value
             save(path, data)
         return rows[key]
@@ -93,6 +100,7 @@ def main():
     print("Estimated time with cached binaries", "4–6 minutes" if quick else "95–120 minutes",
           "plus about 20–30 minutes for two uncached native builds." if not args.jvm_only else "(JVM only).")
     metadata = inputs()
+    print("App, PostgreSQL, k6 CPU sets", metadata["cpus"], flush=True)
     tag = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()[:16]
     out = BUILD / (tag + ("-jvm" if args.jvm_only else ""))
     path = out / f"{args.mode}-{args.series}"

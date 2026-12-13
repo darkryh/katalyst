@@ -1,5 +1,5 @@
 """Linux containers, cold-start instrumentation and memory snapshots."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+from statistics import median
 import time
 import uuid
 
@@ -18,7 +20,24 @@ PG = "postgres:17.7-alpine"
 K6 = "grafana/k6:1.4.2"
 BUDGET = 768  # MiB shared across all app containers
 POOL = 10
-APP_CPUS, PG_CPUS, LOAD_CPUS = "0-1", "2-4", "5-8"
+PG_STORAGE = os.environ.get("KAT_PG_STORAGE", "volume")
+
+
+def layout(env, count):
+    sets = tuple(env.get(f"KAT_{name}_CPUS", default)
+                 for name, default in (("APP", "0-1"), ("PG", "2-4"), ("LOAD", "5-8")))
+    used = set()
+    for cpus in sets:
+        for group in cpus.split(","):
+            low, _, high = group.partition("-")
+            start, end = int(low), int(high or low)
+            if not 0 <= start <= end < count or used.intersection(range(start, end + 1)):
+                raise ValueError(f"need disjoint CPU sets within 0..{count-1}: {sets}")
+            used.update(range(start, end + 1))
+    return sets
+
+
+APP_CPUS, PG_CPUS, LOAD_CPUS = layout(os.environ, 65536)
 LABEL = "kat-bench.run"
 
 
@@ -31,14 +50,31 @@ def docker(*args, timeout=90):
     return result.stdout.strip()
 
 
+def pg_storage(kind, name):
+    if kind == "volume":
+        return ["-v", name + ":/var/lib/postgresql/data"]
+    if kind == "tmpfs":
+        return ["--tmpfs", "/var/lib/postgresql/data:rw,size=2g"]
+    raise ValueError("KAT_PG_STORAGE must be volume or tmpfs")
+
+
+def identity(info):
+    """Docker's total memory changes by a few KiB after a reboot. Whole GiB identify the host."""
+    arch, cpus, memory, cgroup = info.split()
+    return [arch, cpus, str(round(int(memory) / 1024**3)), cgroup]
+
+
 def inputs():
+    pg_storage(PG_STORAGE, "check")
     m2 = Path(os.environ["NATIVE_M2"]).resolve()
     artifacts = m2 / "io/github/darkryh/katalyst"
     if not artifacts.is_dir() or m2 == (Path.home() / ".m2/repository").resolve():
         raise ValueError("NATIVE_M2 must contain the isolated Katalyst build")
-    host = docker("info", "--format", "{{.Architecture}} {{.NCPU}} {{.MemTotal}} {{.CgroupVersion}}").split()
-    if int(host[1]) < 9 or int(host[2]) < 7 * 1024**3 or host[3] != "2":
-        raise RuntimeError("need at least 9 Linux CPUs, 7 GiB and cgroup v2 with memory.peak")
+    info = docker("info", "--format", "{{.Architecture}} {{.NCPU}} {{.MemTotal}} {{.CgroupVersion}}")
+    host = info.split()
+    layout(os.environ, int(host[1]))
+    if int(host[2]) < 7 * 1024**3 or host[3] != "2":
+        raise RuntimeError("need at least 7 GiB and cgroup v2 with memory.peak")
     images = {}
     for image in (GRAAL, JDK, PG, K6):
         if not docker("image", "ls", "-q", image):
@@ -53,11 +89,101 @@ def inputs():
             if file.is_file():
                 digest.update(str(file.relative_to(base)).encode())
                 digest.update(file.read_bytes())
-    return dict(host=host, images=images, source=digest.hexdigest(), cpus=[APP_CPUS, PG_CPUS, LOAD_CPUS],
-                memory_mib=BUDGET, connections=POOL)
+    return dict(host=identity(info), images=images, source=digest.hexdigest(), cpus=[APP_CPUS, PG_CPUS, LOAD_CPUS],
+                memory_mib=BUDGET, connections=POOL, pg_storage=PG_STORAGE)
+
+
+def busy():
+    """A CI job on Linux, or a process named in KAT_BUSY (an exact pgrep pattern) on a desktop."""
+    names = os.environ.get("KAT_BUSY")
+    if sys.platform != "linux" and not names:
+        return False
+    args = ["-x", names] if names else ["-f", r"[b]in/Runner\.Worker"]
+    code = subprocess.call(["pgrep", *args], stdout=subprocess.DEVNULL)
+    if code not in (0, 1):
+        raise RuntimeError("cannot check host processes")
+    return code == 0
+
+
+def guarded(owner, operation, check=busy, discard=None):
+    while True:
+        while check():
+            time.sleep(2)
+        owner.interrupted = False
+        with ThreadPoolExecutor(1) as worker:
+            future = worker.submit(operation)
+            try:
+                while True:
+                    done, _ = wait([future], timeout=.5)
+                    if check():
+                        print("Host busy, discarding and waiting", flush=True)
+                        owner.interrupt()
+                        if discard:
+                            discard(dict(discarded="busy"))
+                        break
+                    if done:
+                        return future.result()
+            except BaseException:
+                if not future.done():
+                    owner.interrupt()
+                raise
+
+
+def sample(owner, operation, history, discard, check=busy):
+    def attempt():
+        value = owner.canary()
+        reference = median(history)
+        if abs(value / reference - 1) > .25:
+            return dict(discarded="canary", canary=value, reference=reference)
+        return dict(operation(), canary=value, reference=reference)
+
+    while True:
+        row = guarded(owner, attempt, check, discard)
+        if "discarded" not in row:
+            history.append(row["canary"])
+            return row
+        print("Discarding", row, flush=True)
+        discard(row)
 
 
 class Lab:
+    interrupted = False
+
+    def interrupt(self):
+        self.interrupted = True
+        # Keep the database for the next trial. Match only containers from this invocation.
+        for suffix in ("build", "load", "app"):
+            ids = docker("ps", "-q", "--filter", "label=" + self.label,
+                         "--filter", "name=" + self.name + "-" + suffix).split()
+            if ids:
+                docker("rm", "-f", *ids)
+
+    def canary(self):
+        # Both streams run on the same CPU set as the apps. Exclude Docker launch time.
+        output = docker("exec", self.name + "-probe", "bash", "-ec", """
+            set -o pipefail
+            echo "$EPOCHREALTIME"
+            head -c 67108864 /dev/zero | sha256sum >/dev/null &
+            pid=$!
+            head -c 67108864 /dev/zero | sha256sum >/dev/null
+            wait "$pid"
+            echo "$EPOCHREALTIME"
+        """)
+        start, end = map(float, output.split())
+        return end - start
+
+    def await_load(self, load):
+        # Creating a container can take longer than the initial settling interval.
+        deadline = time.monotonic() + 30
+        while not docker("ps", "-q", "--filter", "label=" + self.label,
+                             "--filter", "name=" + self.name + "-load"):
+            if load.done() or self.interrupted or time.monotonic() >= deadline:
+                raise RuntimeError("k6 did not start")
+            time.sleep(.1)
+
+    def calibrate(self, check=busy):
+        return [guarded(self, self.canary, check) for _ in range(7)]
+
     def __init__(self, out, images):
         self.out, self.images = out, images
         self.name = "kat-bench-" + uuid.uuid4().hex[:12]
@@ -65,6 +191,8 @@ class Lab:
         self.pg = self.name + "-pg"
 
     def run(self, name, image, flags, *args, timeout=90):
+        if self.interrupted:
+            raise RuntimeError("host busy")
         return docker("run", "--name", self.name + "-" + name, "--label", self.label,
                       *flags, self.images[image], *args, timeout=timeout)
 
@@ -81,6 +209,8 @@ class Lab:
         target = self.out / engine
         if (target / "done").exists():
             return
+        while busy():
+            time.sleep(2)
         if native and docker("ps", "-q"):
             raise RuntimeError("Native compilation needs an idle Docker VM. Other containers are running.")
         target.mkdir(parents=True, exist_ok=True)
@@ -91,17 +221,23 @@ class Lab:
         if cache.is_dir():
             flags += ["-v", f"{cache}:/cache:ro", "-e", "GRADLE_RO_DEP_CACHE=/cache"]
         print(f"Building {engine} in Linux", flush=True)
-        self.run("build", GRAAL, flags, "/input/build.sh", engine, "native" if native else "jvm", timeout=2400)
+        guarded(self, lambda: self.run("build", GRAAL, flags, "/input/build.sh", engine,
+                                       "native" if native else "jvm", timeout=2400))
         (target / "done").touch()
 
     def sql(self, sql):
         return docker("exec", self.pg, "psql", "-XAtq", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", sql)
 
     def start(self):
+        while busy():
+            time.sleep(2)
         docker("network", "create", "--internal", "--label", self.label, self.name)
-        docker("volume", "create", "--label", self.label, self.name)
+        if PG_STORAGE == "volume":
+            docker("volume", "create", "--label", self.label, self.name)
+        self.run("probe", JDK, ["-d", "--network", "none", "--cpuset-cpus", APP_CPUS,
+                                "--entrypoint", "sleep"], "infinity")
         self.run("pg", PG, ["-d", "--cpuset-cpus", PG_CPUS, "--network", self.name, "--network-alias", "pg",
-                            "-v", self.name + ":/var/lib/postgresql/data", "-e", "POSTGRES_PASSWORD=bench"],
+                            *pg_storage(PG_STORAGE, self.name), "-e", "POSTGRES_PASSWORD=bench"],
                  "postgres", "-c", "log_connections=on", "-c", "log_line_prefix=%n %p ")
         for _ in range(120):
             if docker("exec", self.pg, "sh", "-c", "pg_isready -h 127.0.0.1 -U postgres || true").endswith("accepting connections"):
@@ -219,7 +355,9 @@ def load(lab, count, seconds, rate, check=False):
     sample["errors"] = sample["network"] + sample["non2xx"] + sample["dropped"]
     if rate:
         sample["missing"] = max(0, seconds * rate - sample["count"] - sample["dropped"])
-        sample["errors"] += sample["missing"]
+        # k6 can end the window one arrival early without dropping it. Anything more is a failure.
+        if sample["dropped"] or sample["missing"] > 1:
+            sample["errors"] += sample["missing"]
     return sample
 
 
@@ -256,6 +394,7 @@ def group(lab, engine, variant, n, seconds):
         with ThreadPoolExecutor(max_workers=1) as worker:
             for mode, duration, rate in [("closed", closed, 0), ("fixed", fixed, 1000)]:
                 future = worker.submit(load, lab, n, duration, rate)
+                lab.await_load(future)
                 time.sleep(duration * .7)
                 result[mode + "_memory"] = memory(ordered)
                 if future.done():
