@@ -274,7 +274,7 @@ other host. The low-memory JVM has a 64 MiB heap, Serial GC, compact headers and
 
 ### Step 2, connections and threads
 
-[Linux x86_64 experiments](../../harness/native-benchmark/density.md) on one physical core,
+[Linux x86_64 experiments](https://github.com/darkryh/katalyst/blob/master/harness/native-benchmark/density.md) on one physical core,
 two hardware threads and ten PostgreSQL connections. Splitting one native instance into ten
 raised CPU time per request from 224 to 413 µs on Netty and 328 to 707 µs on CIO.
 Even JSON alone lost 42% and 51% of throughput. More connections recovered only part of the loss.
@@ -303,7 +303,7 @@ for Katalyst UUIDs, 1.17 seconds for active attempts and 0.28 ms for telemetry, 
 workers. These wait times can overlap and exclude shorter waits.
 The profiles gave little reason to change ID generation, synchronization or event queues.
 
-On Linux x86_64 with the [step 2 CPU layout and tmpfs](../../harness/native-benchmark/density.md),
+On Linux x86_64 with the [step 2 CPU layout and tmpfs](https://github.com/darkryh/katalyst/blob/master/harness/native-benchmark/density.md),
 five interleaved pairs per runtime used 12 seconds of native or 60 seconds of JVM warmup,
 25 seconds with 40 closed-loop users, then 10 seconds at 1,000 requests/s.
 

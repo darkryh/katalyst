@@ -307,7 +307,7 @@ Read on every boot — the engine needs them — whether or not `enableServerTun
 | `maxThreads` / `minThreads` | int | Optional. Jetty thread pool, must be > 0 when set; ignored by other engines. |
 
 When several Netty instances share a core, try setting `shareWorkGroup` to `true`
-under `ktor.deployment`. In the [density benchmark](../../harness/native-benchmark/density.md),
+under `ktor.deployment`. In the [density benchmark](https://github.com/darkryh/katalyst/blob/master/harness/native-benchmark/density.md),
 ten native processes served 17% more requests in total. A single JVM had a higher p99
 under maximum load. Check tail latency with your own traffic, especially if application
 code blocks a thread.
