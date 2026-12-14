@@ -5,10 +5,13 @@ import io.github.darkryh.katalyst.core.startup.StartupPhaseTimer
 import org.jetbrains.exposed.v1.core.CheckConstraint
 import org.jetbrains.exposed.v1.core.ForeignKeyConstraint
 import org.jetbrains.exposed.v1.core.Index
+import org.jetbrains.exposed.v1.core.InternalApi
 import org.jetbrains.exposed.v1.core.Key
 import org.jetbrains.exposed.v1.core.Schema
+import org.jetbrains.exposed.v1.core.SchemaUtilityApi
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.Transaction
+import org.jetbrains.exposed.v1.core.autoIncColumnType
 import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.core.vendors.MysqlDialect
 import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
@@ -114,10 +117,11 @@ class UnresolvedReference(val table: String, val target: String) {
 @KatalystInternalApi
 fun JdbcTransaction.unresolvedReferences(tables: Collection<Table>): List<UnresolvedReference> {
     val managed = tables.toSet()
-    val present = mutableMapOf<Table, Boolean>()
+    val external = tables.flatMap { table -> table.foreignKeys.map { it.targetTable } }.toSet() - managed
+    val present = if (currentDialect is PostgreSQLDialect) existingPostgresTables(external) else external.filter { it.exists() }.toSet()
     return tables.flatMap { table ->
         table.foreignKeys.map { it.targetTable }.distinct()
-            .filter { it !in managed && !present.getOrPut(it) { it.exists() } }
+            .filter { it !in managed && it !in present }
             .map { UnresolvedReference(identity(table), identity(it)) }
     }
 }
@@ -156,8 +160,31 @@ fun JdbcTransaction.requireCurrentForItsDatabase(operation: String) {
 internal fun JdbcTransaction.createMissingSchemas(schemas: Set<Schema>, inBatch: Boolean): List<String> =
     schemas.filterNot { it.exists() }.flatMap { it.createStatement() }.also { executeDdl(it, inBatch) }
 
-internal fun JdbcTransaction.createMissingTables(tables: Array<out Table>, inBatch: Boolean): List<String> =
-    SchemaUtils.createStatements(*tables).also { executeDdl(it, inBatch) }
+internal fun JdbcTransaction.createMissingTables(tables: Array<out Table>, inBatch: Boolean): List<String> {
+    val statements = if (currentDialect is PostgreSQLDialect) {
+        // SchemaUtils.createStatements would walk the references again and recreate the indexes
+        // of any partitioned parent it mistakes for a new table.
+        val ordered = SchemaUtils.sortTablesByReferences(tables.asList())
+        val existing = existingPostgresTables(ordered)
+        PostgresCreation.statements(ordered.filterNot { it in existing })
+    } else SchemaUtils.createStatements(*tables)
+    executeDdl(statements, inBatch)
+    return statements
+}
+
+@OptIn(InternalApi::class)
+private object PostgresCreation : SchemaUtilityApi() {
+    fun statements(missing: List<Table>): List<String> {
+        val deferred = mutableListOf<String>()
+        val create = missing.flatMap { table ->
+            val sequence = table.autoIncColumn?.autoIncColumnType?.sequence?.takeIf { currentDialectMetadata.sequenceExists(it) }
+            val (statements, alter) = tableDdlWithoutExistingSequence(table, sequence)
+            deferred += alter
+            statements
+        }
+        return create + deferred
+    }
+}
 
 private fun JdbcTransaction.executeDdl(statements: List<String>, inBatch: Boolean) {
     if (statements.isEmpty()) return
@@ -186,7 +213,8 @@ internal fun JdbcTransaction.addMissingTableColumns(
     readCatalogFresh()
 
     val existingTables = measureStartup("schema-table-exists", timingEnabled) {
-        tables.filter { it.exists() }
+        if (currentDialect is PostgreSQLDialect) existingPostgresTables(tables.asList()).toList()
+        else tables.filter { it.exists() }
     }
     if (existingTables.isEmpty()) return emptyList()
 
@@ -237,13 +265,19 @@ private fun JdbcTransaction.missingIndexes(table: Table, live: List<LiveIndex>):
     }
 }
 
-/** The model's foreign keys that the [live] ones do not cover, matched by ordered columns and target table. */
+/** The model's foreign keys that the [live] ones do not cover, matched by both ordered column lists and the qualified target. */
 private fun JdbcTransaction.missingForeignKeys(table: Table, live: List<LiveForeignKey>): List<ForeignKeyConstraint> {
     if (currentDialect is SQLiteDialect) return emptyList()
     return table.foreignKeys.filter { model ->
         val columns = model.from.map { storedIdentifier(identity(it)) }
         val target = model.targetTable.nameInDatabaseCaseUnquoted()
-        live.none { sameName(it.target, target) && sameNames(it.columns, columns) }
+        val schema = model.targetTable.schemaName?.let { storedIdentifier(it) }
+        val referenced = model.target.map { storedIdentifier(identity(it)) }
+        live.none {
+            val sameSchema = if (schema == null) it.visible else it.targetSchema.equals(schema, ignoreCase = !it.exactTableNames)
+            sameSchema && it.target.equals(target, ignoreCase = !it.exactTableNames) &&
+                sameNames(it.columns, columns) && sameNames(it.targetColumns, referenced)
+        }
     }
 }
 
