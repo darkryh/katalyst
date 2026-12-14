@@ -43,6 +43,9 @@ Choose classes with:
 
 Choose functions with `functionsAnnotatedWith(annotation, on = classes)`, `functionsNamed(name, on = classes)` or
 `publicFunctionsOf(classes)`. Choose fields with `fieldsAnnotatedWith(annotation)` or `fieldsNamed(name, on = classes)`.
+For one name you can pass the class selector positionally, as in `fieldsNamed("rows", classes("dto.Order"))`.
+Both `Named` selectors also accept several names, and each one must match. In Kotlin, pass the selector
+with `on =` after the names. In Groovy, pass the names as a `String[]` followed by the selector.
 
 In a Groovy build script `native` is a reserved word. Write `katalyst { delegate.native { ... } }`.
 
@@ -100,7 +103,15 @@ models(packages("com.example.dto"))
 ```
 
 SnakeYAML needs the class you load into. Thymeleaf needs the objects used in template expressions, and
-`{ "glob": "views/*.html" }` in the metadata's `resources` for your templates.
+`{ "glob": "views/*.html" }` in the metadata's `resources` for your templates. If a template calls a utility object or
+uses operators, add these too:
+
+```kotlin
+callable(
+    publicFunctionsOf(classes("org.thymeleaf.expression.Strings")), // #strings
+    functionsNamed("isLeftAllowed", "isRightAllowed", on = packages("org.thymeleaf.standard.expression")),
+)
+```
 
 ### Gson
 
@@ -119,10 +130,19 @@ Name the response class of each database you query.
 ### Caffeine
 
 ```kotlin
-fields(fieldsNamed("FACTORY", on = packages("com.github.benmanes.caffeine.cache")))
+val caffeine = packages("com.github.benmanes.caffeine.cache")
+fields(
+    fieldsNamed(
+        "FACTORY", "maximum", "weightedSize",
+        "expiresAfterAccessNanos", "expiresAfterWriteNanos", "refreshAfterWriteNanos",
+        on = caffeine,
+    ),
+)
+constructors(subtypesOf("com.github.benmanes.caffeine.cache.NodeFactory"))
 ```
 
-Caffeine picks a generated cache class from the builder's options. The rule covers every combination.
+Caffeine picks generated classes for the cache and its entries from the builder's options. The harness builds
+and uses caches with 720 combinations of those options.
 
 ### Firebase Cloud Messaging
 
@@ -131,7 +151,9 @@ fields(fieldsAnnotatedWith("com.google.api.client.util.Key"))
 constructors(packages("com.google.firebase.internal", "com.google.firebase.messaging.internal"))
 ```
 
-Add `{ "glob": "admin_sdk.properties" }` to `resources`. The test excludes Firestore and Cloud Storage, whose Netty
+Add `{ "glob": "admin_sdk.properties" }` to `resources`. Firebase parses JSON with
+`com.google.http-client:google-http-client-jackson2`, which arrives through Cloud Storage. If you exclude Cloud
+Storage, add that dependency yourself. The test excludes Firestore and Cloud Storage, whose Netty
 dependencies stopped the native build. Those two are not supported by this recipe.
 
 ### Apache POI
@@ -154,12 +176,36 @@ JAXB needs several rules and metadata entries. Start from the
 [tested build file](https://github.com/darkryh/katalyst/blob/master/harness/native-documents/build.gradle.kts).
 It converts Markdown to a Word file and reads it back.
 
+Next to Flexmark's Word converter, Gradle can select a newer Log4j API than Log4j Core. POI still works, but logs a
+`NoSuchMethodError`, also on the JVM. Align the modules with the `log4j-api` version that POI brings:
+
+```kotlin
+implementation(platform("org.apache.logging.log4j:log4j-bom:2.26.1"))
+```
+
 ### PDFBox
 
 PDFBox needs no reflection rules. Add `{ "glob": "org/apache/pdfbox/resources/**" }` to `resources` and
-`buildArgs.add("-H:+AddAllCharsets")`. Fonts, images and page rendering use the JDK's graphics code, which GraalVM
-supports on Linux but not on macOS. They need the `jniAccessible` entries from the same tested metadata file, and
-the shared libraries that `nativeCompile` writes next to the executable.
+`buildArgs.add("-H:+AddAllCharsets")`. Page rendering uses the JDK's graphics code, described next.
+
+### Images and text
+
+`ImageIO`, `BufferedImage` and `Graphics2D` need no rules and no metadata of yours, on Linux. Katalyst ships the
+entries that the JDK's native code needs. An image that cannot reach this code does not grow. A CIO application with a
+database grew by 0.8 %, because its libraries refer to these classes. GraalVM does not support this code on macOS.
+
+- `nativeCompile` writes shared libraries (`.so`) next to the executable. Deploy them together.
+- Text needs fontconfig, FreeType and at least one font on the machine, such as DejaVu Sans.
+- Text also needs `java.home`. Katalyst sets it to `/usr` at startup when it is missing. If you draw text before
+  `katalystApplication` starts, pass `-Djava.home=/usr -Dsun.font.layout.ffm=false` yourself.
+
+The test compares exact pixels with the JVM, on the same machine, for:
+
+- JPEG (gray, CMYK, progressive, with an ICC profile), PNG, GIF (animated), BMP, TIFF and WBMP, and damaged files
+- scaling, rotation, blur, color conversion, gradients and clipping
+- text with antialiasing, kerning and Arabic script
+
+Windows on a screen, printing, sound, and ImageIO plug-ins from other libraries are not covered.
 
 ### ICU4J and RabbitMQ
 

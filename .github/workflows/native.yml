@@ -120,6 +120,10 @@ jobs:
           ENGINES: ${{ matrix.suite }}
         run: harness/native-coverage/run.sh
 
+      - name: Install the fonts that drawing text needs
+        if: matrix.suite == 'documents'
+        run: sudo apt-get update && sudo apt-get install -y fontconfig libfreetype6 fonts-dejavu-core
+
       # Reflection rules against real third-party libraries, compared with the JVM.
       - name: Check ${{ matrix.suite }}
         if: matrix.suite == 'libraries' || matrix.suite == 'documents'

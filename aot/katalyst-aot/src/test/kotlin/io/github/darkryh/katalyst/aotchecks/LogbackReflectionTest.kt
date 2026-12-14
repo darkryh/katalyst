@@ -48,6 +48,19 @@ class LogbackReflectionTest {
     }
 
     @Test
+    fun `SLF4J can instantiate Logback before the XML configurator is reached even without XML`() {
+        val metadata = metadata()
+        val provider = metadata.getValue("reflection").jsonArray.map { it.jsonObject }
+            .single { it["type"]?.jsonPrimitive?.content == "ch.qos.logback.classic.spi.LogbackServiceProvider" }
+        assertFalse("condition" in provider)
+        val constructor = provider.getValue("methods").jsonArray.single().jsonObject
+        assertEquals("<init>", constructor.getValue("name").jsonPrimitive.content)
+        assertEquals(0, constructor.getValue("parameterTypes").jsonArray.size)
+        assertEquals("META-INF/services/org.slf4j.spi.SLF4JServiceProvider",
+            metadata.getValue("resources").jsonArray.first().jsonObject.getValue("glob").jsonPrimitive.content)
+    }
+
+    @Test
     fun `only the named components and the setters in use are registered`() {
         val methods = metadata("logback.xml" to """
             <configuration>
@@ -77,19 +90,38 @@ class LogbackReflectionTest {
     }
 
     @Test
+    fun `configuration is available when Logback looks for it before creating the XML configurator`() {
+        val generated = metadata("logback-test.xml" to "<configuration/>")
+        val xml = generated.getValue("resources").jsonArray.map { it.jsonObject }
+            .single { it["glob"]?.jsonPrimitive?.content == "logback-test.xml" }
+        assertEquals("ch.qos.logback.core.util.Loader", xml.getValue("condition").jsonObject.getValue("typeReached").jsonPrimitive.content)
+        val methods = generated.methods()
+        assertEquals(setOf("<init>"), methods["ch.qos.logback.classic.util.DefaultJoranConfigurator"])
+        assertEquals(setOf("<init>"), metadata().methods()["ch.qos.logback.classic.BasicConfigurator"])
+    }
+
+    @Test
     fun `included files are followed and packaged`() {
         val metadata = metadata(
             "logback.xml" to """<configuration><include resource="parts/console.xml"/><include resource="absent.xml"/></configuration>""",
             "parts/console.xml" to """<included><appender name="C" class="ch.qos.logback.core.ConsoleAppender"/></included>""",
         )
         assertEquals(setOf("<init>"), metadata.methods()["ch.qos.logback.core.ConsoleAppender"])
-        assertEquals(listOf("logback.xml", "parts/console.xml"),
+        assertEquals(listOf("META-INF/services/org.slf4j.spi.SLF4JServiceProvider", "logback-test.xml", "logback.xml", "parts/console.xml"),
             metadata.getValue("resources").jsonArray.map { it.jsonObject.getValue("glob").jsonPrimitive.content })
     }
 
     @Test
-    fun `a missing or broken configuration registers nothing`() {
-        assertFalse("resources" in metadata())
-        assertEquals(emptyMap(), metadata("logback.xml" to "<configuration><appender").methods())
+    fun `a missing or broken configuration adds no components`() {
+        assertEquals(metadata().methods(), metadata("logback.xml" to "<configuration><appender").methods())
+    }
+
+    @Test
+    fun `a classpath without Logback needs no Logback metadata`() {
+        ClassFiles(emptyList(), emptyList(), Runtime.version().feature()).use { files ->
+            val reflection = NativeReflection(files)
+            LogbackReflection(files, reflection) { error("Unexpected lookup of $it") }.register()
+            assertEquals("""{"reflection":[]}""", reflection.json())
+        }
     }
 }

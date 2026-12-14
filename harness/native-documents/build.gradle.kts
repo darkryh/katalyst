@@ -11,6 +11,8 @@ dependencies {
     implementation("io.github.darkryh.katalyst:katalyst-starter-web")
     implementation("io.github.darkryh.katalyst:katalyst-starter-engine-cio")
     implementation("org.apache.pdfbox:pdfbox:3.0.8")
+    // POI selects a newer Log4j API than the Core and 1.2 bridge pulled in by flexmark.
+    implementation(platform("org.apache.logging.log4j:log4j-bom:2.26.1"))
     implementation("org.apache.poi:poi-ooxml:6.0.0")
     implementation("com.vladsch.flexmark:flexmark-docx-converter:0.64.8")
     implementation("org.docx4j:docx4j-JAXB-ReferenceImpl:11.4.9")
@@ -44,8 +46,7 @@ katalyst {
                 publicFunctionsOf(packages("jakarta.xml.bind.annotation")),
                 publicFunctionsOf(classes("org.glassfish.jaxb.runtime.v2.ContextFactory")),
                 functionsNamed("getInstance", on = classes("org.glassfish.jaxb.core.v2.model.nav.ReflectionNavigator")),
-                functionsNamed("afterUnmarshal", on = packages("org.docx4j")),
-                functionsNamed("beforeMarshal", on = packages("org.docx4j")),
+                functionsNamed("afterUnmarshal", "beforeMarshal", on = packages("org.docx4j")),
             )
             constructors(
                 subtypesOf("jakarta.xml.bind.annotation.adapters.XmlAdapter"),

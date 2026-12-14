@@ -26,7 +26,16 @@ with your usual environment variables and arguments. It needs no application JAR
 Katalyst verifies the boot plan and generates reachability metadata during the build.
 
 Allow several GB of RAM for compilation. On macOS arm64, one build used 6.4 GB and
-the larger coverage application used up to 9 GB.
+the larger coverage application used up to 9 GB. A large backend with many libraries
+needed more than 8 GB on Linux. If the build runs out of memory:
+
+- Build on a machine with 16 GB, and set the limit with `NATIVE_IMAGE_OPTIONS=-J-Xmx12g`.
+- A memory-constrained Linux build used
+  `NATIVE_IMAGE_OPTIONS="-J-Xmx8g -J-XX:MaxNewSize=600m -J-XX:NewSize=600m -J-XX:+UseCompactObjectHeaders --parallelism=6"`.
+  Allow for memory outside the heap too.
+- Exclude libraries you never call from `runtimeClasspath` and `nativeImageClasspath`.
+  The native plugin puts both on the image and Katalyst checks that they match, so
+  use the same exclusions and versions for both. Excluding from only one does not work.
 
 ## Tested combinations
 
@@ -51,8 +60,15 @@ PostgreSQL arrays with more than three dimensions and
 driver classes registered with `addDataType` or `datatype.*`. Put it in
 `src/main/resources/META-INF/native-image/<group>/<artifact>/reachability-metadata.json`.
 
-Katalyst reads the packaged `logback.xml` at build time. Variables and properties
-still work. An ordinary image can load `-Dlogback.configurationFile=other.xml`
+When Logback is present, Katalyst registers its SLF4J provider, configurators and
+the components named in the packaged `logback-test.xml` or `logback.xml`.
+Native boot permits both `slf4j-nop` and an empty provider list. If SLF4J
+falls back to a no-op logger because a listed provider cannot load, boot
+fails with the service configuration error. Check that provider’s service
+file and constructor metadata.
+
+Variables in values still work. Class names and include paths computed at run
+time need their own metadata. An ordinary image can load `-Dlogback.configurationFile=other.xml`
 using classes named in the packaged file. Logback reports and skips unknown classes.
 Strict images can stop while looking up the external path. Janino-based `<if>`
 conditions were not tested.

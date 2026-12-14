@@ -103,6 +103,8 @@ def run(target, db, command):
             output = path.read_text()
             if app.returncode not in (0, 143, -15) or "RegistrationError:" in output:
                 raise RuntimeError(f"{path} exit {app.returncode}\n{output[-5000:]}")
+        assert "SLF4J(E)" not in output and "No SLF4J providers" not in output, (path, output[:1500])
+        assert "Application startup complete: ready for traffic" in output, (path, output[-1500:])
         peak = usage.ru_maxrss / (1024 if sys.platform == "darwin" else 1)
         print(f"{target} {db} first DB response {elapsed * 1000:.0f} ms, peak RSS {peak:.0f} KiB", flush=True)
         for expected in ("server-configuration", "Katalyst discovery path: AOT", "1_seed", "2 registration(s)"):
