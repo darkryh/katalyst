@@ -102,8 +102,14 @@ abstract class NativeReflectionRules @Inject constructor(private val objects: Ob
         return on.names.map { types -> members.map { NativeRule(access, kind, types, member = it) } }
     }
 
+    /** Functions with one exact name, including calls with a positional class selector. */
+    fun functionsNamed(name: String, on: ClassSelector) = FunctionSelector(named(Access.CALLABLE, arrayOf(name), on))
+
     /** Functions with one of these exact names and any visibility, such as lifecycle callbacks that a library looks up. */
     fun functionsNamed(vararg names: String, on: ClassSelector) = FunctionSelector(named(Access.CALLABLE, names, on))
+
+    /** Declared fields with one exact name, including calls with a positional class selector. */
+    fun fieldsNamed(name: String, on: ClassSelector) = FieldSelector(named(Access.FIELDS, arrayOf(name), on))
 
     /** Declared fields with one of these exact names, static ones included, such as a factory that a library looks up. */
     fun fieldsNamed(vararg names: String, on: ClassSelector) = FieldSelector(named(Access.FIELDS, names, on))

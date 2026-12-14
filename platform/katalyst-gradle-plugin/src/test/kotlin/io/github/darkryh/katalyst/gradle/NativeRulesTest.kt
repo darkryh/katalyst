@@ -105,6 +105,9 @@ class NativeRulesTest {
                 delegate.native {
                     reflection {
                         models(classes('dto.Order')) { fields() }
+                        fields(fieldsNamed('rows', classes('dto.Order')))
+                        callable(functionsNamed('getRows', classes('dto.Order')))
+                        callable(functionsNamed(['getCount', 'setCount'] as String[], classes('dto.Row')))
                     }
                 }
             }
