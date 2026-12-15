@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.config
 
+import io.github.darkryh.katalyst.transactions.config.RetryPolicy
 import io.github.darkryh.katalyst.database.sanitizeJdbcUrl
 
 /**
@@ -55,6 +56,8 @@ data class DatabaseConfig(
     val keepaliveTime: Long = 0,
     val validationTimeout: Long = minOf(5_000L, connectionTimeout),
     val jdbcParallelism: Int? = null,
+    /** Default for root transactions without an explicit transaction configuration. */
+    val retryPolicy: RetryPolicy = RetryPolicy.automatic(),
 ) {
     /** Creates database settings with the default pool options. */
     constructor(

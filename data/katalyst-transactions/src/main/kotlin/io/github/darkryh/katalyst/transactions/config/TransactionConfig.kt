@@ -136,7 +136,62 @@ data class RetryPolicy(
      * Receives the original failure when another attempt is available.
      */
     val retryIf: ((Throwable) -> Boolean)? = null,
-)
+
+    /**
+     * Optional upper bound on elapsed time from root entry to starting any retry.
+     * This includes earlier attempts and waits. An active attempt has its own timeout.
+     */
+    val retryWindowMs: Long? = null,
+
+    /**
+     * Apply failure-specific limits. Checkout gets up to three slower retries (1, 2 and 4 s
+     * with 10% jitter). Other retries must start within 500 ms. [maxRetries] and
+     * [retryWindowMs] remain upper bounds across the whole operation.
+     */
+    val automaticTiming: Boolean = false,
+) {
+    init {
+        require(maxRetries in 0 until Int.MAX_VALUE) { "maxRetries must be nonnegative and leave room for the initial attempt" }
+        require(initialDelayMs >= 0 && maxDelayMs >= 0) { "Retry delays must be nonnegative" }
+        require(jitterFactor in 0.0..1.0) { "jitterFactor must be in [0, 1]" }
+        require(retryWindowMs == null || retryWindowMs > 0) { "retryWindowMs must be positive" }
+    }
+
+    companion object {
+        /** Framework defaults. Confirmed aborts use short waits, checkout failures use the slower schedule. */
+        fun automatic(): RetryPolicy = RetryPolicy(
+            maxRetries = 6,
+            initialDelayMs = 5,
+            maxDelayMs = 80,
+            jitterFactor = 0.5,
+            automaticTiming = true,
+        )
+
+        /** Never replay a transaction block. */
+        fun disabled(): RetryPolicy = RetryPolicy(maxRetries = 0)
+
+        private val checkout = RetryPolicy()
+    }
+
+    /** Keep one shared attempt count across failures. An explicit limit can always reduce it. */
+    internal fun forFailure(acquisitionFailed: Boolean): RetryPolicy =
+        if (acquisitionFailed && automaticTiming) checkout else this
+
+    internal fun windowMillis(acquisitionFailed: Boolean): Long? =
+        if (automaticTiming && !acquisitionFailed) minOf(retryWindowMs ?: 500L, 500L) else retryWindowMs
+
+    internal fun delayMillis(attempt: Int, random: Double = kotlin.random.Random.nextDouble()): Long {
+        if (initialDelayMs == 0L || backoffStrategy == BackoffStrategy.IMMEDIATE) return 0
+        val multiplier = when (backoffStrategy) {
+            BackoffStrategy.IMMEDIATE -> 0L
+            BackoffStrategy.LINEAR -> attempt + 1L
+            BackoffStrategy.EXPONENTIAL -> if (attempt >= 63) Long.MAX_VALUE else 1L shl attempt
+        }
+        val base = if (multiplier > maxDelayMs / initialDelayMs) maxDelayMs else multiplier * initialDelayMs
+        if (jitterFactor == 0.0) return base
+        return (base * (1 + (random * 2 - 1) * jitterFactor)).toLong().coerceIn(0, maxDelayMs)
+    }
+}
 
 /**
  * Severity used for transaction exception logging.
@@ -331,9 +386,9 @@ data class TransactionConfig(
      *
      * Defines how many times to retry and with what backoff strategy.
      *
-     * Default: Exponential backoff up to 3 retries
+     * Default: automatic timing for confirmed aborts and transient checkout failures
      */
-    val retryPolicy: RetryPolicy = RetryPolicy(),
+    val retryPolicy: RetryPolicy = RetryPolicy.automatic(),
 
     /**
      * Isolation level for the transaction.
@@ -372,5 +427,13 @@ data class TransactionConfig(
      * - infrastructure/unexpected failures -> ERROR
      */
     val exceptionSeverityClassifier: TransactionExceptionSeverityClassifier =
-        DefaultTransactionExceptionSeverityClassifier
-)
+        DefaultTransactionExceptionSeverityClassifier,
+
+    /** Optional logical write key. Matching roots on this manager queue before opening a JDBC
+     * transaction. This coordinates one process only and never replaces database constraints. */
+    val serializationKey: String? = null,
+) {
+    init {
+        require(serializationKey == null || serializationKey.isNotBlank()) { "serializationKey must not be blank" }
+    }
+}

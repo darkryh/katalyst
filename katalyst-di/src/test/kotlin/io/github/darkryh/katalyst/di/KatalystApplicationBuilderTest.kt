@@ -4,6 +4,7 @@ import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.core.config.ConfigProvider
 import io.github.darkryh.katalyst.testing.core.testEmbeddedServer
 import io.github.darkryh.katalyst.di.feature.KatalystFeature
+import io.github.darkryh.katalyst.transactions.config.RetryPolicy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -205,6 +206,7 @@ class KatalystApplicationBuilderTest {
             )
             .database {
                 fromConfiguration()
+                retryPolicy = RetryPolicy(initialDelayMs = 10, retryWindowMs = 250).copy(maxRetries = 1)
                 maxPoolSize = 20
                 minIdleConnections = 4
                 autoCommit = true
@@ -213,6 +215,7 @@ class KatalystApplicationBuilderTest {
         val config = resolveDatabaseConfig(builder)
 
         assertEquals("jdbc:h2:mem:configured", config.url)
+        assertEquals(RetryPolicy(initialDelayMs = 10, retryWindowMs = 250).copy(maxRetries = 1), config.retryPolicy)
         assertEquals("test-pool", config.poolName)
         assertEquals(10_000L, config.leakDetectionThreshold)
         assertEquals(60_000L, config.keepaliveTime)

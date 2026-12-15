@@ -305,6 +305,7 @@ public final class io/github/darkryh/katalyst/di/config/DatabaseConfigurationBui
 	public final fun getMinIdleConnections ()I
 	public final fun getPassword ()Ljava/lang/String;
 	public final fun getPoolName ()Ljava/lang/String;
+	public final fun getRetryPolicy ()Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
 	public final fun getTransactionIsolation ()Ljava/lang/String;
 	public final fun getUrl ()Ljava/lang/String;
 	public final fun getUsername ()Ljava/lang/String;
@@ -321,6 +322,7 @@ public final class io/github/darkryh/katalyst/di/config/DatabaseConfigurationBui
 	public final fun setMinIdleConnections (I)V
 	public final fun setPassword (Ljava/lang/String;)V
 	public final fun setPoolName (Ljava/lang/String;)V
+	public final fun setRetryPolicy (Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;)V
 	public final fun setTransactionIsolation (Ljava/lang/String;)V
 	public final fun setUrl (Ljava/lang/String;)V
 	public final fun setUsername (Ljava/lang/String;)V

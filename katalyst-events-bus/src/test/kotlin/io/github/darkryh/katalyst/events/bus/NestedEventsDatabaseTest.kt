@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.events.bus
 
+import io.github.darkryh.katalyst.core.component.Service
 import io.github.darkryh.katalyst.events.DomainEvent
 import io.github.darkryh.katalyst.events.EventHandler
 import io.github.darkryh.katalyst.events.bus.EventHandlingMode.ASYNC_AFTER_COMMIT
@@ -59,6 +60,36 @@ class NestedEventsMysqlTest : NestedEventsDatabaseTest(TestDialect.MYSQL)
 class NestedEventsMariaDbTest : NestedEventsDatabaseTest(TestDialect.MARIADB)
 
 abstract class NestedEventsDatabaseTest(private val dialect: TestDialect?) {
+    @Test
+    fun `service retries the complete operation and delivers only committed events`() = withDatabase {
+        val service = object : Service {
+            override val transactionManager = manager
+        }
+        val nested = object : Service {
+            override val transactionManager = manager
+        }
+        configure<A>(ASYNC_AFTER_COMMIT)
+        on<A> { event ->
+            assertNull(currentCoroutineContext()[TransactionEventContext])
+            assertEquals(listOf(0), rows())
+            manager.transaction { record(event) }
+        }
+        var attempts = 0
+        service.transaction {
+            attempts++
+            val root = this
+            write(0)
+            nested.transaction {
+                assertTrue(root === this)
+                injectedBus.publish(A(attempts))
+                if (attempts == 1) throw SQLException("deadlock", "40P01")
+            }
+        }
+        assertEquals(2, attempts)
+        assertDeliveryAndRows(listOf(2))
+        assertEquals(1, store.getPublishedCount())
+    }
+
     @Test
     fun `one synchronous child writes in the same transaction`() =
         assertModes(listOf(SYNC_BEFORE_COMMIT, SYNC_BEFORE_COMMIT))

@@ -14,6 +14,7 @@ internal class TransactionScopeContext(
     val transactionId: String,
     val workflowId: String?,
     depth: Int = 1,
+    val serializationKey: String? = null,
     @Volatile var state: TransactionScopeState = TransactionScopeState.ACTIVE
 ) : AbstractCoroutineContextElement(Key) {
     @Volatile var transaction: org.jetbrains.exposed.v1.jdbc.JdbcTransaction? = null
@@ -26,6 +27,7 @@ internal class TransactionScopeContext(
 }
 
 internal enum class TransactionScopeState {
+    WAITING_FOR_PERMIT,
     ACTIVE,
     COMPLETED,
     ROLLED_BACK,
