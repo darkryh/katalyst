@@ -201,7 +201,12 @@ headers. A non-2xx response, timeout or exhausted concurrency limit fails the ru
 Read `build/reports/katalyst/nativeVerify.json` after verification. For a latency
 run the p99 is the time by which 99% of measured requests completed, rounded up
 to the next sample rank. Timing starts at the scheduled send time and includes
-client delays. The rate is offered traffic. Warmup is excluded. Use at least 100
+client delays. The rate is offered traffic. Only successful measured requests
+contribute to percentiles. They are null when none succeed. The `warmup` and
+`measurement` objects each record `scheduled`, `unsent` (the outstanding limit
+was full), `httpErrors` (non-2xx responses) and `clientErrors` (failed exchanges).
+Any miss or error fails verification. The probe finishes the affected phase
+to count failures and skips measurement if warm-up failed. Use at least 100
 measured requests and preferably many thousands. The optional threshold is an
 application objective. Instrumentation adds overhead, so use the optimized
 executable for decisions. Repeat at the same offered load, CPU and heap limits.
