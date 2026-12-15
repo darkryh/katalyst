@@ -1,9 +1,0 @@
-{
-  "resources": [
-    { "condition": { "typeReached": "ch.qos.logback.core.util.Loader" }, "glob": "logback.xml" }
-  ],
-  "reflection": [
-    { "condition": { "typeReached": "ch.qos.logback.classic.util.ContextInitializer" },
-      "type": "ch.qos.logback.classic.BasicConfigurator", "methods": [{ "name": "<init>", "parameterTypes": [] }] }
-  ]
-}

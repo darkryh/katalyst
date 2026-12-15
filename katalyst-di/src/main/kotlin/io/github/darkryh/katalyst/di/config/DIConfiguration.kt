@@ -185,7 +185,7 @@ internal fun bootstrapKatalystContainerInternal(
     // that threw before completing never reaches shutdown, so entering a fresh boot with
     // leftovers from a previous (possibly failed) one must not be possible.
     resetBootScopedGlobals()
-    val jdbcDispatcher = databaseConfig?.let(::createJdbcDispatcher)
+    val jdbcExecutor = databaseConfig?.let(::createJdbcExecutor)
     // The database settings are final here, so the pool opens on its own thread while the plan is loaded and the
     // features are set up. It is joined where the container resolves the database factory, and closed if the
     // bootstrap ends before anything asked for it.
@@ -212,7 +212,7 @@ internal fun bootstrapKatalystContainerInternal(
     if (databaseConfig != null) {
         modules += coreDIModule(
             config = databaseConfig,
-            jdbcDispatcher = checkNotNull(jdbcDispatcher),
+            jdbcExecutor = checkNotNull(jdbcExecutor),
             databaseFactory = checkNotNull(pendingDatabase)::await,
         )
     }
@@ -315,11 +315,11 @@ internal fun bootstrapKatalystContainerInternal(
     }
 
     val phaseLoggingEnabled = resolveTransactionPhaseLoggingEnabled(container)
-    val dispatcher = checkNotNull(jdbcDispatcher)
+    val executor = checkNotNull(jdbcExecutor)
     val transactionDefaultsModule = katalystBeanModule {
         single<DatabaseTransactionManager> {
             val databaseFactory = get<DatabaseFactory>()
-            createDatabaseTransactionManager(databaseFactory.database, dispatcher, phaseLoggingEnabled)
+            createDatabaseTransactionManager(databaseFactory.database, executor, phaseLoggingEnabled, databaseConfig.retryPolicy)
         }
     }
     selectedBeanEngine.loadModules(listOf(transactionDefaultsModule), allowOverrides = allowOverrides)
@@ -355,7 +355,7 @@ internal fun bootstrapKatalystContainerInternal(
                 single<DatabaseFactory> { databaseFactory }
                 single<DatabaseTransactionManager> {
                     logger.debug("Creating DatabaseTransactionManager for schema management")
-                    createDatabaseTransactionManager(databaseFactory.database, dispatcher, phaseLoggingEnabled)
+                    createDatabaseTransactionManager(databaseFactory.database, executor, phaseLoggingEnabled, databaseConfig.retryPolicy)
                 }
             }
             selectedBeanEngine.loadModules(listOf(databaseModule), allowOverrides = true)

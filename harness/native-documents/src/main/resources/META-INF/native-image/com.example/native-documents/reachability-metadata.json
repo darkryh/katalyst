@@ -1,0 +1,38 @@
+{
+  "reflection": [
+    {"type": "com.sun.org.apache.xerces.internal.jaxp.DocumentBuilderFactoryImpl", "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "com.sun.org.apache.xerces.internal.jaxp.SAXParserFactoryImpl", "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "org.docx4j.org.apache.xalan.processor.TransformerFactoryImpl", "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "org.docx4j.org.apache.xpath.jaxp.XPathFactoryImpl", "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "org.docx4j.org.apache.xml.serializer.ToXMLStream", "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "jakarta.xml.bind.annotation.W3CDomHandler", "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "org.docx4j.jaxb.ri.NamespacePrefixMapper", "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "org.docx4j.jaxb.ri.NamespacePrefixMapperRelationshipsPart", "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": {"proxy": ["jakarta.xml.bind.annotation.XmlAccessorType", "org.glassfish.jaxb.core.v2.model.annotation.Locatable"]}},
+    {"type": {"proxy": ["jakarta.xml.bind.annotation.XmlAnyAttribute", "org.glassfish.jaxb.core.v2.model.annotation.Locatable"]}},
+    {"type": {"proxy": ["jakarta.xml.bind.annotation.XmlAnyElement", "org.glassfish.jaxb.core.v2.model.annotation.Locatable"]}},
+    {"type": {"proxy": ["jakarta.xml.bind.annotation.XmlElements", "org.glassfish.jaxb.core.v2.model.annotation.Locatable"]}},
+    {"type": {"proxy": ["jakarta.xml.bind.annotation.XmlEnumValue", "org.glassfish.jaxb.core.v2.model.annotation.Locatable"]}},
+    {"type": {"proxy": ["jakarta.xml.bind.annotation.XmlID", "org.glassfish.jaxb.core.v2.model.annotation.Locatable"]}},
+    {"type": {"proxy": ["jakarta.xml.bind.annotation.XmlMixed", "org.glassfish.jaxb.core.v2.model.annotation.Locatable"]}},
+    {"type": {"proxy": ["jakarta.xml.bind.annotation.XmlRegistry", "org.glassfish.jaxb.core.v2.model.annotation.Locatable"]}},
+    {"type": {"proxy": ["jakarta.xml.bind.annotation.adapters.XmlJavaTypeAdapter", "org.glassfish.jaxb.core.v2.model.annotation.Locatable"]}},
+    {"type": {"proxy": ["java.lang.Deprecated", "org.glassfish.jaxb.core.v2.model.annotation.Locatable"]}}
+  ],
+  "resources": [
+    {"glob": "org/apache/poi/schemas/ooxml/system/ooxml/*.xsb"},
+    {"glob": "org/apache/xmlbeans/metadata/system/**/*.xsb"},
+    {"glob": "org/apache/poi/ss/formula/function/*.txt"},
+    {"bundle": "org.apache.xmlbeans.impl.regex.message"},
+    {"bundle": "org.apache.xmlbeans.message"},
+    {"glob": "org/docx4j/org/apache/xml/serializer/*.properties"},
+    {"bundle": "org.docx4j.org.apache.xalan.res.XSLTErrorResources"},
+    {"glob": "META-INF/services/jakarta.xml.bind.JAXBContext"},
+    {"glob": "docx4j_version.properties"},
+    {"glob": "org/docx4j/openpackaging/parts/WordprocessingML/*.xml"},
+    {"glob": "org/docx4j/**/jaxb.index"},
+    {"glob": "org/apache/pdfbox/resources/**"},
+    {"glob": "styles.xml"},
+    {"glob": "numbering.xml"}
+  ]
+}

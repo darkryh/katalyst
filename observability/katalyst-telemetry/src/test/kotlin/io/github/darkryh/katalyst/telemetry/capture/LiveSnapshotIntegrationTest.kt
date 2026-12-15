@@ -159,7 +159,12 @@ class LiveSnapshotIntegrationTest {
                     assertEquals("ACTIVE", open.inFlight.single().scopeState)
                     val queued = client.sendAsync(request("/widgets/10"), noBody)
                     val busy = assertNotNull(awaitSnapshot(bootFailure) {
-                        it.persistence?.pool?.let { pool -> pool.active == 1 && pool.idle == 0 && pool.pending == 1 } == true
+                        // One coroutine owns the connection. The other must suspend before Hikari.
+                        it.transactions?.inFlight?.map { tx -> tx.scopeState }?.sorted() ==
+                            listOf("ACTIVE", "WAITING_FOR_PERMIT") &&
+                            it.persistence?.pool?.let { pool ->
+                                pool.active == 1 && pool.idle == 0 && pool.pending == 0
+                            } == true
                     }.persistence?.pool)
                     assertEquals(1, busy.total)
                     WidgetGate.release.complete(Unit)

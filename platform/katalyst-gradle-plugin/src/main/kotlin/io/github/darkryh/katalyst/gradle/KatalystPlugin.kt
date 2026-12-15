@@ -16,9 +16,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
  *    applied: a library module gets test plans only, no application wiring).
  *  - `io.github.darkryh.katalyst.aot` — links the boot plan of the launch and of every `Test` task.
  *
- * It deliberately does NOT add dependencies: the consumer declares the Katalyst BOM plus the
- * katalyst-* starters (which transitively provide Ktor, Exposed, Koin, etc.), so Ktor and Exposed
- * never appear in a consumer build — neither as a plugin nor as an explicit library.
+ * Imports the matching regular platform by default. Consumers select their own starters.
  */
 class KatalystPlugin : Plugin<Project> {
     override fun apply(target: Project) {
@@ -37,6 +35,7 @@ internal fun Project.applyKatalystJvmPlugins(library: Boolean) {
         apply("io.github.darkryh.katalyst.aot")
     }
 
+    pluginManager.apply(ManagedToolingPlugin::class.java)
     // Match the framework bytecode the consumer links against.
     extensions.getByType(KotlinJvmProjectExtension::class.java).jvmToolchain(25)
 }

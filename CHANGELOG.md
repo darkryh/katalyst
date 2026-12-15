@@ -6,9 +6,20 @@ Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [
 
 ### Added
 
-- [Experimental GraalVM native images](docs/how-to/build-native-image.md) for CIO, Netty and Jetty. Apply the GraalVM Gradle plugin and run `nativeCompile` to build an executable with the same application code.
+- Katalyst now bounds managed JDBC transactions by the connection pool size. The default [JDBC worker limit](docs/reference/configuration.md#database-keys) follows the available CPUs and pool size. Existing positive `database.jdbcParallelism` overrides still apply.
+
+- [Automatic retry timing, retry windows and optional per-record serialization](docs/reference/transactions.md#retrypolicy). Configure a default with `database { retryPolicy = ... }`. Recompile consumers because the public configuration constructors and generated copy methods changed.
+
+- Automatic BOM import for the application and library plugins. Use `dependencyManagement { enabled.set(false) }` in `katalyst` to manage versions yourself. Standalone AOT continues to use explicit platforms.
+- `katalystDoctor` checks the toolchain and resolved Katalyst versions. Native applications can train or import PGO profiles, verify the optimized executable and enforce an HTTP p99 budget.
+
+- [Experimental GraalVM native images](docs/how-to/build-native-image.md) for CIO, Netty and Jetty. Set `katalyst { native { enabled.set(true) } }` in an application project and run `nativeCompile` to build an executable with the same application code.
+- [Reflection rules for native images](docs/how-to/use-libraries-in-native-images.md) in `katalyst { native { reflection { } } }`. Describe how a library uses your classes, and the build registers every function, constructor and field it needs. Includes tested recipes for Koog, Jackson, Gson, SnakeYAML, Thymeleaf, Firebase, MaxMind and others.
+- `ImageIO`, `BufferedImage` and `Graphics2D` work in native images on Linux without metadata of your own. Text needs fontconfig, FreeType and a font on the machine.
 
 ### Breaking changes
+
+- The RC1 candidate targets Kotlin 2.5 language and API levels. Upgrade the Kotlin Gradle plugin in custom builds and share convention plugins at the root with `apply false`. The application and library plugins supply Kotlin 2.5.0.
 
 - Removed public classes that nothing in Katalyst used any more. Applications do not need them, because generated code resolves and passes the parameters:
   - `io.github.darkryh.katalyst.di.invocation.CallableInvoker`
@@ -22,6 +33,11 @@ Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [
 
 ### Fixed
 
+- Startup with `createMissing` no longer slows down with the number of tables. Since beta09 it asked the database about the indexes and constraints of each table separately, about 500 queries for 100 tables. PostgreSQL, MySQL and MariaDB now need 6 for any number of tables in one schema.
+- `createMissing` on PostgreSQL recognises a unique index that has `INCLUDE` columns instead of adding a second constraint.
+- `createMissing` on PostgreSQL recognises an existing partitioned table. Before, it ran the statements for a new table again, which could add a duplicate index.
+- `createMissing` on MySQL and MariaDB no longer takes an index on the first characters of a column for an index on the whole column.
+- `createMissing` compares the schema and the columns that a foreign key refers to. Before, a key to another schema or column hid a missing one. The next start can add the missing key, which needs data that satisfies it.
 - A value class component whose constructor has default arguments no longer fails the build. The same holds for a value class used as configuration.
 - Events published by before-commit handlers are no longer lost. They are validated and delivered like other events, in order. A chain can be 100 levels deep. A nested event with no handler now rolls the transaction back, as it already did for events published in the transaction body.
 - Events are no longer lost when a transaction adapter or side effect publishes them before commit, when a side effect runs next to unrelated events, or when the deduplication store fails for one event after commit.

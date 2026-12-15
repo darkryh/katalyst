@@ -14,11 +14,20 @@ import kotlin.math.ceil
  * cannot depend on `katalyst-core` — core already depends on transactions — so the internal-API
  * marker is not available here.)
  *
- * Memory is bounded by construction: three counters and a fixed [RECENT]-slot duration ring.
+ * Memory is bounded by construction: four counters and a fixed [RECENT]-slot duration ring.
  */
 object TransactionTelemetry {
 
     private const val RECENT = 256
+
+    private val retryCount = AtomicLong(0)
+
+    /** Additional attempts actually started, excluding cancelled waits. */
+    val retries: Long get() = retryCount.get()
+
+    internal fun recordRetry() {
+        retryCount.incrementAndGet()
+    }
 
     private val committedCount = AtomicLong(0)
     private val rolledBackCount = AtomicLong(0)

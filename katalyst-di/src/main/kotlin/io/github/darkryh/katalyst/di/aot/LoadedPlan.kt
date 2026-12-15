@@ -15,9 +15,14 @@ import io.github.darkryh.katalyst.discovery.model.PlanRelink
 import io.github.darkryh.katalyst.discovery.model.ResourceOverlay
 import io.github.darkryh.katalyst.discovery.model.ViewIndex
 import org.slf4j.LoggerFactory
+import org.slf4j.helpers.NOPLoggerFactory
+import org.slf4j.spi.SLF4JServiceProvider
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.File
+import java.util.Properties
+import java.util.ServiceConfigurationError
+import java.util.ServiceLoader
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import kotlin.reflect.KClass
@@ -223,11 +228,37 @@ internal open class LoadedPlan(val data: PlanData, val loader: ClassLoader, gene
             return selectedView()
         }
 
+        /**
+         * Lets an image draw text. The JDK loads no font without `java.home`, which an image does not have, and asks
+         * fontconfig for the fonts of the system only when `java.home` has a `lib` directory without a font
+         * configuration of its own. `/usr` is such a directory on every Linux. The JDK also shapes text through foreign
+         * function calls, whose metadata cannot be conditional in GraalVM 25. Its JNI implementation of the same code needs
+         * only the conditional java-desktop metadata.
+         */
+        internal fun prepareText(properties: Properties) {
+            properties.putIfAbsent("java.home", "/usr")
+            properties.putIfAbsent("sun.font.layout.ffm", "false")
+        }
+
         internal fun loadNative(loader: ClassLoader, packages: List<String>?, verifyMain: Boolean): LoadedPlan {
+            prepareText(System.getProperties())
             val bytes = checkNotNull(loader.getResourceAsStream(PlanFormat.RESOURCE)) {
                 "No Katalyst boot plan in native image. Rebuild with nativeCompile."
             }.use { it.readBytes() }
             NativeStamp.requireVerified(bytes, loader.getResourceAsStream(NativeStamp.RESOURCE)?.use { it.readBytes() })
+            // SLF4J also returns NOP when it catches a ServiceConfigurationError. Replay only
+            // that lookup to distinguish a broken descriptor from no provider or a deliberate NOP.
+            if (LoggerFactory.getILoggerFactory() is NOPLoggerFactory) {
+                try {
+                    ServiceLoader.load(SLF4JServiceProvider::class.java, LoggerFactory::class.java.classLoader).toList()
+                } catch (error: ServiceConfigurationError) {
+                    throw IllegalStateException(
+                        "Native image cannot load an advertised SLF4J provider: ${error.message}. " +
+                            "Check its service file and constructor metadata, then rebuild with nativeCompile.",
+                        error,
+                    )
+                }
+            }
             val data = DataInputStream(bytes.inputStream()).use(PlanFormat::read)
             check(!data.testPlan && !data.mainClass.isNullOrBlank()) { "Native boot requires a production plan" }
             // nativeCompile checked the entry point against this stamped plan. There is no JVM launcher frame.

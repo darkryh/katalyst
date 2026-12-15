@@ -16,6 +16,6 @@ kotlin {
 }
 
 dependencies {
-    implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
+    implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
     implementation(libs.katalyst.aot.plugin)
 }

@@ -10,11 +10,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.objectweb.asm.ClassReader
-import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
-import java.io.File
 import kotlin.metadata.KmClass
 import kotlin.metadata.isDelegated
 import kotlin.metadata.isSecondary
@@ -26,35 +23,14 @@ import kotlin.metadata.jvm.getterSignature
 import kotlin.metadata.jvm.setterSignature
 import kotlin.metadata.jvm.signature
 
-/**
- * Facts from one classpath entry that decide what its libraries reflect on. One line per fact, so that they can be cached.
- * A name alone is a `@Serializable` class. A name and a parent is a class hierarchy edge.
- */
-internal fun nativeIndex(entry: File, javaVersion: Int): List<String> =
-    ClassFiles(emptyList(), listOf(entry), javaVersion).use { files ->
-        files.names(entry) { true }.flatMap { name ->
-            val reader = ClassReader(checkNotNull(files.bytes(name)))
-            var annotated = false
-            reader.accept(object : ClassVisitor(Opcodes.ASM9) {
-                override fun visitAnnotation(descriptor: String, visible: Boolean): Nothing? {
-                    if (descriptor == SERIALIZABLE) annotated = true
-                    return null
-                }
-            }, ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
-            val parent = reader.interfaces.firstOrNull { it.binaryName() in ROOTS }
-                ?: reader.superName?.takeUnless { it.startsWith("java/") || it.startsWith("kotlin/") }
-            listOfNotNull(name.takeIf { annotated }, parent?.let { "$name ${it.binaryName()}" })
-        }.toList()
-    }
-
-private const val SERIALIZABLE = "Lkotlinx/serialization/Serializable;"
+internal const val SERIALIZABLE = "Lkotlinx/serialization/Serializable;"
 private const val COLUMN_TYPE = "org.jetbrains.exposed.v1.core.IColumnType"
 private const val ENTITY = "org.jetbrains.exposed.v1.dao.Entity"
 private const val ENTITY_CLASS = "org.jetbrains.exposed.v1.dao.EntityClass"
 private const val CHANNEL_HANDLER = "io.netty.channel.ChannelHandler"
 
 /** The interfaces that start a hierarchy of interest. Other interfaces are not indexed. */
-private val ROOTS = setOf(COLUMN_TYPE, CHANNEL_HANDLER, "io.netty.channel.ChannelInboundHandler", "io.netty.channel.ChannelOutboundHandler")
+internal val ROOTS = setOf(COLUMN_TYPE, CHANNEL_HANDLER, "io.netty.channel.ChannelInboundHandler", "io.netty.channel.ChannelOutboundHandler")
 private const val LOADER = "io.github.darkryh.katalyst.di.aot.LoadedPlan"
 
 internal class NativeReflection(private val files: ClassFiles) {
@@ -141,9 +117,12 @@ internal class NativeReflection(private val files: ClassFiles) {
         }
     }
 
-    /** Registers what kotlinx.serialization, Exposed and Netty look up in the classes of the [index]. */
-    fun libraries(index: List<String>) {
-        val (edges, serializable) = index.partition { ' ' in it }
+    /**
+     * Registers what kotlinx.serialization, Exposed and Netty look up, from [NativeIndex.libraries].
+     * A name alone is a `@Serializable` class. A name and a parent is a class hierarchy edge.
+     */
+    fun libraries(facts: List<String>) {
+        val (edges, serializable) = facts.partition { ' ' in it }
         serializable.forEach(::serializer)
         val children = edges.groupBy({ it.substringAfter(' ') }, { it.substringBefore(' ') })
         fun descendants(root: String) = generateSequence(listOf(root)) { level ->
@@ -221,10 +200,25 @@ internal class NativeReflection(private val files: ClassFiles) {
     private fun member(owner: String, signature: JvmMethodSignature, condition: String = owner) =
         method(owner, signature.name, signature.descriptor, condition)
 
+    fun merge(entries: Map<String, Access>) {
+        for ((name, access) in entries) {
+            val unconditional = type(name, "")
+            unconditional.fields += access.fields
+            unconditional.methods += access.methods
+        }
+        for ((key, access) in types.toMap()) {
+            if (key.first.isEmpty()) continue
+            val unconditional = types["" to key.second] ?: continue
+            access.fields.removeAll(unconditional.fields)
+            access.methods.removeAll(unconditional.methods)
+            if (access.fields.isEmpty() && access.methods.isEmpty()) types.remove(key)
+        }
+    }
+
     fun json(): String = buildJsonObject {
         put("reflection", JsonArray(types.map { (key, access) ->
             buildJsonObject {
-                put("condition", buildJsonObject { put("typeReached", key.first) })
+                if (key.first.isNotEmpty()) put("condition", buildJsonObject { put("typeReached", key.first) })
                 put("type", key.second)
                 if (access.fields.isNotEmpty()) put("fields", JsonArray(access.fields.map { field ->
                     buildJsonObject { put("name", field) }

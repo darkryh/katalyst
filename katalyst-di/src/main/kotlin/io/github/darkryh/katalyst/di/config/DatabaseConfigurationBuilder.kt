@@ -1,5 +1,6 @@
 package io.github.darkryh.katalyst.di.config
 
+import io.github.darkryh.katalyst.transactions.config.RetryPolicy
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.config.provider.booleanOrNull
 import io.github.darkryh.katalyst.config.provider.intOrNull
@@ -24,8 +25,11 @@ class DatabaseConfigurationBuilder internal constructor(
     var password: String = ""
     var maxPoolSize: Int = DEFAULT_MAX_POOL_SIZE
 
-    /** Caps JDBC dispatcher parallelism. Null sizes it from the maximum connection pool size. */
+    /** Caps JDBC dispatcher parallelism. Null uses available CPUs and the maximum pool size. */
     var jdbcParallelism: Int? = null
+
+    /** Default transaction retries. Explicit per-operation TransactionConfig takes precedence. */
+    var retryPolicy: RetryPolicy = RetryPolicy.automatic()
 
     var minIdleConnections: Int = DEFAULT_MIN_IDLE_CONNECTIONS
     var connectionTimeout: Long = DEFAULT_CONNECTION_TIMEOUT
@@ -116,6 +120,7 @@ class DatabaseConfigurationBuilder internal constructor(
             autoCommit = autoCommit,
             transactionIsolation = transactionIsolation,
             jdbcParallelism = jdbcParallelism,
+            retryPolicy = retryPolicy,
         )
 
     companion object {

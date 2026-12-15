@@ -37,6 +37,7 @@ option set behind any task, follow the links into the [reference](../reference/i
 - [Configure application readiness](configure-readiness.md) — route traffic based on boot state and app checks.
 - [Choose a server engine](choose-an-engine.md) — Netty, Jetty, or CIO.
 - [Build a native image](build-native-image.md) — experimental GraalVM support.
+- [Use libraries in a native image](use-libraries-in-native-images.md) — reflection rules and tested recipes.
 - [Test your application](test-applications.md) — unit, integration, and end-to-end tests.
 
 ## Tooling

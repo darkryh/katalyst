@@ -9,7 +9,7 @@ ktor = "3.6.2"
 # Dispatch terminal-UI framework (io.github.darkryh.dispatch:dispatch-*), consumed by katalyst-tui.
 dispatch = "1.0.0-beta08"
 koin = "4.2.2"
-exposed = "1.6.1"
+exposed = "1.6.2"
 logback = "1.6.8"
 slf4j = "2.0.20"
 jansi = "2.4.3"
@@ -28,7 +28,12 @@ testcontainers = "2.0.5"
 snakeyaml = "2.7"
 vanniktech-maven-publish = "0.37.0"
 
+native-tools = "1.1.21"
+gson = "2.15.0"
+
 [libraries]
+native-tools = { module = "org.graalvm.buildtools:native-gradle-plugin", version.ref = "native-tools" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 # --- HTTP stack (Ktor server, serialization, and testing) ---
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-server-content-negotiation = { module = "io.ktor:ktor-server-content-negotiation", version.ref = "ktor" }

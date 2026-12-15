@@ -269,15 +269,26 @@ Read by `database { fromConfiguration() }`. Required: `database.url`, `database.
 | `database.pool.validationTimeout` | long (ms) | Bounds connection validation (default: the lesser of 5000 ms and the connection timeout). |
 | `database.autoCommit` | boolean | |
 | `database.transactionIsolation` | string | JDBC isolation level name. |
-| `database.jdbcParallelism` | int | Positive cap on concurrent JDBC dispatcher tasks. Defaults to the larger of 64 and twice the maximum pool size. An explicit cap below twice the maximum pool size logs a warning at startup. |
+| `database.jdbcParallelism` | int | Optional positive cap on concurrent JDBC dispatcher tasks. See below for the default. |
 
 Omitted pool keys fall back to HikariCP-oriented defaults. Override individual values in code
 through the `database { … }` block.
 
-The JDBC cap does not reserve threads. Keep the default unless you have tested bursts with
-suspended transactions. If every worker blocks waiting for a connection, the transaction
-holding the last connection may have to wait for a checkout timeout before it can resume.
-This can happen even at twice the pool size. Check for timeouts even when retries succeed.
+Katalyst shares a JDBC executor across the managers it creates for one database
+at startup. A managed root transaction waits for a pool permit before opening
+its JDBC transaction. If the pool is busy, the coroutine suspends without
+blocking a worker. Transaction telemetry reports `WAITING_FOR_PERMIT` while a
+root is queued here. Hikari's pending counter only includes calls inside Hikari.
+Joined calls reuse the root connection. A suspended root
+keeps its permit while it owns the connection. Rollback callbacks, after-commit
+handlers and retry delays run after the permit is released.
+
+The default worker limit is `max(2, min(availableProcessors + 1, pool.maxSize))`.
+One extra worker lets a blocking driver call overlap other work. The limit applies to runnable JDBC work. A transaction suspended on another
+operation frees the worker. Set `database.jdbcParallelism` only when measurements
+justify an override. It changes neither the connection count nor the global
+coroutine scheduler. Code that borrows a connection directly still competes for
+the pool and may incur Hikari checkout waits.
 
 ## Server deployment keys
 
@@ -307,7 +318,7 @@ Read on every boot — the engine needs them — whether or not `enableServerTun
 | `maxThreads` / `minThreads` | int | Optional. Jetty thread pool, must be > 0 when set; ignored by other engines. |
 
 When several Netty instances share a core, try setting `shareWorkGroup` to `true`
-under `ktor.deployment`. In the [density benchmark](../../harness/native-benchmark/density.md),
+under `ktor.deployment`. In the [density benchmark](https://github.com/darkryh/katalyst/blob/master/harness/native-benchmark/density.md),
 ten native processes served 17% more requests in total. A single JVM had a higher p99
 under maximum load. Check tail latency with your own traffic, especially if application
 code blocks a thread.
@@ -336,6 +347,9 @@ readiness:
 ```
 
 ## Transaction keys
+
+Katalyst handles [transaction retries](transactions.md#retrypolicy) automatically.
+Optional Kotlin overrides in `database { }` require no YAML keys.
 
 | Key | Type | Notes |
 |-----|------|-------|

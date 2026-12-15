@@ -42,10 +42,10 @@ class TransactionTimeoutRetryTests {
     fun `default retry policy has exponential backoff`() {
         val config = TransactionConfig()
         assertEquals(BackoffStrategy.EXPONENTIAL, config.retryPolicy.backoffStrategy)
-        assertEquals(3, config.retryPolicy.maxRetries)
-        assertEquals(1000, config.retryPolicy.initialDelayMs)
-        assertEquals(30000, config.retryPolicy.maxDelayMs)
-        assertEquals(0.1, config.retryPolicy.jitterFactor)
+        assertEquals(6, config.retryPolicy.maxRetries)
+        assertEquals(5, config.retryPolicy.initialDelayMs)
+        assertEquals(80, config.retryPolicy.maxDelayMs)
+        assertEquals(0.5, config.retryPolicy.jitterFactor)
     }
 
     @Test

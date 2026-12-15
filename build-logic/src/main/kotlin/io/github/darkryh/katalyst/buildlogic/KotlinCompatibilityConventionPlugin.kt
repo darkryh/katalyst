@@ -34,8 +34,8 @@ class KotlinCompatibilityConventionPlugin : Plugin<Project> {
             // Pin the published compilation so tests can use the build's current Kotlin version.
             project.tasks.named<KotlinJvmCompile>("compileKotlin") {
                 compilerOptions {
-                    apiVersion.set(KotlinVersion.KOTLIN_2_4)
-                    languageVersion.set(KotlinVersion.KOTLIN_2_4)
+                    apiVersion.set(KotlinVersion.KOTLIN_2_5)
+                    languageVersion.set(KotlinVersion.KOTLIN_2_5)
                 }
             }
         }

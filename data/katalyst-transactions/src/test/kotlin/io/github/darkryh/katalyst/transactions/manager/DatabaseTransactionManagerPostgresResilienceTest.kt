@@ -27,6 +27,44 @@ import kotlin.test.assertTrue
 class DatabaseTransactionManagerPostgresResilienceTest {
 
     @Test
+    fun `two managers racing on the first upsert keep both increments`() = runBlocking {
+        TestDatabase.open(TestDialect.POSTGRES).use { pg ->
+            val managers = List(2) { DatabaseTransactionManager(connect(pg)) }
+            managers.first().transaction {
+                JdbcTxManager.current().exec("CREATE TABLE totals (id INT PRIMARY KEY, hits INT NOT NULL)")
+            }
+            val bothReadMissing = CyclicBarrier(2)
+            val config = TransactionConfig(isolationLevel = TransactionIsolationLevel.REPEATABLE_READ)
+            val attempts = managers.map { manager ->
+                async {
+                    var count = 0
+                    manager.transaction(config = config) {
+                        val tx = JdbcTxManager.current()
+                        if (++count == 1) {
+                            // Pin both snapshots before the first insert. The losing writer must
+                            // refresh its snapshot without relying on process-local coordination.
+                            assertEquals(false, tx.exec("SELECT 1 FROM totals WHERE id=1") { it.next() })
+                            bothReadMissing.await(10, SECONDS)
+                        }
+                        tx.exec(
+                            "INSERT INTO totals VALUES (1, 1) " +
+                                "ON CONFLICT (id) DO UPDATE SET hits = totals.hits + 1",
+                        )
+                    }
+                    count
+                }
+            }.awaitAll()
+            assertEquals(listOf(1, 2), attempts.sorted())
+            val hits = managers.first().transaction {
+                JdbcTxManager.current().exec("SELECT hits FROM totals") { rs ->
+                    buildList { while (rs.next()) add(rs.getInt(1)) }
+                }
+            }
+            assertEquals(listOf(2), hits)
+        }
+    }
+
+    @Test
     fun `concurrent transactions against real postgres commit without lost updates`() = runBlocking {
         TestDatabase.open(TestDialect.POSTGRES).use { pg ->
             val manager = DatabaseTransactionManager(connect(pg))

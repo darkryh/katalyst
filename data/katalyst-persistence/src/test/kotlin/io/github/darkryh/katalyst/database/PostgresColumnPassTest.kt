@@ -33,15 +33,16 @@ class PostgresColumnPassTest {
                 try {
                     factory.createSchema(org.jetbrains.exposed.v1.core.Schema(otherSchema))
                     val v1 = Widgets(schema)
-                    factory.createTable(v1, second)
+                    val other = Widgets(otherSchema, "slug")
+                    factory.createTable(v1, second, other)
                     // Nothing missing: the catalog reader must see every live column of both tables.
-                    assertEquals(emptyList(), factory.addMissingColumns(v1, second))
+                    assertEquals(emptyList(), factory.addMissingColumns(v1, second, other))
 
-                    val statements = factory.addMissingColumns(Widgets(schema, "slug"), second)
+                    val statements = factory.addMissingColumns(Widgets(schema, "slug"), second, other)
                     assertEquals(1, statements.size, "one added column expected, got $statements")
                     assertTrue(statements.single().contains("slug"))
                     // The column now exists, so a second pass has nothing to add.
-                    assertEquals(emptyList(), factory.addMissingColumns(Widgets(schema, "slug"), second))
+                    assertEquals(emptyList(), factory.addMissingColumns(Widgets(schema, "slug"), second, other))
                 } finally {
                     postgres.connect().use { connection ->
                         connection.createStatement().use { it.execute("DROP SCHEMA IF EXISTS $otherSchema CASCADE") }

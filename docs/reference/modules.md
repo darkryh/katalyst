@@ -2,12 +2,10 @@
 
 Katalyst is published as a set of focused modules under the group
 `io.github.darkryh.katalyst`. Depend only on what you use. All modules share the same
-version (current line: `1.0.0-beta10`). Applications should consume the BOM and feature
-starters; the lower-level modules below remain useful for advanced integrations.
+version. The application and library plugins import the matching platform automatically
+from `1.0.0-RC1`. Standalone AOT builds should [import the platform explicitly](gradle-plugin.md#dependency-management).
 
 ```kotlin
-val katalyst = "1.0.0-beta10"
-implementation(platform("io.github.darkryh.katalyst:katalyst-bom:$katalyst"))
 implementation("io.github.darkryh.katalyst:katalyst-starter-web")
 implementation("io.github.darkryh.katalyst:katalyst-starter-engine-netty")
 ```
@@ -103,8 +101,6 @@ Pull all three in at once with the `katalyst-starter-observability` starter.
 A full-featured service usually pulls in:
 
 ```kotlin
-val katalyst = "1.0.0-beta10"
-implementation(platform("io.github.darkryh.katalyst:katalyst-bom:$katalyst"))
 implementation("io.github.darkryh.katalyst:katalyst-starter-web")
 implementation("io.github.darkryh.katalyst:katalyst-starter-engine-netty")
 implementation("io.github.darkryh.katalyst:katalyst-starter-persistence")

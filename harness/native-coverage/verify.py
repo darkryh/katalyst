@@ -201,6 +201,8 @@ def launch(command, settings, name, properties=()):
                 process.kill()
                 process.wait()
         output = path.read_text()
+        assert "SLF4J(E)" not in output and "No SLF4J providers" not in output, (path, output[:1500])
+        assert "Application startup complete: ready for traffic" in output, (path, output[-1500:])
         assert "RegistrationError" not in output, f"{path}\n{problem(output)}"
 
 
@@ -417,6 +419,7 @@ def inspector(command, settings, name):
         (BUILD / f"{name}.log").write_bytes(screen)
         assert interrupts and status in (0, 130), (status, problem(screen.decode(errors="replace")))
         assert b"RegistrationError" not in screen
+        assert b"SLF4J(E)" not in screen and b"No SLF4J providers" not in screen, screen[:1500]
 
 
 # --- databases ------------------------------------------------------------------------------------

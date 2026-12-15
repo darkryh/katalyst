@@ -22,14 +22,27 @@ internal class LogbackReflection(
     private val visited = mutableSetOf<String>()
 
     fun register() {
+        // SLF4J needs the provider before Logback can reach the XML configurator. A service
+        // descriptor alone does not make the provider reflectively instantiable in an image.
+        if (files.facts(PROVIDER) != null) {
+            reflection.method(PROVIDER, "<init>", "()V", condition = "")
+            reflection.resource("META-INF/services/org.slf4j.spi.SLF4JServiceProvider", "org.slf4j.LoggerFactory")
+            for (type in listOf("ch.qos.logback.classic.util.DefaultJoranConfigurator", "ch.qos.logback.classic.BasicConfigurator")) {
+                if (files.facts(type) != null) reflection.method(type, "<init>", "()V", "ch.qos.logback.classic.util.ContextInitializer")
+            }
+        }
         if (files.facts(CONFIGURATOR) == null) return
-        listOf("logback-test.xml", "logback.xml").firstOrNull { open(it)?.close() != null }?.let(::document)
+        // The first resource lookup precedes construction of GenericXMLConfigurator. Strict
+        // images also need the negative lookups when one or both files are absent.
+        val configurations = listOf("logback-test.xml", "logback.xml")
+        configurations.forEach { reflection.resource(it, LOADER) }
+        configurations.firstOrNull { open(it)?.close() != null }?.let(::document)
     }
 
     private fun document(resource: String) {
         if (!visited.add(resource)) return
         val input = open(resource) ?: return
-        reflection.resource(resource, CONFIGURATOR)
+        reflection.resource(resource, LOADER)
         val root = input.use {
             val factory = DocumentBuilderFactory.newInstance()
             factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
@@ -52,7 +65,17 @@ internal class LogbackReflection(
         if (tag == "include" || tag == "property" || tag == "variable") {
             val resource = element.attribute("resource")
             if (resource != null && tag == "include") document(resource)
-            else if (resource != null) reflection.resource(resource, CONFIGURATOR)
+            else if (resource != null) reflection.resource(resource, LOADER)
+        }
+        // ConsoleAppender chooses the stream at runtime and invokes AnsiConsole.out/err by name.
+        if (tag.equals("withJansi", ignoreCase = true) && owner != null &&
+            !element.textContent.trim().equals("false", ignoreCase = true) &&
+            (owner == CONSOLE || CONSOLE in files.ancestors(owner))
+        ) {
+            files.facts(JANSI)?.methods.orEmpty()
+                .filter { it.name == "out" || it.name == "err" }
+                .filter { it.access and Opcodes.ACC_STATIC != 0 && Type.getArgumentTypes(it.desc).isEmpty() }
+                .forEach { reflection.method(JANSI, it.name, it.desc, CONSOLE) }
         }
         val component = named?.takeIf { files.facts(it) != null } ?: owner?.let { default(it, tag) }
         if (owner != null) accessors(owner, tag).forEach { (type, method) -> accessor(type, method) }
@@ -111,6 +134,10 @@ internal class LogbackReflection(
     private fun Element.attribute(name: String) = getAttribute(name).trim().ifEmpty { null }
 
     private companion object {
+        const val CONSOLE = "ch.qos.logback.core.ConsoleAppender"
+        const val JANSI = "org.fusesource.jansi.AnsiConsole"
+        const val LOADER = "ch.qos.logback.core.util.Loader"
+        const val PROVIDER = "ch.qos.logback.classic.spi.LogbackServiceProvider"
         const val CONFIGURATOR = "ch.qos.logback.core.joran.GenericXMLConfigurator"
         const val APPENDER = "ch.qos.logback.core.AppenderBase"
         const val UNSYNCHRONIZED_APPENDER = "ch.qos.logback.core.UnsynchronizedAppenderBase"

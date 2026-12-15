@@ -1,0 +1,13 @@
+{
+  "reflection": [
+    { "type": "ai.koog.agents.core.tools.reflect.ToolFromCallable" }
+  ],
+  "resources": [
+    { "glob": "admin_sdk.properties" },
+    { "glob": "com/ibm/icu/ICUConfig.properties" },
+    { "glob": "com/ibm/icu/impl/data/icudata/*.icu" },
+    { "glob": "com/ibm/icu/impl/data/icudata/*.res" },
+    { "glob": "kotlinx-schema.properties" },
+    { "glob": "views/*.html" }
+  ]
+}

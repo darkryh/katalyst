@@ -8,7 +8,7 @@ dependencies {
     // Internal modules
     implementation(projects.katalystCore)
     implementation(projects.katalystEvents)
-    implementation(projects.katalystTransactions)
+    api(projects.katalystTransactions)
     implementation(libs.exposed.java.time)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)

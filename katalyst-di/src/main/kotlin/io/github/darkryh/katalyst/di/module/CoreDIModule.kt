@@ -7,7 +7,7 @@ import io.github.darkryh.katalyst.di.config.createDatabaseTransactionManager
 import io.github.darkryh.katalyst.di.feature.KatalystBeanModule
 import io.github.darkryh.katalyst.di.feature.katalystBeanModule
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
-import kotlinx.coroutines.CoroutineDispatcher
+import io.github.darkryh.katalyst.transactions.manager.JdbcTransactionExecutor
 import org.slf4j.LoggerFactory
 
 /**
@@ -43,7 +43,7 @@ import org.slf4j.LoggerFactory
  */
 internal fun coreDIModule(
     config: DatabaseConfig,
-    jdbcDispatcher: CoroutineDispatcher,
+    jdbcExecutor: JdbcTransactionExecutor,
     databaseFactory: () -> DatabaseFactory = { DatabaseFactory.create(config) },
 ): KatalystBeanModule = katalystBeanModule {
     val logger = LoggerFactory.getLogger("CoreDIModule")
@@ -54,7 +54,7 @@ internal fun coreDIModule(
     // transaction connection when present, else a pooled connection.
     single<SqlExecutor> { get<DatabaseFactory>().createSqlExecutor() }
     single<DatabaseTransactionManager> {
-        createDatabaseTransactionManager(get<DatabaseFactory>().database, jdbcDispatcher)
+        createDatabaseTransactionManager(get<DatabaseFactory>().database, jdbcExecutor, retryPolicy = config.retryPolicy)
     }
 
     logger.info("Core DI Module initialized successfully")

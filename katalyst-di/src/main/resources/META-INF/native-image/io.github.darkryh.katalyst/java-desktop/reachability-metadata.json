@@ -1,0 +1,9 @@
+{
+  "resources": [
+    {"condition": {"typeReached": "java.awt.color.ICC_Profile"}, "module": "java.desktop", "glob": "sun/java2d/cmm/profiles/*.pf"},
+    {"condition": {"typeReached": "com.sun.imageio.plugins.common.I18NImpl"}, "module": "java.desktop", "glob": "com/sun/imageio/plugins/common/iio-plugin.properties"},
+    {"condition": {"typeReached": "com.sun.imageio.plugins.jpeg.JPEGImageReader"}, "bundle": "com.sun.imageio.plugins.jpeg.JPEGImageReaderResources"},
+    {"condition": {"typeReached": "com.sun.imageio.plugins.jpeg.JPEGImageWriter"}, "bundle": "com.sun.imageio.plugins.jpeg.JPEGImageWriterResources"},
+    {"condition": {"typeReached": "java.awt.Toolkit"}, "bundle": "sun.awt.resources.awt"}
+  ]
+}

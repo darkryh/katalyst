@@ -1,8 +1,8 @@
 package io.github.darkryh.katalyst.aotchecks
 
 import io.github.darkryh.katalyst.aot.ClassFiles
+import io.github.darkryh.katalyst.aot.NativeIndex
 import io.github.darkryh.katalyst.aot.NativeReflection
-import io.github.darkryh.katalyst.aot.nativeIndex
 import io.netty.channel.ChannelInboundHandlerAdapter
 import io.netty.handler.ssl.SslHandler
 import kotlinx.serialization.Serializable
@@ -17,6 +17,7 @@ import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
 import org.jetbrains.exposed.v1.dao.IntEntity
 import org.jetbrains.exposed.v1.dao.IntEntityClass
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -52,7 +53,14 @@ class NativeLibraryReflectionTest {
         val version = Runtime.version().feature()
         ClassFiles(emptyList(), classpath, version).use { files ->
             val metadata = NativeReflection(files)
-            metadata.libraries(classpath.flatMap { nativeIndex(it, version) })
+            val cache = Files.createTempDirectory("native-index").toFile()
+            val index = NativeIndex()
+            try {
+                classpath.forEachIndexed { position, entry -> index.add(files, entry, cache, version, byteArrayOf(position.toByte())) }
+            } finally {
+                cache.deleteRecursively()
+            }
+            metadata.libraries(index.libraries)
             Json.parseToJsonElement(metadata.json()).jsonObject.getValue("reflection").jsonArray.map { it.jsonObject }
                 .associateBy { it.getValue("type").jsonPrimitive.content }
         }

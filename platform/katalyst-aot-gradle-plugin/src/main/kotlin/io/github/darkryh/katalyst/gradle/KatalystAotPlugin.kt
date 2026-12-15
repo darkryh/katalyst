@@ -42,6 +42,17 @@ class KatalystAotPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         val extension = target.extensions.create("katalyst", KatalystAotExtension::class.java)
         target.extensions.add("katalystAot", extension)
+        extension.dependencyManagement.enabled.convention(false)
+        extension.enableNative = {
+            check(target.pluginManager.hasPlugin("application")) { "Managed native builds require an application module" }
+            if (!target.pluginManager.hasPlugin("org.graalvm.buildtools.native")) {
+                try {
+                    target.pluginManager.apply("org.graalvm.buildtools.native")
+                } catch (missing: org.gradle.api.plugins.UnknownPluginException) {
+                    throw org.gradle.api.GradleException("Standalone AOT builds must supply org.graalvm.buildtools.native", missing)
+                }
+            }
+        }
         extension.scanPackages.unsetConvention()
         extension.testScanPackages.unsetConvention()
         val state = SharedState(target.files())
@@ -53,7 +64,15 @@ class KatalystAotPlugin : Plugin<Project> {
                 requestUnlinkedRuntime(target, state, it.sources)
             }
         }
-        target.afterEvaluate { wireClasspathPlans(target, extension, state) }
+        target.afterEvaluate {
+            if (extension.native.enabled.get()) extension.enableNative()
+            if (extension.native.requested) {
+                check(target.pluginManager.hasPlugin("application") && target.pluginManager.hasPlugin("org.graalvm.buildtools.native")) {
+                    "Katalyst native.pgo requires the application and org.graalvm.buildtools.native plugins"
+                }
+            }
+            wireClasspathPlans(target, extension, state)
+        }
     }
 }
 
@@ -142,7 +161,7 @@ private fun wireApplication(target: Project, extension: KatalystAotExtension, st
     }
     qualifyFatArchives(target, extension, planFile)
     target.pluginManager.withPlugin("org.graalvm.buildtools.native") {
-        wireNativeImage(target, link.flatMap { it.javaVersion })
+        wireNativeImage(target, link, extension.native)
     }
     target.afterEvaluate {
         val launchOptions = launchJvmOptions(extension, launcher)

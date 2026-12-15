@@ -6,6 +6,7 @@ import io.github.darkryh.katalyst.testing.database.TestDialect
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.util.UUID
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -14,19 +15,130 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class AdditiveSchemaH2Test : AdditiveSchemaDialectsTest() {
+    @Test
+    fun `a foreign key to a namesake in another schema does not cover the model`() {
+        execute("CREATE SCHEMA elsewhere", "CREATE TABLE elsewhere.ref_parent (id INT PRIMARY KEY)")
+        checkMissingReference("elsewhere.ref_parent(id)")
+    }
+
     override fun open(): Pair<DatabaseConfig, AutoCloseable> =
         DatabaseConfig("jdbc:h2:mem:additive_${UUID.randomUUID()};DB_CLOSE_DELAY=-1", "org.h2.Driver", "sa", "") to AutoCloseable {}
 }
 
 class AdditiveSchemaPostgresTest : QuotedIdentifierAdditiveSchemaTest() {
     override fun open() = testDatabase(TestDialect.POSTGRES)
+
+    @Test
+    fun `partitioned tables are existing tables for both creation and repair`() {
+        execute(
+            "CREATE TABLE events_by_day (day_id INT NOT NULL) PARTITION BY RANGE (day_id)",
+            "CREATE TABLE events_default PARTITION OF events_by_day DEFAULT",
+            "CREATE INDEX old_day_idx ON events_by_day (day_id)",
+        )
+        val events = object : Table("events_by_day") {
+            val day = integer("day_id").index("day_idx")
+            val note = text("note").nullable()
+        }
+        val statements = transaction(factory.database) { ensureAdditiveSchema(arrayOf(events)) }
+        assertTrue(statements.size == 1 && "note" in statements.single(), statements.toString())
+        assertEquals(emptyList(), transaction(factory.database) { ensureAdditiveSchema(arrayOf(events)) })
+        execute("SELECT note FROM events_default WHERE false")
+    }
+
+    @Test
+    fun `inherited columns and checks count but dropped columns and views do not`() {
+        execute(
+            "CREATE TABLE base_items (code INT CONSTRAINT positive_code CHECK (code > 0))",
+            "CREATE TABLE child_items (removed INT) INHERITS (base_items)",
+            "ALTER TABLE child_items DROP COLUMN removed",
+            "CREATE VIEW visible_items AS SELECT code FROM child_items",
+        )
+        val child = object : Table("child_items") {
+            val code = integer("code")
+            val removed = integer("removed").nullable()
+            init { check("positive_code") { code greater 0 } }
+        }
+        val view = object : Table("visible_items") { val extra = integer("extra").nullable() }
+        val statements = factory.addMissingColumns(child, view)
+        assertTrue(statements.size == 1 && "removed" in statements.single(), statements.toString())
+        assertEquals(emptyList(), factory.addMissingColumns(child, view))
+    }
+
+    @Test
+    fun `a foreign key to a table of the same name in another schema does not match`() {
+        val schema = "other_" + UUID.randomUUID().toString().replace("-", "")
+        execute("CREATE SCHEMA $schema")
+        try {
+            execute("CREATE TABLE $schema.ref_parent (id INT PRIMARY KEY)")
+            checkMissingReference("$schema.ref_parent(id)")
+        } finally {
+            execute("DROP SCHEMA $schema CASCADE")
+        }
+    }
+
+    @Test
+    fun `an up to date table needs no DDL privileges`() {
+        execute(
+            "CREATE TABLE restricted_items (id INT PRIMARY KEY, amount INT, CONSTRAINT positive_amount CHECK (amount > 0))",
+            "CREATE INDEX original_amount ON restricted_items (amount)",
+        )
+        val table = object : Table("restricted_items") {
+            val id = integer("id")
+            val amount = integer("amount").index("model_amount")
+            init { check("positive_amount") { amount greater 0 } }
+        }
+        transaction(factory.database) {
+            // Use a transaction-local read-only role on the disposable CI server. No users or grants are changed.
+            val canSwitch = exec("SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user") {
+                it.next() && it.getBoolean(1)
+            }
+            assumeTrue(canSwitch == true, "Requires a test server with permission to switch roles")
+            exec("SET LOCAL ROLE pg_read_all_data")
+            assertEquals(emptyList(), ensureAdditiveSchema(arrayOf(table)))
+        }
+    }
+
+    @Test
+    fun `quoted table names remain distinct from lowercase names`() {
+        execute("""CREATE TABLE "MixedItems" (id INT)""", "CREATE TABLE mixeditems (id INT, note INT)")
+        val table = object : Table("\"MixedItems\"") { val note = integer("note").nullable() }
+        val statements = factory.addMissingColumns(table)
+        assertTrue(statements.size == 1 && "note" in statements.single(), statements.toString())
+        assertEquals(emptyList(), factory.addMissingColumns(table))
+    }
 }
 
-class AdditiveSchemaMysqlTest : AdditiveSchemaDialectsTest() {
+abstract class MysqlCatalogTest : AdditiveSchemaDialectsTest() {
+    @Test
+    fun `a prefix index does not cover the whole column`() {
+        execute("CREATE TABLE labels (label VARCHAR(128), INDEX label_prefix (label(8)))")
+        val table = object : Table("labels") { val label = varchar("label", 128).index("full_label") }
+        val statements = factory.addMissingColumns(table)
+        assertTrue(statements.size == 1 && "full_label" in statements.single(), statements.toString())
+        assertEquals(emptyList(), factory.addMissingColumns(table))
+    }
+
+    @Test
+    fun `table lookup follows the server case mode and ignores views`() {
+        val exact = transaction(factory.database) {
+            exec("SELECT @@lower_case_table_names") { it.next(); it.getInt(1) == 0 }
+        }!!
+        execute("CREATE TABLE MixedItems (id INT)", "CREATE VIEW visible_items AS SELECT id FROM MixedItems")
+        if (exact) execute("CREATE TABLE mixeditems (id INT, note INT)")
+        val table = object : Table("MixedItems") { val note = integer("note").nullable() }
+        val view = object : Table("visible_items") { val extra = integer("extra").nullable() }
+        val statements = factory.addMissingColumns(table, view)
+        assertTrue(statements.size == 1 && "note" in statements.single(), statements.toString())
+        assertEquals(emptyList(), factory.addMissingColumns(table, view))
+        execute("SELECT note FROM MixedItems WHERE 1 = 0")
+    }
+}
+
+class AdditiveSchemaMysqlTest : MysqlCatalogTest() {
     override fun open() = testDatabase(TestDialect.MYSQL)
 }
 
-class AdditiveSchemaMariaDbTest : AdditiveSchemaDialectsTest() {
+class AdditiveSchemaMariaDbTest : MysqlCatalogTest() {
     override fun open() = testDatabase(TestDialect.MARIADB)
 }
 
@@ -59,6 +171,32 @@ abstract class QuotedIdentifierAdditiveSchemaTest : AdditiveSchemaDialectsTest()
         transaction(factory.database) { exec("SELECT \"Code\" FROM quoted_codes WHERE 1 = 0") }
     }
 
+    private object Booked : Table("booked_items") {
+        val id = integer("id")
+        val room = integer("room").uniqueIndex("booked_room")
+        val day = integer("day").index("booked_day")
+        override val primaryKey = PrimaryKey(id)
+
+        init {
+            // Longer than the 63 bytes PostgreSQL keeps, with characters of two bytes.
+            check("booked_" + "é".repeat(40)) { room greater 0 }
+        }
+    }
+
+    @Test
+    fun `only an index over the same whole rows and key columns stands in for a missing one`() {
+        val table = "CREATE TABLE booked_items (id INT PRIMARY KEY, room INT NOT NULL, day INT NOT NULL)"
+        fun added(vararg indexes: String): List<String> {
+            execute("DROP TABLE IF EXISTS booked_items", table, *indexes)
+            return transaction(factory.database) { ensureAdditiveSchema(arrayOf(Booked)) }.also {
+                assertEquals(emptyList(), transaction(factory.database) { ensureAdditiveSchema(arrayOf(Booked)) })
+            }.filter { "booked_room" in it || "booked_day" in it }
+        }
+
+        assertEquals(emptyList(), added("CREATE UNIQUE INDEX a ON booked_items (room) INCLUDE (day)", "CREATE INDEX b ON booked_items (day)"))
+        assertEquals(2, added("CREATE UNIQUE INDEX a ON booked_items (room) WHERE day > 0", "CREATE INDEX b ON booked_items ((day + 1))").size)
+        assertEquals(2, added("CREATE INDEX a ON booked_items (room)", "CREATE INDEX b ON booked_items (day, room)").size)
+    }
 }
 
 abstract class AdditiveSchemaDialectsTest {
@@ -163,6 +301,22 @@ abstract class AdditiveSchemaDialectsTest {
         assertEquals(listOf("ref_child"), created, statements.toString())
     }
 
+    @Test
+    fun `a foreign key to a different unique column does not cover the model`() {
+        checkMissingReference("ref_parent(other_id)")
+    }
+
+    protected fun checkMissingReference(target: String) {
+        execute(
+            "CREATE TABLE ref_parent (id INT PRIMARY KEY, other_id INT NOT NULL UNIQUE)",
+            "CREATE TABLE ref_child (id INT PRIMARY KEY, parent_id INT NOT NULL, " +
+                "CONSTRAINT other_fk FOREIGN KEY (parent_id) REFERENCES $target)",
+        )
+        val statements = factory.addMissingColumns(Child)
+        assertTrue(statements.size == 1 && "FOREIGN KEY" in statements.single().uppercase(), statements.toString())
+        assertEquals(emptyList(), factory.addMissingColumns(Child))
+    }
+
     private object Guarded : Table("guarded_items") {
         val id = integer("id")
         val amount = integer("amount").default(1)
@@ -190,6 +344,38 @@ abstract class AdditiveSchemaDialectsTest {
         assertEquals(emptyList(), transaction(factory.database) { ensureAdditiveSchema(arrayOf(Guarded)) })
         assertTrue(runCatching { execute("INSERT INTO guarded_items VALUES (1, 1, 99)") }.isFailure, "orphan row must be rejected")
         assertTrue(runCatching { execute("INSERT INTO guarded_items VALUES (2, 0, 0)") }.isFailure, "CHECK must be enforced")
+    }
+
+    private object PairParent : Table("pair_parent") {
+        val first = integer("first_id")
+        val second = integer("second_id")
+        override val primaryKey = PrimaryKey(first, second)
+    }
+
+    private object PairChild : Table("pair_child") {
+        val id = integer("id")
+        val one = integer("one")
+        val two = integer("two").index("pair_child_two")
+        override val primaryKey = PrimaryKey(id)
+
+        init {
+            foreignKey(one, two, target = PairParent.primaryKey)
+        }
+    }
+
+    @Test
+    fun `a composite foreign key and an index with other names are recognised by their columns in order`() {
+        fun child(reference: String) = arrayOf(
+            "CREATE TABLE pair_child (id INT PRIMARY KEY, one INT NOT NULL, two INT NOT NULL, " +
+                "CONSTRAINT other_fk FOREIGN KEY ($reference) REFERENCES pair_parent (first_id, second_id))",
+            "CREATE INDEX other_index ON pair_child (two)",
+        )
+        execute("CREATE TABLE pair_parent (first_id INT NOT NULL, second_id INT NOT NULL, PRIMARY KEY (first_id, second_id))", *child("one, two"))
+        assertEquals(emptyList(), transaction(factory.database) { ensureAdditiveSchema(arrayOf(PairChild)) })
+
+        execute("DROP TABLE pair_child", *child("two, one"))
+        val statements = transaction(factory.database) { ensureAdditiveSchema(arrayOf(PairChild)) }
+        assertTrue(statements.single().contains("FOREIGN KEY", ignoreCase = true), statements.toString())
     }
 
     protected fun execute(vararg statements: String) = transaction(factory.database) { statements.forEach { exec(it) } }

@@ -7,11 +7,18 @@ import io.github.darkryh.katalyst.discovery.model.PlanData
 import io.github.darkryh.katalyst.discovery.model.PlanFormat
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.File
 import java.io.InputStream
+import java.lang.reflect.InvocationTargetException
+import java.net.URLClassLoader
+import java.nio.file.Files
+import java.util.Collections
+import java.util.Properties
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class NativePlanTest {
     private val plan = PlanData(
@@ -48,6 +55,67 @@ class NativePlanTest {
             }
         } finally {
             BootstrapInventory.reset()
+        }
+    }
+
+    @Test
+    fun `native boot allows no SLF4J provider`() = bootWithProvider(null)
+
+    @Test
+    fun `native boot allows an explicit no-op provider`() = bootWithProvider("org.slf4j.helpers.NOP_FallbackServiceProvider")
+
+    @Test
+    fun `native boot rejects an advertised provider missing from the image`() {
+        val error = assertFailsWith<InvocationTargetException> { bootWithProvider("fixture.MissingProvider") }
+        assertContains(error.targetException.message.orEmpty(), "fixture.MissingProvider")
+        val second = assertFailsWith<InvocationTargetException> {
+            bootWithProvider("org.slf4j.helpers.NOP_FallbackServiceProvider\nfixture.MissingProvider")
+        }
+        assertContains(second.targetException.message.orEmpty(), "fixture.MissingProvider")
+    }
+
+    private fun bootWithProvider(provider: String?) {
+        val urls = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
+        // Each image has its own SLF4J static state. Give ServiceLoader exactly the provider list under test.
+        val descriptor = provider?.let { Files.createTempFile("provider", ".txt").toFile().apply { writeText(it) } }
+        try {
+            val isolated = object : URLClassLoader(urls.toTypedArray(), ClassLoader.getPlatformClassLoader()) {
+                override fun getResources(name: String) =
+                    if (name == "META-INF/services/org.slf4j.spi.SLF4JServiceProvider") {
+                        Collections.enumeration(listOfNotNull(descriptor?.toURI()?.toURL()))
+                    } else super.getResources(name)
+            }
+            isolated.use {
+                val fixture = it.loadClass(javaClass.name)
+                fixture.getMethod("boot").invoke(fixture.getConstructor().newInstance())
+            }
+        } finally {
+            descriptor?.delete()
+        }
+    }
+
+    fun boot() {
+        LoadedPlan.loadNative(Image(bytes, NativeStamp.create(bytes, ByteArray(32))), plan.roots, true)
+    }
+
+    @Test
+    fun `native boot supplies the properties that the JDK needs to draw text and keeps explicit ones`() {
+        val absent = Properties().also(LoadedPlan::prepareText)
+        assertEquals(setOf<Any>("java.home", "sun.font.layout.ffm"), absent.keys)
+        // Without this directory the JDK does not ask fontconfig for the fonts of the system.
+        assertTrue(File(absent.getProperty("java.home"), "lib").isDirectory)
+        val explicit = Properties().apply {
+            setProperty("java.home", "/jdk")
+            setProperty("sun.font.layout.ffm", "true")
+        }
+        assertEquals(explicit.toMap(), (explicit.clone() as Properties).also(LoadedPlan::prepareText).toMap())
+        val previous = System.clearProperty("sun.font.layout.ffm")
+        try {
+            boot()
+            assertEquals("false", System.getProperty("sun.font.layout.ffm"))
+        } finally {
+            BootstrapInventory.reset()
+            if (previous == null) System.clearProperty("sun.font.layout.ffm") else System.setProperty("sun.font.layout.ffm", previous)
         }
     }
 

@@ -74,6 +74,18 @@ internal class ClassFiles(
         return bytes
     }
 
+    fun isPlatform(name: String): Boolean {
+        val path = name.internalName() + ".class"
+        return platform?.contains(path) ?: (ClassLoader.getPlatformClassLoader().getResource(path) != null)
+    }
+
+    fun entryBytes(entry: File, name: String): ByteArray {
+        val path = name.internalName() + ".class"
+        if (entry.isDirectory) return entry.resolve(path).readBytes()
+        val jar = jar(entry)
+        return jar.getInputStream(jar.getJarEntry(path)).use { it.readBytes() }
+    }
+
     fun rememberBytes(name: String, bytes: ByteArray) {
         reusedBytes[name] = bytes
     }
@@ -144,7 +156,11 @@ internal class PlatformClasses(home: File, feature: Int) : AutoCloseable {
     }
     private val packages = mutableMapOf<String, List<Path>>()
 
-    fun bytes(path: String): ByteArray? {
+    fun contains(path: String): Boolean = resolve(path) != null
+
+    fun bytes(path: String): ByteArray? = resolve(path)?.let(Files::readAllBytes)
+
+    private fun resolve(path: String): Path? {
         val packageName = path.substringBeforeLast('/', "").replace('/', '.')
         if (packageName.isEmpty()) return null
         val modules = packages.getOrPut(packageName) {
@@ -154,7 +170,7 @@ internal class PlatformClasses(home: File, feature: Int) : AutoCloseable {
             }
         }
         return modules.firstNotNullOfOrNull { module ->
-            module.resolve(path).takeIf(Files::isRegularFile)?.let(Files::readAllBytes)
+            module.resolve(path).takeIf(Files::isRegularFile)
         }
     }
 

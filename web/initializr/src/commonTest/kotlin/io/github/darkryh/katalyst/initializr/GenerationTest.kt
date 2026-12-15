@@ -67,7 +67,7 @@ class GenerationTest {
     @Test
     fun buildFileTracksSelectedStarters() {
         val full = content(base, "build.gradle.kts")
-        assertTrue(full.contains("katalyst-bom:${StarterTemplate.KATALYST_VERSION}"))
+        assertContains(full, "io.github.darkryh.katalyst")
         assertTrue(full.contains("katalyst-starter-web"))
         assertTrue(full.contains("katalyst-starter-engine-netty"))
         assertTrue(full.contains("katalyst-starter-persistence"))
@@ -178,7 +178,8 @@ class GenerationTest {
     fun pinsTheKatalystPluginBomAndToolchain() {
         val build = content(base, "build.gradle.kts")
         assertContains(build, "id(\"io.github.darkryh.katalyst\") version \"${StarterTemplate.KATALYST_VERSION}\"")
-        assertContains(build, "katalyst-bom:${StarterTemplate.KATALYST_VERSION}\"")
+        val legacy = StarterTemplate.KATALYST_VERSION.let { it.startsWith("1.0.0-beta") || it.startsWith("1.0.0-alpha") }
+        assertEquals(legacy, "katalyst-bom:" in build)
         assertContains(build, "application { mainClass = \"com.acme.service.ApplicationKt\" }")
         assertContains(build, "aotCache {")
         assertContains(build, "enabled.set(true)")
@@ -191,7 +192,7 @@ class GenerationTest {
         assertFalse("mavenLocal()" in settings)
         assertContains(
             content(base, "gradle/wrapper/gradle-wrapper.properties"),
-            "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.3-bin.zip",
+            "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.4-bin.zip",
         )
         assertContains(content(base, "README.md"), "Use JDK 25. The Katalyst plugin supplies Kotlin 2.5.0")
         assertContains(content(base, "README.md"), "compact object headers")

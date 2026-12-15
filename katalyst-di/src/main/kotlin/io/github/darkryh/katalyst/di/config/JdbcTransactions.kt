@@ -1,33 +1,32 @@
 package io.github.darkryh.katalyst.di.config
 
+import io.github.darkryh.katalyst.transactions.config.RetryPolicy
 import io.github.darkryh.katalyst.config.DatabaseConfig
 import io.github.darkryh.katalyst.transactions.config.TransactionConfig
 import io.github.darkryh.katalyst.transactions.manager.DatabaseTransactionManager
-import kotlinx.coroutines.CoroutineDispatcher
+import io.github.darkryh.katalyst.transactions.manager.JdbcTransactionExecutor
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.exposed.v1.jdbc.Database
-import org.slf4j.LoggerFactory
 
-internal fun createJdbcDispatcher(config: DatabaseConfig): CoroutineDispatcher {
-    val recommended = config.maxPoolSize * 2L
-    val explicit = config.jdbcParallelism
-    if (explicit != null && explicit < recommended) {
-        LoggerFactory.getLogger(DatabaseTransactionManager::class.java).warn(
-            "Configured jdbcParallelism ({}) is below twice maxPoolSize ({}). " +
-                "Blocked connection checkouts can delay transactions that are holding connections.",
-            explicit, recommended,
-        )
-    }
-    val parallelism = explicit ?: recommended.coerceIn(64, Int.MAX_VALUE.toLong()).toInt()
-    return Dispatchers.IO.limitedParallelism(parallelism)
+internal fun jdbcWorkerCount(config: DatabaseConfig, processors: Int): Int {
+    config.jdbcParallelism?.let { return it }
+    // One extra worker overlaps a blocking driver call with runnable work. A
+    // separate pool permit keeps suspended connection owners within capacity.
+    return minOf(processors.toLong() + 1, config.maxPoolSize.toLong()).coerceAtLeast(2).toInt()
+}
+
+internal fun createJdbcExecutor(config: DatabaseConfig): JdbcTransactionExecutor {
+    val workers = jdbcWorkerCount(config, Runtime.getRuntime().availableProcessors())
+    return JdbcTransactionExecutor(Dispatchers.IO.limitedParallelism(workers), config.maxPoolSize)
 }
 
 internal fun createDatabaseTransactionManager(
     database: Database,
-    jdbcDispatcher: CoroutineDispatcher,
+    jdbcExecutor: JdbcTransactionExecutor,
     phaseLoggingEnabled: Boolean = true,
+    retryPolicy: RetryPolicy = RetryPolicy.automatic(),
 ): DatabaseTransactionManager = DatabaseTransactionManager(
     database = database,
-    defaultTransactionConfig = TransactionConfig(phaseLoggingEnabled = phaseLoggingEnabled),
-    jdbcDispatcher = jdbcDispatcher,
+    defaultTransactionConfig = TransactionConfig(phaseLoggingEnabled = phaseLoggingEnabled, retryPolicy = retryPolicy),
+    jdbcExecutor = jdbcExecutor,
 )

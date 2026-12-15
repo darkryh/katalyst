@@ -2,7 +2,6 @@ package io.github.darkryh.katalyst.transactions.manager
 
 import io.github.darkryh.katalyst.transactions.adapter.TransactionAdapter
 import io.github.darkryh.katalyst.transactions.adapter.TransactionAdapterRegistry
-import io.github.darkryh.katalyst.transactions.config.BackoffStrategy
 import io.github.darkryh.katalyst.transactions.config.RetryPolicy
 import io.github.darkryh.katalyst.transactions.config.TransactionExceptionSeverity
 import io.github.darkryh.katalyst.transactions.config.TransactionIsolationLevel
@@ -15,12 +14,14 @@ import io.github.darkryh.katalyst.transactions.telemetry.TransactionTelemetry
 import io.github.darkryh.katalyst.transactions.hooks.TransactionPhase
 import io.github.darkryh.katalyst.transactions.workflow.CurrentWorkflowContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.Key
@@ -38,8 +39,6 @@ import java.util.IdentityHashMap
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.reflect.KClass
-import kotlin.math.min
-import kotlin.math.pow
 import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager as ExposedTransactionManager
 
@@ -144,17 +143,29 @@ class DatabaseTransactionManager(
     private val defaultTransactionConfig: TransactionConfig = TransactionConfig()
 ) : TransactionManager {
 
+    private val keys = TransactionKeys()
     private val warnedExposedRetries = AtomicBoolean(false)
     private val warnedIntegrityRetryVeto = AtomicBoolean(false)
 
     private var jdbcDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private var connectionPermits: Semaphore? = null
+
+    /** Creates a manager sharing bounded JDBC execution with other users of the pool. */
+    constructor(
+        database: Database,
+        jdbcExecutor: JdbcTransactionExecutor,
+        adapterRegistry: TransactionAdapterRegistry = TransactionAdapterRegistry(),
+        defaultTransactionConfig: TransactionConfig = TransactionConfig(),
+    ) : this(database, adapterRegistry, defaultTransactionConfig, jdbcExecutor.dispatcher) {
+        connectionPermits = jdbcExecutor.permits
+    }
 
     /**
      * Creates a manager with a dispatcher for root JDBC transactions.
      *
      * @param jdbcDispatcher Dispatcher for root JDBC work. Its parallelism should exceed the
      * pool size plus concurrent waiters. Otherwise blocked checkouts can prevent suspended
-     * connection holders from resuming until Hikari's connectionTimeout. Bounded admission is planned.
+     * connection holders from resuming. Use [JdbcTransactionExecutor] for bounded admission.
      */
     constructor(
         database: Database,
@@ -177,7 +188,7 @@ class DatabaseTransactionManager(
      *
      * **Timeout & Retry Behavior:**
      * - Each attempt has a configurable timeout (default 30 seconds)
-     * - Failed attempts are retried with exponential backoff (default 1s, 2s, 4s, 8s...)
+     * - Confirmed aborts use millisecond backoff. Connection checkout uses slower retries.
      * - Defaults retry confirmed transaction aborts and transient checkout failures
      * - Non-retryable exceptions (validation, auth, constraints) fail immediately
      *
@@ -208,6 +219,9 @@ class DatabaseTransactionManager(
         if (existingTransaction != null && currentScope?.transaction === existingTransaction &&
             currentScope.state == TransactionScopeState.ACTIVE
         ) {
+            require(activeConfig.serializationKey == null || activeConfig.serializationKey == currentScope.serializationKey) {
+                "A nested transaction cannot acquire a new serialization key. Set the key on the root transaction."
+            }
             warnIfIsolationCannotBeApplied(activeConfig, existingTransaction, workflowId, currentScope)
             val depth = currentScope.incrementDepth()
             logger.debug("Joining transaction scope {} at depth {}", currentScope.transactionId, depth)
@@ -236,13 +250,19 @@ class DatabaseTransactionManager(
         val resolvedWorkflowId = workflowId ?: previousWorkflowId ?: UUID.randomUUID().toString()
 
         return withContext(CurrentWorkflowContext.asContextElement(resolvedWorkflowId)) {
-            val txStart = System.currentTimeMillis()
-            val maxAttempts = activeConfig.retryPolicy.maxRetries + 1
+            val start = kotlin.time.TimeSource.Monotonic.markNow()
+            val policy = activeConfig.retryPolicy
+            val maxAttempts = policy.maxRetries + 1
+            fun elapsedMs() = start.elapsedNow().inWholeMilliseconds
+            var window = policy.retryWindowMs
+            fun expired(waitMs: Long = 0): Boolean = window?.let { waitMs >= it - elapsedMs() } ?: false
+            var previousFailure: Exception? = null
             for (attempt in 0 until maxAttempts) {
+                var waitMs = 0L
                 val outcomeState = AttemptState<T>()
                 var committedFailure: Exception? = null
                 val eventContext = TransactionEventContext()
-                val scopeContext = TransactionScopeContext(UUID.randomUUID().toString(), resolvedWorkflowId)
+                val scopeContext = TransactionScopeContext(UUID.randomUUID().toString(), resolvedWorkflowId, serializationKey = activeConfig.serializationKey)
                 val tracked = synchronized(activeAttempts) {
                     if (activeAttempts.size >= 128) false else {
                         activeAttempts[scopeContext.transactionId] = ActiveAttempt(scopeContext, eventContext, System.nanoTime())
@@ -252,11 +272,23 @@ class DatabaseTransactionManager(
                 try {
                     var result: ResultBox<T>? = null
                     try {
+                        // Include dispatcher queueing, key and pool waits in the attempt budget.
+                        // Arm the timer on the JDBC dispatcher to use real time even in runTest.
+                        val enqueued = kotlin.time.TimeSource.Monotonic.markNow()
                         result = withContext(jdbcDispatcher) {
-                            withTimeoutOrNull(activeConfig.timeout) {
-                                ResultBox(executeTransactionBlock(
-                                    resolvedWorkflowId, activeConfig, eventContext, scopeContext, outcomeState, block,
-                                ))
+                            withTimeoutOrNull(activeConfig.timeout - enqueued.elapsedNow()) {
+                                keys.run(activeConfig.serializationKey) {
+                                    currentCoroutineContext().ensureActive()
+                                    if (attempt > 0 && expired()) throw checkNotNull(previousFailure)
+                                    ResultBox(executeTransactionBlock(
+                                        resolvedWorkflowId, activeConfig, eventContext, scopeContext, outcomeState, block,
+                                    ) {
+                                        if (attempt > 0) {
+                                            if (expired()) throw checkNotNull(previousFailure)
+                                            TransactionTelemetry.recordRetry()
+                                        }
+                                    })
+                                }
                             }
                         } ?: outcomeState.committedResult() ?: throw TransactionTimeoutException(
                             message = "Transaction timeout after ${activeConfig.timeout}",
@@ -270,26 +302,32 @@ class DatabaseTransactionManager(
                             committedFailure = e
                             result = committedBox
                         } else {
-                            val retry = (!outcomeState.commitBoundary || outcomeState.isCommitAbort(e)) &&
+                            // Do not change failure classification or restart the attempt counter
+                            // when a new connection is needed after a database abort.
+                            val schedule = policy.forFailure(outcomeState.acquisitionFailed)
+                            window = policy.windowMillis(outcomeState.acquisitionFailed)
+                            val retry = attempt < schedule.maxRetries && !expired() && (!outcomeState.commitBoundary || outcomeState.isCommitAbort(e)) &&
                                 shouldRetryException(
                                     e, activeConfig.retryPolicy, attempt, maxAttempts, outcomeState.acquisitionFailed,
                                     onIntegrityRetryVeto = ::warnIntegrityRetryVeto,
                                 )
-                            if (!retry) {
+                            if (retry) waitMs = schedule.delayMillis(attempt)
+                            if (!retry || expired(waitMs)) {
                                 if (e !is CancellationException) logNonRetryableException(resolvedWorkflowId, e, activeConfig)
-                                val elapsed = System.currentTimeMillis() - txStart
+                                val elapsed = elapsedMs()
                                 when {
                                     e is TransactionTimeoutException -> TransactionTelemetry.recordTimeout(elapsed)
                                     !outcomeState.commitBoundary || outcomeState.isCommitAbort(e) -> TransactionTelemetry.recordRollback(elapsed)
                                 }
                                 throw e
                             }
-                            logger.warn("Attempt {} failed for transaction {}; retrying", attempt + 1, resolvedWorkflowId, e)
+                            previousFailure = e
+                            logger.debug("Attempt {} failed for transaction {}, retrying in {} ms", attempt + 1, resolvedWorkflowId, waitMs)
                         }
                     }
                     val committed = result
                     if (committed != null) {
-                        TransactionTelemetry.recordCommit(System.currentTimeMillis() - txStart)
+                        TransactionTelemetry.recordCommit(elapsedMs())
                         withContext(NonCancellable) {
                             adapterRegistry.executeAdapters(
                                 TransactionPhase.AFTER_COMMIT,
@@ -306,7 +344,7 @@ class DatabaseTransactionManager(
                     eventContext.clear()
                     scopeContext.state = TransactionScopeState.CLOSED
                 }
-                delay(calculateBackoffDelay(attempt, activeConfig.retryPolicy).milliseconds)
+                delay(waitMs.milliseconds)
             }
             error("No transaction attempt was executed")
         }
@@ -354,6 +392,26 @@ class DatabaseTransactionManager(
         )
     }
 
+    // Acquire after BEFORE_BEGIN and release before rollback and after-commit
+    // callbacks. Those callbacks can start independent transactions on this pool.
+    private suspend fun <T> withConnectionPermit(
+        events: TransactionEventContext,
+        scope: TransactionScopeContext,
+        block: suspend CoroutineScope.() -> T,
+    ): T {
+        val permits = connectionPermits
+        if (permits != null && !permits.tryAcquire()) {
+            scope.state = TransactionScopeState.WAITING_FOR_PERMIT
+            permits.acquire()
+            scope.state = TransactionScopeState.ACTIVE
+        }
+        try {
+            return withContext(events + scope, block)
+        } finally {
+            permits?.release()
+        }
+    }
+
     /**
      * Executes the actual transaction block with event context.
      */
@@ -363,7 +421,8 @@ class DatabaseTransactionManager(
         transactionEventContext: TransactionEventContext,
         transactionScopeContext: TransactionScopeContext,
         outcomeState: AttemptState<T>,
-        block: suspend Transaction.() -> T
+        block: suspend Transaction.() -> T,
+        onAdmitted: () -> Unit,
     ): T {
         return try {
             // Phase 1: BEFORE_BEGIN adapters
@@ -376,7 +435,9 @@ class DatabaseTransactionManager(
                 phaseLoggingEnabled = config.phaseLoggingEnabled
             )
 
-            withContext(transactionEventContext + transactionScopeContext) {
+            withConnectionPermit(transactionEventContext, transactionScopeContext) {
+                currentCoroutineContext().ensureActive()
+                onAdmitted()
                 if (database.config.defaultMaxAttempts > 1 && warnedExposedRetries.compareAndSet(false, true)) {
                     logger.warn(
                         "Exposed defaultMaxAttempts is greater than one; managed statements use one attempt. " +
@@ -546,43 +607,6 @@ class DatabaseTransactionManager(
                 )
             }
         }
-    }
-
-    /**
-     * Calculates backoff delay for retry attempt.
-     *
-     * Supports three strategies:
-     * - EXPONENTIAL: 1s, 2s, 4s, 8s, 16s... (with jitter to prevent thundering herd)
-     * - LINEAR: 1s, 2s, 3s, 4s, 5s...
-     * - IMMEDIATE: 0ms (no delay)
-     *
-     * Formula for exponential: initialDelayMs * 2^attempt (capped at maxDelayMs, plus jitter)
-     * Formula for linear: initialDelayMs * (attempt + 1) (capped at maxDelayMs, plus jitter)
-     */
-    private fun calculateBackoffDelay(
-        attempt: Int,
-        policy: RetryPolicy
-    ): Long {
-        val baseDelay = when (policy.backoffStrategy) {
-            BackoffStrategy.EXPONENTIAL -> {
-                (policy.initialDelayMs * 2.0.pow(attempt.toDouble())).toLong()
-            }
-            BackoffStrategy.LINEAR -> {
-                policy.initialDelayMs * (attempt + 1)
-            }
-            BackoffStrategy.IMMEDIATE -> {
-                0L
-            }
-        }
-
-        // Cap at maximum delay
-        val cappedDelay = min(baseDelay, policy.maxDelayMs)
-
-        // Add jitter: ±(jitterFactor * cappedDelay)
-        val jitterAmount = (cappedDelay * policy.jitterFactor).toLong()
-        val jitter = (-jitterAmount + Math.random() * 2 * jitterAmount).toLong()
-
-        return cappedDelay + jitter
     }
 
     /**

@@ -23,6 +23,7 @@ dependencies {
     testImplementation(libs.ktor.server.core)
     testImplementation(libs.ktor.server.netty)
     testImplementation(libs.logback)
+    testImplementation(libs.jansi)
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.junit.platform.launcher)
 }

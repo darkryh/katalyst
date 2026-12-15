@@ -12,8 +12,8 @@ You will build a small **bookmarks API**: store a URL, list the stored URLs.
 ### Compatibility
 
 - Katalyst runs on **Java 25 or newer**.
-- Projects consuming the published libraries need **Kotlin 2.4 or newer**.
-- Katalyst's build uses the **Gradle 9.9.3** wrapper. Run the Gradle daemon on **JDK 25** when using
+- Projects consuming the published libraries need **Kotlin 2.5 or newer**.
+- Katalyst's build uses the **Gradle 9.9.4** wrapper. Run the Gradle daemon on **JDK 25** when using
   the Katalyst Gradle plugin.
 
 This tutorial assumes familiarity with Kotlin and basic Ktor concepts (routes, `call.respond`).
@@ -44,13 +44,12 @@ Then replace the generated `app/build.gradle.kts` with this:
 
 ```kotlin
 plugins {
-    id("io.github.darkryh.katalyst") version "1.0.0-beta10"
+    id("io.github.darkryh.katalyst") version "1.0.0-RC1"
 }
 
 repositories { mavenCentral() }
 
 dependencies {
-    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta10"))
     implementation("io.github.darkryh.katalyst:katalyst-starter-web")
     implementation("io.github.darkryh.katalyst:katalyst-starter-engine-netty")
     implementation("io.github.darkryh.katalyst:katalyst-starter-persistence")
@@ -73,9 +72,8 @@ generated test would no longer compile:
 rm app/src/main/kotlin/com/example/App.kt app/src/test/kotlin/com/example/AppTest.kt
 ```
 
-Next come the **BOM** and the **starters** you need. The BOM
-(`platform(...)`) pins every Katalyst artifact to one version, so the starter coordinates
-below carry no version of their own. Each starter then brings its external dependencies
+The plugin imports the matching **BOM** automatically. Gradle uses its version
+constraints when you declare starters without versions. Each starter then brings its external dependencies
 transitively — you never list Ktor, Exposed, HikariCP, or a JDBC driver yourself:
 
 - `katalyst-starter-web` pulls in Ktor (server, content negotiation, JSON serialization).

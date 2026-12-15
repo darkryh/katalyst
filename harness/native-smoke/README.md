@@ -32,8 +32,8 @@ chosen at build time, so a strict image would otherwise depend on the host langu
 without `--exact-reachability-metadata`, fall back to neutral formatting instead. Applications that format
 text for other languages add `-H:IncludeLocales=es,de` to their build arguments.
 
-The official metadata repository covers the Logback console encoder and appender. The core starter
-adds the application XML resource and the fallback configurator. HikariCP's debug configuration
+Katalyst generates metadata for the Logback provider, configurators, XML resources and the
+components used in the configuration. The verifier requires a logged readiness message. HikariCP's debug configuration
 dump calls each getter selected by `PropertyElf.getPropertyNames(HikariConfig.class)`. The
 persistence module registers those getters. The fixture enables the dump with no receiving
 appender to keep the connection settings out of test output.

@@ -83,10 +83,12 @@ public final class io/github/darkryh/katalyst/transactions/config/DefaultTransac
 }
 
 public final class io/github/darkryh/katalyst/transactions/config/RetryPolicy {
+	public static final field Companion Lio/github/darkryh/katalyst/transactions/config/RetryPolicy$Companion;
 	public fun <init> ()V
-	public fun <init> (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/lang/Long;Z)V
+	public synthetic fun <init> (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/lang/Long;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
+	public final fun component10 ()Z
 	public final fun component2 ()Lio/github/darkryh/katalyst/transactions/config/BackoffStrategy;
 	public final fun component3 ()J
 	public final fun component4 ()J
@@ -94,9 +96,11 @@ public final class io/github/darkryh/katalyst/transactions/config/RetryPolicy {
 	public final fun component6 ()Ljava/util/Set;
 	public final fun component7 ()Ljava/util/Set;
 	public final fun component8 ()Lkotlin/jvm/functions/Function1;
-	public final fun copy (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;)Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
-	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
+	public final fun component9 ()Ljava/lang/Long;
+	public final fun copy (ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/lang/Long;Z)Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
+	public static synthetic fun copy$default (Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;ILio/github/darkryh/katalyst/transactions/config/BackoffStrategy;JJDLjava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/lang/Long;ZILjava/lang/Object;)Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAutomaticTiming ()Z
 	public final fun getBackoffStrategy ()Lio/github/darkryh/katalyst/transactions/config/BackoffStrategy;
 	public final fun getInitialDelayMs ()J
 	public final fun getJitterFactor ()D
@@ -104,29 +108,37 @@ public final class io/github/darkryh/katalyst/transactions/config/RetryPolicy {
 	public final fun getMaxRetries ()I
 	public final fun getNonRetryableExceptions ()Ljava/util/Set;
 	public final fun getRetryIf ()Lkotlin/jvm/functions/Function1;
+	public final fun getRetryWindowMs ()Ljava/lang/Long;
 	public final fun getRetryableExceptions ()Ljava/util/Set;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/github/darkryh/katalyst/transactions/config/RetryPolicy$Companion {
+	public final fun automatic ()Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
+	public final fun disabled ()Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
+}
+
 public final class io/github/darkryh/katalyst/transactions/config/TransactionConfig {
 	public fun <init> ()V
-	public synthetic fun <init> (JLio/github/darkryh/katalyst/transactions/config/RetryPolicy;Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;Ljava/util/Set;ZLio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (JLio/github/darkryh/katalyst/transactions/config/RetryPolicy;Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;Ljava/util/Set;ZLio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JLio/github/darkryh/katalyst/transactions/config/RetryPolicy;Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;Ljava/util/Set;ZLio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JLio/github/darkryh/katalyst/transactions/config/RetryPolicy;Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;Ljava/util/Set;ZLio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-UwyO8pc ()J
 	public final fun component2 ()Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
 	public final fun component3 ()Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;
 	public final fun component4 ()Ljava/util/Set;
 	public final fun component5 ()Z
 	public final fun component6 ()Lio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;
-	public final fun copy-bz6L7rs (JLio/github/darkryh/katalyst/transactions/config/RetryPolicy;Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;Ljava/util/Set;ZLio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;)Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;
-	public static synthetic fun copy-bz6L7rs$default (Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;JLio/github/darkryh/katalyst/transactions/config/RetryPolicy;Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;Ljava/util/Set;ZLio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;ILjava/lang/Object;)Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun copy-ABIMYHs (JLio/github/darkryh/katalyst/transactions/config/RetryPolicy;Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;Ljava/util/Set;ZLio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;Ljava/lang/String;)Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;
+	public static synthetic fun copy-ABIMYHs$default (Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;JLio/github/darkryh/katalyst/transactions/config/RetryPolicy;Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;Ljava/util/Set;ZLio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;Ljava/lang/String;ILjava/lang/Object;)Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getExceptionSeverityClassifier ()Lio/github/darkryh/katalyst/transactions/config/TransactionExceptionSeverityClassifier;
 	public final fun getExpectedBusinessExceptions ()Ljava/util/Set;
 	public final fun getIsolationLevel ()Lio/github/darkryh/katalyst/transactions/config/TransactionIsolationLevel;
 	public final fun getPhaseLoggingEnabled ()Z
 	public final fun getRetryPolicy ()Lio/github/darkryh/katalyst/transactions/config/RetryPolicy;
+	public final fun getSerializationKey ()Ljava/lang/String;
 	public final fun getTimeout-UwyO8pc ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -332,6 +344,8 @@ public final class io/github/darkryh/katalyst/transactions/manager/DatabaseTrans
 	public synthetic fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;Lkotlinx/coroutines/CoroutineDispatcher;)V
 	public synthetic fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;Lkotlinx/coroutines/CoroutineDispatcher;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/manager/JdbcTransactionExecutor;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;)V
+	public synthetic fun <init> (Lorg/jetbrains/exposed/v1/jdbc/Database;Lio/github/darkryh/katalyst/transactions/manager/JdbcTransactionExecutor;Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapterRegistry;Lio/github/darkryh/katalyst/transactions/config/TransactionConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun activeTransactions ()Ljava/util/List;
 	public final fun adapterInventory ()Ljava/util/List;
 	public fun addAdapter (Lio/github/darkryh/katalyst/transactions/adapter/TransactionAdapter;)V
@@ -380,6 +394,10 @@ public final class io/github/darkryh/katalyst/transactions/manager/DatabaseTrans
 }
 
 public final class io/github/darkryh/katalyst/transactions/manager/DatabaseTransactionManager$Companion {
+}
+
+public final class io/github/darkryh/katalyst/transactions/manager/JdbcTransactionExecutor {
+	public fun <init> (Lkotlinx/coroutines/CoroutineDispatcher;I)V
 }
 
 public abstract interface class io/github/darkryh/katalyst/transactions/manager/TransactionManager {
@@ -577,6 +595,7 @@ public abstract interface class io/github/darkryh/katalyst/transactions/sideeffe
 public final class io/github/darkryh/katalyst/transactions/telemetry/TransactionTelemetry {
 	public static final field INSTANCE Lio/github/darkryh/katalyst/transactions/telemetry/TransactionTelemetry;
 	public final fun getCommitted ()J
+	public final fun getRetries ()J
 	public final fun getRolledBack ()J
 	public final fun getTimedOut ()J
 	public final fun percentiles ()Lkotlin/Triple;

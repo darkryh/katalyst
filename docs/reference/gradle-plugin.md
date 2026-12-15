@@ -10,6 +10,38 @@ plugins { id("io.github.darkryh.katalyst") }   // Kotlin JVM, serialization, app
 `id("io.github.darkryh.katalyst.aot")` applies only the linking to a build that already has
 the plugins it needs.
 
+## Dependency management
+
+Starting with the 1.0.0-RC1 candidate, apply the application or library plugin once per module.
+Use Kotlin 2.5 and JDK 25. In multi-project builds declare shared convention plugins at the root
+with `apply false` so subprojects share a Kotlin plugin classloader.
+
+The plugin imports the matching `katalyst-bom` as a regular Gradle platform on
+`implementation` for applications and `api` for Java libraries. Standard test configurations
+inherit it. The platform supplies constraints for Katalyst modules, selected Ktor, Koin,
+Exposed, coroutines and serialization artifacts, HikariCP, Logback, SLF4J and the H2,
+PostgreSQL, MySQL and MariaDB JDBC drivers. Constraints alone add no runtime classes.
+Gradle can select a different version when other requirements participate. Inspect the
+result with `dependencyInsight --configuration runtimeClasspath --dependency postgresql`.
+
+Builds using their own platform can set `katalyst { dependencyManagement { enabled.set(false) } }`
+or use `-Pkatalyst.manageDependencies=false`. The DSL takes precedence. Standalone
+`io.github.darkryh.katalyst.aot` leaves version management entirely to the build.
+
+```kotlin
+dependencies {
+    // Standalone AOT or manual alignment only
+    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-RC1"))
+    implementation("io.github.darkryh.katalyst:katalyst-starter-web")
+}
+```
+
+Run `./gradlew katalystDoctor` in application or library projects to resolve the runtime
+artifacts, inspect the selected Java toolchain and check for framework version drift.
+When Native Build Tools is applied the task probes `native-image --version` using
+`GRAALVM_HOME`, then `JAVA_HOME`, then PATH. This checks the local installation.
+A custom GraalVM launcher can differ. Use `nativeVerify` for actual PGO and binary checks.
+
 ## What it wires
 
 | Mode | Trigger | Result |
@@ -153,6 +185,20 @@ On a Java 25 or newer toolchain, the plugin enables HotSpot compact object heade
 as the installed scripts. Keep the JVM options consistent between training and deployment.
 When launching a JAR directly, supply `-XX:+UseCompactObjectHeaders` yourself to enable it.
 
+## Native image reflection
+
+`katalyst { native { reflection { } } }` describes how libraries use classes by reflection. It applies only with the
+`org.graalvm.buildtools.native` plugin. `katalystNative` writes the metadata and
+`build/reports/katalyst/native-reflection.txt`. See
+[Use libraries in a native image](../how-to/use-libraries-in-native-images.md).
+
+| Call | Registers |
+| --- | --- |
+| `models(classes) { fields() }` | Constructors, getters, setters and record components of the selected types and every type they reach. `fields()` adds instance fields. |
+| `callable(functions)` | Functions, their default arguments and annotations. Parameter and result types as in `models`. |
+| `constructors(classes)` | Declared constructors only. |
+| `fields(fields)` | The selected fields only. |
+
 ## Native access
 
 On the same toolchains, `run` and the installed start scripts also pass
@@ -232,3 +278,10 @@ katalyst { link(seed) }
 
 Optional-module companions are detected from artifacts that exist when the dependency graph is
 calculated (published jars), not from project jars built in the same invocation.
+
+### Profile-guided native builds
+
+Applications with the GraalVM Native Build Tools plugin can opt into
+`katalyst { native { pgo { } } }`. Configure `training` or supply `profiles` for
+`nativeOptimizedCompile`. Add `verification` to enable `nativeVerify`. See
+[Train and verify an application with PGO](../how-to/build-native-image.md#train-and-verify-an-application-with-pgo).
