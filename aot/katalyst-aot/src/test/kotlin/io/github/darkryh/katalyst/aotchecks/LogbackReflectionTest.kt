@@ -48,6 +48,21 @@ class LogbackReflectionTest {
     }
 
     @Test
+    fun `Jansi console streams are registered only for enabled or configurable console appenders`() {
+        fun streams(value: String) = metadata("logback.xml" to """
+            <configuration>
+                <appender name="A" class="ch.qos.logback.core.ConsoleAppender">
+                    <withJansi>$value</withJansi>
+                </appender>
+            </configuration>
+        """).methods()["org.fusesource.jansi.AnsiConsole"].orEmpty()
+
+        assertEquals(emptySet(), streams("false"))
+        assertEquals(setOf("out", "err"), streams("true"))
+        assertEquals(setOf("out", "err"), streams("\${COLOR:-false}"))
+    }
+
+    @Test
     fun `SLF4J can instantiate Logback before the XML configurator is reached even without XML`() {
         val metadata = metadata()
         val provider = metadata.getValue("reflection").jsonArray.map { it.jsonObject }

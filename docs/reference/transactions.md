@@ -59,7 +59,8 @@ Passed to any helper to tune a single transaction.
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
 | `timeout` | `Duration` | 30 s | Real-time timeout for each JDBC attempt. |
-| `retryPolicy` | `RetryPolicy` | `RetryPolicy()` | How failed transactions retry. |
+| `serializationKey` | `String?` | `null` | Serialize attempts for one record on this manager. |
+| `retryPolicy` | `RetryPolicy` | `RetryPolicy.automatic()` | How failed transactions retry. |
 | `isolationLevel` | `TransactionIsolationLevel?` | `null` | Inherits the connection’s isolation by default. An explicit level overrides it for a root transaction. |
 | `expectedBusinessExceptions` | `Set<KClass<out Exception>>` | empty | Treated as expected failures for log-severity purposes only; does not change retry behavior. |
 | `phaseLoggingEnabled` | `Boolean` | `true` | Verbose phase/adapter logging for this transaction. |
@@ -77,8 +78,62 @@ suspend fun chargeOnce() = transaction(
 
 ## RetryPolicy
 
+Use `transaction { … }` without choosing a profile. Katalyst selects timing from
+the failure and the stage of the transaction. Each retry starts a fresh transaction.
+
+| Failure | Default response |
+|---|---|
+| Confirmed serialization abort or deadlock (`40001`, `40P01`) | Up to six retries with 5 ms initial delay, exponential growth, 50% jitter and an 80 ms cap. Retries must start within 500 ms of entry. |
+| Transient connection checkout failure before work starts | Up to three retries with delays around 1, 2 and 4 seconds and 10% jitter. |
+| Cancellation, uncertain commit, ordinary integrity violation or validation failure | Stop. |
+
+Both schedules share one attempt counter. These bounds limit retries. An attempt
+already running may finish later. The per-attempt timeout includes waiting for a
+key. Blocking JDBC calls may also require driver timeouts. The delay cap applies
+after jitter. `TransactionTelemetry.retries` counts extra attempts started process-wide.
+
+For an exceptional workload, set a manager default or override one root transaction.
+An explicit configuration replaces defaults. Copy the defaults to preserve phase logging.
+
+```kotlin
+import io.github.darkryh.katalyst.transactions.config.RetryPolicy
+
+// Optional application-wide upper bounds, including checkout delays
+database {
+    fromConfiguration()
+    retryPolicy = RetryPolicy.automatic().copy(maxRetries = 2, retryWindowMs = 200)
+}
+
+// Optional coordination for one frequently updated record
+val config = transactionManager.defaultConfiguration().copy(
+    serializationKey = "settings:$userId",
+)
+transaction(config = config) {
+    // Read, validate and persist the change here.
+}
+```
+
+Use `RetryPolicy.disabled()` for work that must never replay. Explicit `RetryPolicy()`
+retains the earlier single exponential schedule with three retries and an initial
+one-second wait. `RetryPolicy.automatic()` is the framework default.
+
+For a frequently updated record, choose a stable key including the tenant, record type
+and canonical ID. Writers using the same key on one manager take turns before checking
+out a connection. Joined calls inherit the root boundary. They can omit the key or
+repeat it. A keyed attempt cannot open another keyed root. The key is released before
+backoff and after-commit handlers, so delivery order can differ from commit order.
+
+Other processes, managers and unkeyed queries can still compete. Keep database constraints
+and use atomic updates, version checks or database locks for cross-instance correctness.
+Retry only replay-safe blocks. Keep external effects out of the block, use an outbox for
+durable delivery and deduplicate at the consumer. Cancellation and ambiguous commit
+outcomes cannot be opted into replay. Measure failed requests, skipped load, retry counts
+and p99 together before selecting a policy.
+
 | Field | Type | Meaning |
 |-------|------|---------|
+| `automaticTiming` | `Boolean` | Apply checkout timing and the 500 ms conflict window. |
+| `retryWindowMs` | `Long?` | Positive retry start window in milliseconds, or null for no window. |
 | `maxRetries` | `Int` | Maximum retry attempts. |
 | `backoffStrategy` | `BackoffStrategy` | `IMMEDIATE`, `LINEAR`, or `EXPONENTIAL`. |
 | `initialDelayMs` | `Long` | First backoff delay. |
@@ -88,25 +143,44 @@ suspend fun chargeOnce() = transaction(
 | `nonRetryableExceptions` | `Set<KClass<…>>` | Exception types vetoed by the default retry rules. |
 | `retryIf` | `((Throwable) -> Boolean)?` | Optional predicate that opts a failure into retry. Cancellation and the attempt limit still apply. |
 
-The default policy uses exponential backoff for up to three retries on confirmed transaction
-aborts and transient connection acquisition failures. SQLState class `23` integrity violations
+SQLState class `23` integrity violations
 are vetoed by default. Use `retryIf` to retry a specific integrity violation. A predicate
 returning `false` leaves the default rules in effect.
 
-For a PostgreSQL check-then-insert that can safely be replayed after a unique-key race,
-match SQLState `23505` in the exception's cause chain. The retry runs the whole block in
-a fresh transaction.
+### Concurrent first writes
+
+Choose what a second writer should do before opting into retries. For example,
+two independent increments should both count. A PostgreSQL statement that inserts
+a missing counter and increments an existing one can express that in one operation.
+
+```sql
+INSERT INTO totals (id, hits) VALUES (1, 1)
+ON CONFLICT (id) DO UPDATE SET hits = totals.hits + 1
+```
+
+Run the statement inside `transaction { … }`. A concurrent writer can still cause
+a serialization abort at repeatable read. The default retries that abort in a
+fresh transaction. For a frequently updated row, a local serialization key can
+reduce those conflicts. Keep the database operation safe across processes.
+
+For a create-only request where a duplicate is invalid, return the conflict.
+If an existing application needs to repeat a lookup after losing a race, restrict
+the predicate to the specific constraint and replay the whole operation. This
+example requires the PostgreSQL driver on the compile classpath.
 
 ```kotlin
-import java.sql.SQLException
+import io.github.darkryh.katalyst.transactions.config.RetryPolicy
+import org.postgresql.util.PSQLException
 
-val retryUniqueRace = RetryPolicy(retryIf = { failure ->
+val retryUniqueRace = RetryPolicy.automatic().copy(retryIf = { failure ->
     generateSequence(failure) { it.cause }
-        .any { it is SQLException && it.sqlState == "23505" }
+        .take(32)
+        .filterIsInstance<PSQLException>()
+        .any { it.sqlState == "23505" && it.serverErrorMessage?.constraint == "accounts_email_key" }
 })
 
 suspend fun findOrCreate(email: String) = transaction(
-    config = TransactionConfig(retryPolicy = retryUniqueRace),
+    config = transactionManager.defaultConfiguration().copy(retryPolicy = retryUniqueRace),
 ) {
     accounts.findByEmail(email) ?: accounts.save(Account(id = null, email = email))
 }

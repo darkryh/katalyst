@@ -7,7 +7,6 @@ group = "com.example"
 application { mainClass = "com.example.libraries.MainKt" }
 
 dependencies {
-    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta10"))
     implementation("io.github.darkryh.katalyst:katalyst-starter-web")
     implementation("io.github.darkryh.katalyst:katalyst-starter-engine-cio")
     implementation(project(":tools"))

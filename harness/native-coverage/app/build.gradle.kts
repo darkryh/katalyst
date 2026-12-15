@@ -30,9 +30,9 @@ dependencies {
     for (starter in listOf("web", "engine-$engine", "migrations", "websockets", "observability")) {
         implementation("io.github.darkryh.katalyst:katalyst-starter-$starter")
     }
-    implementation("ch.qos.logback:logback-classic:1.6.8") // custom appender and converter
-    runtimeOnly("com.mysql:mysql-connector-j:8.4.0")
-    runtimeOnly("org.mariadb.jdbc:mariadb-java-client:3.5.8")
+    implementation("ch.qos.logback:logback-classic") // custom appender and converter
+    runtimeOnly("com.mysql:mysql-connector-j")
+    runtimeOnly("org.mariadb.jdbc:mariadb-java-client")
     if (engine == "netty") {
         // Netty's native transports are optional. Their JNI libraries come in one JAR per platform.
         implementation("io.netty:netty-transport-classes-epoll:$netty")

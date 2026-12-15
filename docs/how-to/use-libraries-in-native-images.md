@@ -15,7 +15,7 @@ katalyst {
 }
 ```
 
-The rules need the `org.graalvm.buildtools.native` plugin. Without it they do nothing, so JVM builds are not affected.
+Enable the native plugin with `katalyst { native { enabled.set(true) } }` in application builds. Without it they do nothing, so JVM builds are not affected.
 
 ## Choose a rule
 

@@ -1,13 +1,13 @@
 plugins {
-    id("io.github.darkryh.katalyst") version "1.0.0-beta10"
-    id("org.graalvm.buildtools.native") version "1.1.21"
+    id("io.github.darkryh.katalyst") version "1.0.0-RC1"
 }
+
+katalyst { native { enabled.set(true) } }
 
 group = "com.example"
 application { mainClass = "com.example.documents.MainKt" }
 
 dependencies {
-    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta10"))
     implementation("io.github.darkryh.katalyst:katalyst-starter-web")
     implementation("io.github.darkryh.katalyst:katalyst-starter-engine-cio")
     implementation("org.apache.pdfbox:pdfbox:3.0.8")
@@ -57,7 +57,7 @@ katalyst {
     }
 }
 
-graalvmNative {
+extensions.configure<org.graalvm.buildtools.gradle.dsl.GraalVMExtension> {
     binaries.named("main") {
         resources.autodetect()
         buildArgs.addAll("-Ob", "-H:+AddAllCharsets")

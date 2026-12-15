@@ -21,8 +21,8 @@ val appliedKgpVersion = plugins.getPlugin(KotlinPluginWrapper::class.java).plugi
 val verifyKgpVersion by tasks.registering {
     val projectPath = project.path
     doLast {
-        check(appliedKgpVersion == "2.4.21") {
-            "Expected applied Kotlin Gradle plugin 2.4.21, got $appliedKgpVersion"
+        check(appliedKgpVersion == "2.5.0") {
+            "Expected applied Kotlin Gradle plugin 2.5.0, got $appliedKgpVersion"
         }
         println("KGP_VERSION $projectPath $appliedKgpVersion")
     }

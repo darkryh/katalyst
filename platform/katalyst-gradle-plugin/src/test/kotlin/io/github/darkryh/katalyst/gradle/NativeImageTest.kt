@@ -18,7 +18,6 @@ class NativeImageTest {
         extra: String = "",
         cache: File? = null,
     ) = Fixture.create("native", cache).apply {
-        withNativePlugin = plugin.isNotEmpty()
         write("settings.gradle.kts", Sources.SETTINGS)
         val build = applicationBuild(pluginExtra = if (first) "" else plugin, extra = extra)
         write("build.gradle.kts", if (first) build.replace("plugins {", "plugins { $plugin") else build)

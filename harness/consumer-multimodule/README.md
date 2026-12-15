@@ -2,7 +2,7 @@
 
 This standalone Gradle build exercises the published Katalyst BOM, starters, and AOT Gradle
 plugin from Maven Local. Its convention plugin applies the standalone `.aot` plugin alongside
-Kotlin 2.4.21. Four projects model a modular backend. `:core` owns H2 persistence, `:feature`
+Kotlin 2.5.0. Four projects model a modular backend. `:core` owns H2 persistence, `:feature`
 uses the core service, `:app` exposes the feature through Netty, and `:e2e` tests the app as
 a project dependency.
 
@@ -10,7 +10,7 @@ a project dependency.
 
 | Check | Behavior asserted | Issue #41 |
 | --- | --- | --- |
-| `verifyKgpVersion` | All four modules retain the convention build's Kotlin 2.4.21 pin with `.aot` applied. | §2.1, §2.2, §5 |
+| `verifyKgpVersion` | All four modules retain the convention build's Kotlin 2.5.0 pin with `.aot` applied. | §2.1, §2.2, §5 |
 | `FEATURE_DEFAULT_COVERAGE_OK` | Feature tests boot both feature and core components through default plan coverage, then write and read H2 data. | §2.3 |
 | `E2E_UNLINKED_APP_GRAPH_OK` | `:e2e` boots and exercises the full service graph through `testImplementation(project(":app"))` and default linkage. | §2.4 |
 | `RUN_TEST_BLOCKING_JDBC_OK`, `RUN_TEST_WALL_CLOCK_TIMEOUT_OK` | Blocking JDBC work completes under coroutine `runTest`. An explicit timeout raises the expected exception using wall time while virtual time stays at zero. | §1.1 |

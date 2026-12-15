@@ -6,12 +6,10 @@ bootstrappers. This guide shows how to choose and use each helper.
 
 ## Add the test dependencies
 
-One starter covers all the testing helpers. Its version comes from the BOM you already
-declare for the main dependencies, so add the BOM to the test configuration too and omit the
-starter's version:
+The standard test configuration inherits the platform imported by the application or library plugin.
+Add the testing starter without a version.
 
 ```kotlin
-testImplementation(platform("io.github.darkryh.katalyst:katalyst-bom:1.0.0-beta10"))
 testImplementation("io.github.darkryh.katalyst:katalyst-starter-test")
 ```
 

@@ -32,7 +32,7 @@ object StarterTemplate {
     const val KTOR_VERSION: String = "3.6.2"
 
     /** Gradle version the generated wrapper targets (used in the run.sh bootstrap hint). */
-    const val GRADLE_VERSION: String = "9.9.3"
+    const val GRADLE_VERSION: String = "9.9.4"
 
     /** JVM toolchain the generated project compiles against. */
     const val JVM_TARGET: String = "25"
@@ -114,7 +114,10 @@ object StarterTemplate {
             add("}")
             add("")
             add("dependencies {")
-            add("    implementation(platform(\"io.github.darkryh.katalyst:katalyst-bom:{{KATALYST_VERSION}}\"))")
+            // Older published plugins need an explicit platform when Pages targets a prior tag.
+            if (KATALYST_VERSION.startsWith("1.0.0-beta") || KATALYST_VERSION.startsWith("1.0.0-alpha")) {
+                add("    implementation(platform(\"io.github.darkryh.katalyst:katalyst-bom:{{KATALYST_VERSION}}\"))")
+            }
             add(dep("katalyst-starter-web"))
             add(dep(sel.engine.starter))
             sel.enabled.forEach { add(dep(it.starter)) }
@@ -368,6 +371,7 @@ object StarterTemplate {
         """
         distributionBase=GRADLE_USER_HOME
         distributionPath=wrapper/dists
+        distributionSha256Sum=b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
         distributionUrl=https\://services.gradle.org/distributions/gradle-{{GRADLE_VERSION}}-bin.zip
         networkTimeout=10000
         validateDistributionUrl=true

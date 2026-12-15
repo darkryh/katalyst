@@ -31,6 +31,22 @@ val nonLibraryModules = setOf(
 
 dependencies {
     constraints {
+        // Constraints supply defaults only for dependencies the consumer actually requests.
+        listOf(
+            libs.kotlinx.coroutines.core, libs.kotlinx.coroutines.test, libs.kotlinx.serialization.json,
+            libs.ktor.server.core, libs.ktor.server.content.negotiation, libs.ktor.server.auth,
+            libs.ktor.server.auth.jwt, libs.ktor.server.status.pages, libs.ktor.server.web.sockets,
+            libs.ktor.server.call.id, libs.ktor.server.rate.limit, libs.ktor.serialization.kotlinx.json,
+            libs.ktor.server.test.host, libs.ktor.server.netty, libs.ktor.server.cio,
+            libs.ktor.server.jetty.jakarta, libs.ktor.server.config.yaml,
+            libs.ktor.client.core, libs.ktor.client.cio, libs.ktor.client.websockets,
+            libs.koin.core, libs.koin.core.jvm, libs.koin.ktor, libs.koin.test, libs.koin.test.junit5,
+            libs.koin.logger.slf4j, libs.exposed.core, libs.exposed.dao, libs.exposed.jdbc,
+            libs.exposed.r2dbc, libs.exposed.java.time, libs.exposed.migration.core,
+            libs.exposed.migration.jdbc, libs.exposed.migration.r2dbc,
+            libs.hikari, libs.postgresql, libs.mysql.connector, libs.mariadb.connector, libs.h2,
+            libs.logback, libs.slf4j.api,
+        ).forEach { api(it) }
         rootProject.subprojects
             .filter { it.name.startsWith("katalyst-") && it.name !in nonLibraryModules }
             .forEach { api(project(it.path)) }

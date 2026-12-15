@@ -6,11 +6,20 @@ Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [
 
 ### Added
 
-- [Experimental GraalVM native images](docs/how-to/build-native-image.md) for CIO, Netty and Jetty. Apply the GraalVM Gradle plugin and run `nativeCompile` to build an executable with the same application code.
+- Katalyst now bounds managed JDBC transactions by the connection pool size. The default [JDBC worker limit](docs/reference/configuration.md#database-keys) follows the available CPUs and pool size. Existing positive `database.jdbcParallelism` overrides still apply.
+
+- [Automatic retry timing, retry windows and optional per-record serialization](docs/reference/transactions.md#retrypolicy). Configure a default with `database { retryPolicy = ... }`. Recompile consumers because the public configuration constructors and generated copy methods changed.
+
+- Automatic BOM import for the application and library plugins. Use `dependencyManagement { enabled.set(false) }` in `katalyst` to manage versions yourself. Standalone AOT continues to use explicit platforms.
+- `katalystDoctor` checks the toolchain and resolved Katalyst versions. Native applications can train or import PGO profiles, verify the optimized executable and enforce an HTTP p99 budget.
+
+- [Experimental GraalVM native images](docs/how-to/build-native-image.md) for CIO, Netty and Jetty. Set `katalyst { native { enabled.set(true) } }` in an application project and run `nativeCompile` to build an executable with the same application code.
 - [Reflection rules for native images](docs/how-to/use-libraries-in-native-images.md) in `katalyst { native { reflection { } } }`. Describe how a library uses your classes, and the build registers every function, constructor and field it needs. Includes tested recipes for Koog, Jackson, Gson, SnakeYAML, Thymeleaf, Firebase, MaxMind and others.
 - `ImageIO`, `BufferedImage` and `Graphics2D` work in native images on Linux without metadata of your own. Text needs fontconfig, FreeType and a font on the machine.
 
 ### Breaking changes
+
+- The RC1 candidate targets Kotlin 2.5 language and API levels. Upgrade the Kotlin Gradle plugin in custom builds and share convention plugins at the root with `apply false`. The application and library plugins supply Kotlin 2.5.0.
 
 - Removed public classes that nothing in Katalyst used any more. Applications do not need them, because generated code resolves and passes the parameters:
   - `io.github.darkryh.katalyst.di.invocation.CallableInvoker`

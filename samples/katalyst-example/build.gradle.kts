@@ -1,6 +1,6 @@
 plugins {
     // The application plugin also links and packages the production AOT plan.
-    id("io.github.darkryh.katalyst") version "1.0.0-beta10"
+    id("io.github.darkryh.katalyst") version "1.0.0-RC1"
 }
 
 group = "io.github.darkryh"
@@ -11,8 +11,6 @@ application { mainClass = "io.github.darkryh.katalyst.example.ApplicationKt" }
 // Only katalyst-* artifacts — Ktor, Exposed, Koin, serialization, etc. all arrive transitively
 // through the starters. Pick the server engine by adding exactly one katalyst-starter-engine-*.
 dependencies {
-    val katalyst = "1.0.0-beta10"
-    implementation(platform("io.github.darkryh.katalyst:katalyst-bom:$katalyst"))
     implementation("io.github.darkryh.katalyst:katalyst-starter-web")
     implementation("io.github.darkryh.katalyst:katalyst-starter-engine-netty")
     implementation("io.github.darkryh.katalyst:katalyst-starter-persistence")
@@ -25,7 +23,6 @@ dependencies {
     // -Dkatalyst.tui.enabled=false.
     implementation("io.github.darkryh.katalyst:katalyst-starter-observability")
     testImplementation(project(":database-test-support"))
-    testImplementation(platform("io.github.darkryh.katalyst:katalyst-bom:$katalyst"))
     testImplementation("io.github.darkryh.katalyst:katalyst-starter-test")
 }
 

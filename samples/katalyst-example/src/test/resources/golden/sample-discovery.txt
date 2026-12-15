@@ -23,6 +23,7 @@ category migrations
 category startup hooks
 category ready hooks
 category shutdown hooks
+category readiness checks
 tables
   io.github.darkryh.katalyst.example.infra.database.tables.UserProfilesTable
   io.github.darkryh.katalyst.example.infra.database.tables.AuthAccountsTable

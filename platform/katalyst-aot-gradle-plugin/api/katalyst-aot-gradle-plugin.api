@@ -19,9 +19,11 @@ public abstract class io/github/darkryh/katalyst/gradle/KatalystAotCache {
 public abstract class io/github/darkryh/katalyst/gradle/KatalystAotExtension {
 	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
 	public final fun aotCache (Lorg/gradle/api/Action;)V
+	public final fun dependencyManagement (Lorg/gradle/api/Action;)V
 	public final fun fatArchive (Lorg/gradle/api/tasks/TaskProvider;)V
 	public final fun getAotCache ()Lio/github/darkryh/katalyst/gradle/KatalystAotCache;
 	public abstract fun getCompactObjectHeaders ()Lorg/gradle/api/provider/Property;
+	public final fun getDependencyManagement ()Lio/github/darkryh/katalyst/gradle/KatalystDependencyManagement;
 	public abstract fun getEnableNativeAccess ()Lorg/gradle/api/provider/Property;
 	public final fun getLaunches ()Lorg/gradle/api/NamedDomainObjectContainer;
 	public final fun getNative ()Lio/github/darkryh/katalyst/gradle/KatalystNative;
@@ -59,6 +61,11 @@ public abstract class io/github/darkryh/katalyst/gradle/KatalystAotTask : org/gr
 	public final fun link ()V
 }
 
+public abstract class io/github/darkryh/katalyst/gradle/KatalystDependencyManagement {
+	public fun <init> ()V
+	public abstract fun getEnabled ()Lorg/gradle/api/provider/Property;
+}
+
 public abstract class io/github/darkryh/katalyst/gradle/KatalystLaunch : org/gradle/api/Named {
 	public fun <init> (Ljava/lang/String;)V
 	public abstract fun getMainClass ()Lorg/gradle/api/provider/Property;
@@ -68,12 +75,45 @@ public abstract class io/github/darkryh/katalyst/gradle/KatalystLaunch : org/gra
 
 public abstract class io/github/darkryh/katalyst/gradle/KatalystNative {
 	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
+	public final fun getBuildArgs ()Lorg/gradle/api/provider/ListProperty;
+	public final fun getEnabled ()Lorg/gradle/api/provider/Property;
+	public final fun pgo (Lorg/gradle/api/Action;)V
 	public final fun reflection (Lorg/gradle/api/Action;)V
 }
 
 public class io/github/darkryh/katalyst/gradle/ModelAccess {
 	public fun <init> ()V
 	public final fun fields ()V
+}
+
+public final class io/github/darkryh/katalyst/gradle/NativeGarbageCollector : java/lang/Enum {
+	public static final field DEFAULT Lio/github/darkryh/katalyst/gradle/NativeGarbageCollector;
+	public static final field G1 Lio/github/darkryh/katalyst/gradle/NativeGarbageCollector;
+	public static final field SERIAL Lio/github/darkryh/katalyst/gradle/NativeGarbageCollector;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/darkryh/katalyst/gradle/NativeGarbageCollector;
+	public static fun values ()[Lio/github/darkryh/katalyst/gradle/NativeGarbageCollector;
+}
+
+public abstract class io/github/darkryh/katalyst/gradle/NativeLatency {
+	public fun <init> ()V
+	public abstract fun getConcurrency ()Lorg/gradle/api/provider/Property;
+	public abstract fun getDurationSeconds ()Lorg/gradle/api/provider/Property;
+	public abstract fun getHeaders ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getMaxP99Millis ()Lorg/gradle/api/provider/Property;
+	public abstract fun getPath ()Lorg/gradle/api/provider/Property;
+	public abstract fun getRequestTimeoutSeconds ()Lorg/gradle/api/provider/Property;
+	public abstract fun getRequestsPerSecond ()Lorg/gradle/api/provider/Property;
+	public abstract fun getWarmupSeconds ()Lorg/gradle/api/provider/Property;
+}
+
+public abstract class io/github/darkryh/katalyst/gradle/NativePgo {
+	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
+	public abstract fun getBuildArgs ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getGarbageCollector ()Lorg/gradle/api/provider/Property;
+	public abstract fun getProfiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public final fun training (Lorg/gradle/api/Action;)V
+	public final fun verification (Lorg/gradle/api/Action;)V
 }
 
 public abstract interface annotation class io/github/darkryh/katalyst/gradle/NativeReflectionDsl : java/lang/annotation/Annotation {
@@ -107,6 +147,20 @@ public abstract class io/github/darkryh/katalyst/gradle/NativeReflectionRules {
 	public final fun publicFunctionsOf (Lio/github/darkryh/katalyst/gradle/ClassSelector;)Lio/github/darkryh/katalyst/gradle/FunctionSelector;
 	public final fun subtypesOf (Ljava/lang/String;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
 	public final fun subtypesOf (Lorg/gradle/api/provider/Provider;)Lio/github/darkryh/katalyst/gradle/ClassSelector;
+}
+
+public abstract class io/github/darkryh/katalyst/gradle/NativeWorkload {
+	public fun <init> (Lorg/gradle/api/model/ObjectFactory;)V
+	public abstract fun getArgs ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getCommand ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getCommandEnvironment ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getEnvironment ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getReadinessUrl ()Lorg/gradle/api/provider/Property;
+	public abstract fun getShutdownSeconds ()Lorg/gradle/api/provider/Property;
+	public abstract fun getStartupSeconds ()Lorg/gradle/api/provider/Property;
+	public abstract fun getTimeoutSeconds ()Lorg/gradle/api/provider/Property;
+	public abstract fun getWorkingDirectory ()Lorg/gradle/api/file/DirectoryProperty;
+	public final fun latency (Lorg/gradle/api/Action;)V
 }
 
 public abstract class io/github/darkryh/katalyst/gradle/TrainAotCache : org/gradle/api/DefaultTask {

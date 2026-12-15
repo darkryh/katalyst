@@ -5,6 +5,7 @@ import io.github.darkryh.katalyst.aot.NativeRule.Access
 import io.github.darkryh.katalyst.aot.NativeRule.Selector
 import org.gradle.api.Action
 import org.gradle.api.model.ObjectFactory
+import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import javax.inject.Inject
 
@@ -33,7 +34,21 @@ open class ModelAccess {
 /** Application metadata for the optional GraalVM build. */
 @NativeReflectionDsl
 abstract class KatalystNative @Inject constructor(objects: ObjectFactory) {
+    /** Apply Native Build Tools to this application. Defaults to false. */
+    val enabled: Property<Boolean> = objects.property(Boolean::class.java).convention(false)
+
+    /** Additional compiler options for the main image and its PGO variants. */
+    val buildArgs = objects.listProperty(String::class.java)
+
     internal val reflection = objects.newInstance(NativeReflectionRules::class.java)
+    internal val tuning = objects.newInstance(NativePgo::class.java)
+    internal var requested = false
+
+    /** Configures profile-guided native compilation and independent verification. */
+    fun pgo(action: Action<NativePgo>) {
+        requested = true
+        action.execute(tuning)
+    }
 
     /** Adds rules for the linked image classpath. */
     fun reflection(action: Action<NativeReflectionRules>) = action.execute(reflection)

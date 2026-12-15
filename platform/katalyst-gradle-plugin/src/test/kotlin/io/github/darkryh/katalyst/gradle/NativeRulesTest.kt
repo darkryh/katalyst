@@ -9,7 +9,6 @@ class NativeRulesTest {
     private val metadata = "build/generated/katalyst/native/META-INF/native-image/fixture/fixture-app/reachability-metadata.json"
 
     private fun app() = Fixture.create("reflection", Files.createTempDirectory("rules-cache").toFile()).apply {
-        withNativePlugin = true
         write("settings.gradle.kts", Sources.SETTINGS)
         write("src/main/kotlin/fixture/app/Main.kt", Sources.APP)
         write("src/main/resources/application.yaml", Sources.APPLICATION_YAML)
@@ -120,7 +119,6 @@ class NativeRulesTest {
     @Test
     fun absentPluginDoesNotRealiseRules() {
         val f = app()
-        f.withNativePlugin = false
         f.write("build.gradle.kts", applicationBuild("""
             val missing = providers.provider<String> { error("unexpected resolution") }
             katalyst { native { reflection { models(classes(missing)) } } }

@@ -67,6 +67,16 @@ internal class LogbackReflection(
             if (resource != null && tag == "include") document(resource)
             else if (resource != null) reflection.resource(resource, LOADER)
         }
+        // ConsoleAppender chooses the stream at runtime and invokes AnsiConsole.out/err by name.
+        if (tag.equals("withJansi", ignoreCase = true) && owner != null &&
+            !element.textContent.trim().equals("false", ignoreCase = true) &&
+            (owner == CONSOLE || CONSOLE in files.ancestors(owner))
+        ) {
+            files.facts(JANSI)?.methods.orEmpty()
+                .filter { it.name == "out" || it.name == "err" }
+                .filter { it.access and Opcodes.ACC_STATIC != 0 && Type.getArgumentTypes(it.desc).isEmpty() }
+                .forEach { reflection.method(JANSI, it.name, it.desc, CONSOLE) }
+        }
         val component = named?.takeIf { files.facts(it) != null } ?: owner?.let { default(it, tag) }
         if (owner != null) accessors(owner, tag).forEach { (type, method) -> accessor(type, method) }
         if (component != null) {
@@ -124,6 +134,8 @@ internal class LogbackReflection(
     private fun Element.attribute(name: String) = getAttribute(name).trim().ifEmpty { null }
 
     private companion object {
+        const val CONSOLE = "ch.qos.logback.core.ConsoleAppender"
+        const val JANSI = "org.fusesource.jansi.AnsiConsole"
         const val LOADER = "ch.qos.logback.core.util.Loader"
         const val PROVIDER = "ch.qos.logback.classic.spi.LogbackServiceProvider"
         const val CONFIGURATOR = "ch.qos.logback.core.joran.GenericXMLConfigurator"
