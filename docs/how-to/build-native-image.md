@@ -1,6 +1,6 @@
 # Build a native image
 
-**Experimental.** Native support is unreleased. Use the Katalyst plugin and libraries
+Native support is **experimental** in 1.0.0-RC1. Use the Katalyst plugin and libraries
 from the same build. Keep your existing `main`, engine and bindings. JVM builds need
 no extra plugin or GraalVM installation.
 

@@ -2,7 +2,12 @@
 
 Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [GitHub releases page](https://github.com/darkryh/katalyst/releases).
 
-## Unreleased
+## 1.0.0-RC1
+
+### Validation and known limitations
+
+- The Gradle latency report separates unsent load, HTTP errors and transport failures for warm-up and measurement. Each still fails verification.
+- The [traffic matrix](harness/native-benchmark/rc1.md) covers immediate, gradual, random, sustained, extended-write and burst/recovery traffic. The JVM can miss scheduled requests at cold start. A previous JVM write stall under application load remains unexplained. Native image support is experimental.
 
 ### Added
 
