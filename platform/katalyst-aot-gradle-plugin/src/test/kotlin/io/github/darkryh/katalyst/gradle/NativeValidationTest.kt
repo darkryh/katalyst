@@ -59,6 +59,16 @@ class NativeValidationTest {
             exchange.sendResponseHeaders(204, -1)
             exchange.close()
         }
+        server.createContext("/blocked") { exchange ->
+            Thread.sleep(100)
+            exchange.sendResponseHeaders(204, -1)
+            exchange.close()
+        }
+        server.createContext("/disconnect") { it.close() }
+        server.createContext("/ok") { exchange ->
+            exchange.sendResponseHeaders(204, -1)
+            exchange.close()
+        }
         server.start()
         try {
             HttpClient.newHttpClient().use { client ->
@@ -69,6 +79,25 @@ class NativeValidationTest {
                 settings.path.set("/missing")
                 val error = assertFailsWith<IllegalStateException> { LatencyProbe(settings, origin).run(client, report) }
                 assertContains(error.message.orEmpty(), "HTTP 404")
+                assertContains(report.readText(), """"httpErrors":100""")
+                assertContains(report.readText(), """"p99Millis":null""")
+                settings.path.set("/blocked")
+                settings.concurrency.set(1)
+                settings.warmupSeconds.set(1)
+                val overloaded = assertFailsWith<IllegalStateException> { LatencyProbe(settings, origin).run(client, report) }
+                assertContains(overloaded.message.orEmpty(), "outstanding requests")
+                assertContains(report.readText(), """"measurement":{"scheduled":0""")
+                assertContains(report.readText(), Regex(""""unsent":[1-9]"""))
+                settings.warmupSeconds.set(0)
+                settings.concurrency.set(100)
+                settings.path.set("/disconnect")
+                assertFailsWith<java.io.IOException> { LatencyProbe(settings, origin).run(client, report) }
+                assertContains(report.readText(), """"clientErrors":100""")
+                settings.path.set("/ok")
+                settings.maxP99Millis.set(5000)
+                LatencyProbe(settings, origin).run(client, report)
+                assertContains(report.readText(), """"passed":true""")
+                assertContains(report.readText(), """"requests":100""")
                 settings.path.set("//remote")
                 assertFailsWith<IllegalArgumentException> { LatencyProbe(settings, origin) }
             }

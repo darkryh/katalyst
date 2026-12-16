@@ -12,7 +12,7 @@ the plugins it needs.
 
 ## Dependency management
 
-Starting with the 1.0.0-RC1 candidate, apply the application or library plugin once per module.
+Starting with the 1.0.0-RC1, apply the application or library plugin once per module.
 Use Kotlin 2.5 and JDK 25. In multi-project builds declare shared convention plugins at the root
 with `apply false` so subprojects share a Kotlin plugin classloader.
 

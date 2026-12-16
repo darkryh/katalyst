@@ -6,9 +6,11 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.concurrent.CompletionException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 
@@ -38,49 +40,83 @@ internal class LatencyProbe(private val settings: NativeLatency, origin: String)
     }
 
     fun run(client: HttpClient, report: File) {
-        if (warmup > 0) sample(client, warmup)
-        val samples = sample(client, duration).sortedArray()
-        val p99 = percentile(samples, 99)
-        val passed = limit == null || p99 <= limit
+        val warm = Phase(rate * warmup)
+        sample(client, warm, null)
+        val measured = Phase(if (warm.passed) rate * duration else 0)
+        val samples = LongArray(measured.size)
+        sample(client, measured, samples)
+        // Compact successful timings in place. Large probes can schedule ten million requests.
+        var successes = 0
+        for (elapsed in samples) if (elapsed > 0) samples[successes++] = elapsed
+        samples.sort(0, successes)
+        fun latency(percent: Int) = if (successes == 0) null else percentile(samples, percent, successes)
+        val p99 = latency(99)
+        val passed = warm.passed && measured.passed && p99 != null && (limit == null || p99 <= limit)
         report.parentFile.mkdirs()
         report.writeText(
-            """{"requests":${samples.size},"requestsPerSecond":$rate,"p50Millis":${percentile(samples, 50)},""" +
-                """"p95Millis":${percentile(samples, 95)},"p99Millis":$p99,"passed":$passed}""",
+            """{"requests":$successes,"requestsPerSecond":$rate,"p50Millis":${latency(50)},""" +
+                """"p95Millis":${latency(95)},"p99Millis":$p99,"passed":$passed,""" +
+                """"warmup":${warm.json()},"measurement":${measured.json()}}""",
         )
+        for (phase in listOf(warm, measured)) {
+            phase.failure.get()?.let { throw it }
+            check(phase.unsent == 0) {
+                "Load exceeded $concurrency outstanding requests at $rate requests/s. See $report"
+            }
+        }
         check(passed) { "p99 was $p99 ms, above $limit ms. See $report" }
     }
 
-    private fun sample(client: HttpClient, seconds: Int): LongArray {
-        val times = LongArray(rate * seconds)
-        val permits = Semaphore(concurrency)
-        val done = CountDownLatch(times.size)
+    private class Phase(val size: Int) {
+        var unsent = 0
+        val httpErrors = AtomicInteger()
+        val clientErrors = AtomicInteger()
         val failure = AtomicReference<Throwable>()
+        val passed get() = unsent == 0 && failure.get() == null
+
+        fun json() = """{"scheduled":$size,"unsent":$unsent,"httpErrors":${httpErrors.get()},"clientErrors":${clientErrors.get()}}"""
+    }
+
+    private fun sample(client: HttpClient, phase: Phase, times: LongArray?) {
+        if (phase.size == 0) return
+        val permits = Semaphore(concurrency)
+        val done = CountDownLatch(phase.size)
         val start = System.nanoTime()
-        for (index in times.indices) {
+        for (index in 0 until phase.size) {
             val due = start + index * 1_000_000_000L / rate
             while (System.nanoTime() < due) {
                 LockSupport.parkNanos(due - System.nanoTime())
                 if (Thread.interrupted()) throw InterruptedException()
             }
-            failure.get()?.let { throw it }
-            check(permits.tryAcquire()) { "Load exceeded $concurrency outstanding requests at $rate requests/s" }
+            if (!permits.tryAcquire()) {
+                phase.unsent++
+                done.countDown()
+                continue
+            }
             client.sendAsync(request, HttpResponse.BodyHandlers.discarding())
                 .orTimeout(timeout.toLong(), TimeUnit.SECONDS)
                 .whenComplete { response, error ->
-                    times[index] = System.nanoTime() - due
-                    if (error != null) failure.compareAndSet(null, error)
-                    else if (response.statusCode() !in 200..299) {
-                        failure.compareAndSet(null, IllegalStateException("Workload returned HTTP ${response.statusCode()}"))
+                    when {
+                        error != null -> {
+                            phase.clientErrors.incrementAndGet()
+                            val cause = (error as? CompletionException)?.cause ?: error
+                            phase.failure.compareAndSet(null, cause)
+                        }
+                        response.statusCode() !in 200..299 -> {
+                            phase.httpErrors.incrementAndGet()
+                            val status = response.statusCode()
+                            phase.failure.compareAndSet(null, IllegalStateException("Workload returned HTTP $status"))
+                        }
+                        times != null -> times[index] = System.nanoTime() - due
+                        else -> Unit
                     }
                     permits.release()
                     done.countDown()
                 }
         }
         check(done.await(timeout.toLong() + 1, TimeUnit.SECONDS)) { "Timed out draining HTTP requests" }
-        failure.get()?.let { throw it }
-        return times
     }
 }
 
-internal fun percentile(sortedNanos: LongArray, percent: Int): Double =
-    sortedNanos[(sortedNanos.size * percent - 1) / 100] / 1_000_000.0
+internal fun percentile(sortedNanos: LongArray, percent: Int, count: Int = sortedNanos.size): Double =
+    sortedNanos[(count * percent - 1) / 100] / 1_000_000.0

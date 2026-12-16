@@ -99,6 +99,13 @@ jobs:
           distribution: graalvm
           java-version: '25.0.4'
 
+      - name: Check fixed and random traffic schedules
+        if: matrix.suite == 'smoke'
+        working-directory: harness/native-benchmark
+        run: |
+          javac -d "$RUNNER_TEMP" Traffic.java TrafficTest.java
+          java -ea -cp "$RUNNER_TEMP" TrafficTest
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare the host locale and isolated Maven repository
