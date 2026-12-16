@@ -2,6 +2,12 @@
 
 Notable changes to Katalyst. Releases before 1.0.0-beta09 are described on the [GitHub releases page](https://github.com/darkryh/katalyst/releases).
 
+## Unreleased
+
+### Fixed
+
+- Netty now tracks admitted calls until the response write finishes or the shutdown grace period expires. In RC1 the handler could return before the I/O thread completed the response.
+
 ## 1.0.0-RC1
 
 ### Validation and known limitations
