@@ -172,3 +172,57 @@ seconds and `idle` or `busy` once a second. A stale or broken feed stops the run
   Switch deltas exclude threads absent from either snapshot. Established port
   8080 sockets are counted per network namespace. `connections` counts live
   JDBC sessions on PostgreSQL. It cannot show pending application checkouts.
+
+## RC traffic matrix
+
+Use JDK 25 and the Docker prerequisites above. From the repository root, create
+a new isolated repository for each candidate. For example, on ten logical CPUs
+
+```sh
+export NATIVE_M2="$(mktemp -d)"
+./gradlew --no-configuration-cache -Dmaven.repo.local="$NATIVE_M2" publishToMavenLocal
+export KAT_APP_CPUS=0-3 KAT_PG_CPUS=4-6 KAT_LOAD_CPUS=7-9
+python3 -Bu harness/native-benchmark/profiles.py
+```
+
+This builds the Netty fixture for JVM, GraalVM Serial and GraalVM G1 using
+Oracle GraalVM 25. No PGO is applied. The application gets 768 MiB and ten
+connections. The driver runs on JDK 25 with 256 outstanding requests. Each
+profile starts a new application against the same isolated PostgreSQL server.
+Tables are migrated on the first launch and writes are cleared between launches.
+No endpoint is requested before the first phase. Container launch and driver
+startup are outside request timings.
+
+| Profile | Offered requests per second |
+| --- | --- |
+| immediate | 3,000 reads for 6 + 16 seconds, then 1,800 writes for 6 + 16 seconds |
+| gradual | Six two-second steps from 250 to 2,500 reads and 150 to 1,500 writes, each ramp followed by its full 16-second target |
+| mixed | 24 seconds of seeded random arrivals and route selection, then 60 seconds evenly spaced, both at 2,400 with about 20% writes |
+| extended | 1,800 writes for 6 + 60 seconds starting on a fresh process |
+| burst | Mixed traffic at 1,200 for 10 seconds, 6,000 for 5 seconds, then 1,200 for 15 seconds |
+
+Use `--rounds 3` for repeated launches, `--seed 421` to choose a reproducible
+random sequence, or `--profiles immediate burst` to diagnose a subset. Compare
+matching rounds, hardware and CPU layouts. Each phase drains before the next.
+The first six seconds of immediate and extended traffic count in their own
+rows. Keep the full-load results even when the gradual run looks better.
+
+The printed JSONL file records inputs and each finished launch. The driver
+checks HTTP 200 and the exact fixture body for every request. The test verifies
+the count and value of committed inserts against acknowledged writes. This
+cannot detect compensating lost and duplicate inserts with identical values.
+Read traffic alternates a single item and a 20-item page. These synthetic
+queries do not model a specific application's hot records or external services.
+
+* Exit 0 means all requested slots completed successfully.
+* Exit 1 with a completed matrix and `capacity` rows means the driver ran out
+  of available slots. The affected requests never reached the application.
+* Exit 2 with `error` rows indicates an HTTP, transport, body or database
+  mismatch. A traceback or incomplete matrix is an infrastructure or evidence
+  failure regardless of exit code.
+
+The p50 and p99 cover successful calls from scheduled time through body receipt.
+Inspect `maxWakeDelayMs` and `skipsBySecond` before attributing a tail spike
+to the application. Never compare latencies without the corresponding misses.
+Run `python3 -B -m unittest discover -s harness/native-benchmark` for the
+accounting and phase tests.

@@ -4,6 +4,9 @@ set -euo pipefail
 cd /tmp
 cp -R /input/src /input/*.gradle.kts .
 export GRAALVM_HOME="$JAVA_HOME" NATIVE_IMAGE_OPTIONS="-J-Xmx5g --parallelism=6"
+if [[ -n ${3:-} ]]; then
+    case "$3" in serial|G1) export NATIVE_IMAGE_OPTIONS="$NATIVE_IMAGE_OPTIONS --gc=$3" ;; *) exit 2 ;; esac
+fi
 tasks=(installDist katalystNative)
 if [[ $2 == native ]]; then tasks+=(nativeCompile); fi
 bash /wrapper/gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx768m \

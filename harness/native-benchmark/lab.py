@@ -205,8 +205,10 @@ class Lab:
             if ids:
                 docker(*remove, *ids)
 
-    def build(self, engine, native):
-        target = self.out / engine
+    def build(self, engine, native, collector=None):
+        if collector not in (None, "serial", "G1"):
+            raise ValueError("invalid collector")
+        target = self.out / (f"{engine}-{collector}" if collector else engine)
         if (target / "done").exists():
             return
         while busy():
@@ -222,7 +224,7 @@ class Lab:
             flags += ["-v", f"{cache}:/cache:ro", "-e", "GRADLE_RO_DEP_CACHE=/cache"]
         print(f"Building {engine} in Linux", flush=True)
         guarded(self, lambda: self.run("build", GRAAL, flags, "/input/build.sh", engine,
-                                       "native" if native else "jvm", timeout=2400))
+                                       "native" if native else "jvm", collector or "", timeout=2400))
         (target / "done").touch()
 
     def sql(self, sql):
