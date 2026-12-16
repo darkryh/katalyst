@@ -4,6 +4,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
+import io.ktor.server.netty.NettyApplicationCall
 import io.ktor.server.response.respond
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -28,7 +29,11 @@ internal class NettyRequestDrain(gracePeriodMillis: Long) {
             try {
                 proceed()
             } finally {
-                leave()
+                // A handler can finish before the I/O thread flushes its response. Joining
+                // here could block that write, so release admission on completion instead.
+                val write = (call as? NettyApplicationCall)?.responseWriteJob
+                if (write == null || write.isCompleted) leave()
+                else write.invokeOnCompletion { leave() }
             }
         }
     }
